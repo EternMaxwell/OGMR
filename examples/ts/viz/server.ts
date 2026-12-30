@@ -5,17 +5,17 @@
  *   Overview Matrix      -> http://localhost:5178/overview
  *
  * Endpoints:
- * - GET    /api/catalogue              -> 489 presets metadata, 8 worlds, 105 wand cards, counts
- * - GET    /api/lexicons               -> compiled `ogmr.sandbox.v1` lexicon & APSP routes
+ * - GET    /api/catalogue              -> multi-lexicon presets metadata, 8 worlds, wand cards, counts
+ * - GET    /api/lexicons               -> all 5 layered OGMR v1.0.0 lexicons, worldLexicon map & APSP routes
  * - GET    /api/graph/preset           -> canonical `ogmr-graph/1.0.0` preset or compiled `?cards=...`
  * - GET    /api/magic/preset           -> alias for `/api/graph/preset`
- * - POST   /api/graph/inspect          -> native `ogmr.dll` validation, AUTO IN entries, APSP routes & world support
+ * - POST   /api/graph/inspect          -> native `ogmr.dll` validation, AUTO IN entries, APSP routes, compatibility & world support
  * - POST   /api/magic/inspect          -> alias for `/api/graph/inspect`
  * - POST   /api/session                -> create stateful 30 Hz live world session
  * - GET    /api/session/:id            -> snapshot current live session frame
  * - GET    /api/session/:id/stream     -> SSE 30 Hz live frame & Blueprint pulse stream
  * - POST   /api/session/:id/cast       -> compile & cast `ogmr-graph/1.0.0` into live session
- * - POST   /api/session/:id/control    -> pause, step, speed, reset, switch-world, world-action, move, aim, select-actor, spawn, cancel-all
+ * - POST   /api/session/:id/control    -> pause, step, speed, reset, switch-world, world-action, move-input, move, aim, aim-preset, select-actor, spawn, cancel-all
  * - DELETE /api/session/:id            -> dispose session immediately
  * - GET    /api/trace & /api/summary   -> deterministic trace & overview matrix payload
  */
@@ -25,7 +25,7 @@ import type { AddressInfo } from 'node:net';
 import { extname, isAbsolute, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Context } from '../../../bindings/node/src/index.ts';
-import { buildSandboxLexicon } from '../presets/lexicon.ts';
+import { buildLexiconRegistry } from '../presets/lexicon.ts';
 import { createOccultAdapter } from '../worlds/occult/adapter.ts';
 import { createSocialAdapter } from '../worlds/social/adapter.ts';
 import { createSpatialAdapter } from '../worlds/spatial-adapter.ts';
@@ -41,7 +41,7 @@ import {
   type CatalogueEntry,
   type CustomWandCatalogueEntry,
 } from './catalogue.ts';
-import { inspectGraphForWorld, serializeSandboxLexicon } from './lexicons-api.ts';
+import { inspectGraphForWorld, serializeLexiconRegistry } from './lexicons-api.ts';
 import { SessionManager, type SharedSceneAdapters } from './session.ts';
 import { recordTrace, toTraceSummary, type TraceResult } from './trace.ts';
 
@@ -277,18 +277,52 @@ interface TraceParams {
 
 export function createStudioServer(): StudioServerHandle {
   const ctx = new Context();
-  const bundle = buildSandboxLexicon(ctx);
-  const spatialAdapter = createSpatialAdapter(ctx, bundle);
-  const socialAdapter = createSocialAdapter(ctx, bundle);
-  const occultAdapter = createOccultAdapter(ctx, bundle);
+  const cleanupStack: Array<() => void> = [() => ctx.release()];
+
+  let registry: ReturnType<typeof buildLexiconRegistry>;
+  let spatialAdapter: ReturnType<typeof createSpatialAdapter>;
+  let socialAdapter: ReturnType<typeof createSocialAdapter>;
+  let occultAdapter: ReturnType<typeof createOccultAdapter>;
+  let sessions: SessionManager;
+
+  try {
+    registry = buildLexiconRegistry(ctx);
+    cleanupStack.push(() => registry.dispose());
+
+    spatialAdapter = createSpatialAdapter(ctx, registry.alchemy);
+    cleanupStack.push(() => spatialAdapter.release());
+
+    socialAdapter = createSocialAdapter(ctx, registry.social);
+    cleanupStack.push(() => socialAdapter.release());
+
+    occultAdapter = createOccultAdapter(ctx, registry.occult);
+    cleanupStack.push(() => occultAdapter.release());
+
+    const sharedAdaptersInit: SharedSceneAdapters = {
+      spatialAdapter,
+      socialAdapter,
+      occultAdapter,
+    };
+    sessions = new SessionManager(ctx, registry, sharedAdaptersInit);
+    cleanupStack.push(() => sessions.disposeAll());
+  } catch (err) {
+    for (let i = cleanupStack.length - 1; i >= 0; i--) {
+      try {
+        cleanupStack[i]!();
+      } catch {
+        // Preserve primary startup error
+      }
+    }
+    throw err;
+  }
+
   const sharedAdapters: SharedSceneAdapters = {
     spatialAdapter,
     socialAdapter,
     occultAdapter,
   };
 
-  const lexiconSchema = serializeSandboxLexicon(bundle);
-  const sessions = new SessionManager(ctx, bundle, sharedAdapters);
+  const lexiconSchema = serializeLexiconRegistry(registry);
   const traceCache = new Map<string, TraceResult>();
   let resourcesReleased = false;
 
@@ -312,7 +346,7 @@ export function createStudioServer(): StudioServerHandle {
     capture(() => spatialAdapter.release());
     capture(() => socialAdapter.release());
     capture(() => occultAdapter.release());
-    capture(() => bundle.lexicon.release());
+    capture(() => registry.dispose());
     capture(() => ctx.release());
     if (hasErr) {
       throw firstErr;
@@ -335,7 +369,7 @@ export function createStudioServer(): StudioServerHandle {
     const cached = traceCache.get(cacheKey);
     if (cached) return cached;
 
-    const trace = recordTrace(ctx, bundle, p.world, entry.graph(), {
+    const trace = recordTrace(ctx, registry, p.world, entry.graph(), {
       ...(p.preset ? { preset: p.preset } : {}),
       budget: p.budget,
       actions: p.actions,
@@ -414,7 +448,7 @@ export function createStudioServer(): StudioServerHandle {
         const body = parseJsonObjectBody(rawBody);
         const world = typeof body.world === 'string' && body.world ? body.world : 'rpg';
         const graphInput = extractRawGraphInput(rawBody, body);
-        return json(200, inspectGraphForWorld(bundle, world, graphInput));
+        return json(200, inspectGraphForWorld(registry, world, graphInput));
       }
 
       // ---- 3. Stateful Live Interactive Sessions & SSE ----
@@ -454,13 +488,31 @@ export function createStudioServer(): StudioServerHandle {
           const rawBody = await readRawRequestText(req);
           const body = parseJsonObjectBody(rawBody);
           const graphInput = extractRawGraphInput(rawBody, body);
+          let aimPos: [number, number] | [number, number, number] | undefined;
+          if (Array.isArray(body.aimPos)) {
+            if (body.aimPos.length === 3) {
+              const x = Number(body.aimPos[0]);
+              const y = Number(body.aimPos[1]);
+              const z = Number(body.aimPos[2]);
+              if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) {
+                aimPos = [x, y, z];
+              }
+            } else if (body.aimPos.length === 2) {
+              const u = Number(body.aimPos[0]);
+              const v = Number(body.aimPos[1]);
+              if (Number.isFinite(u) && Number.isFinite(v)) {
+                aimPos = [u, v];
+              }
+            }
+          }
           const result = s.cast(graphInput, {
             ...(body.budget !== undefined ? { budget: Number(body.budget) } : {}),
-            ...(Array.isArray(body.aimPos) && body.aimPos.length === 2
-              ? { aimPos: [Number(body.aimPos[0]), Number(body.aimPos[1])] as [number, number] }
-              : {}),
+            ...(aimPos !== undefined ? { aimPos } : {}),
             ...(body.panelIdx !== undefined ? { panelIdx: Number(body.panelIdx) } : {}),
             ...(typeof body.actorId === 'string' ? { actorId: body.actorId } : {}),
+            ...(typeof body.preset === 'string' && body.preset.trim().length > 0
+              ? { preset: body.preset.trim() }
+              : {}),
           });
           return json(result.ok ? 200 : 400, { ...result, frame: s.buildFrame() });
         }

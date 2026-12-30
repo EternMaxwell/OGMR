@@ -118,7 +118,19 @@ export type V1GraphDoc = V1SubgraphDoc & {
 };
 
 /* ========================================================================= */
-/* 2. Sandbox Preset Library & Noita Catalog Metadata                        */
+/* 2. Layered Lexicon Identities                                             */
+/* ========================================================================= */
+
+/** Canonical domain-native OGMR v1.0.0 lexicon identifiers composed via `LexiconBuilder.import()`. */
+export type LexiconId =
+  | "ogmr.core.v1"
+  | "ogmr.physical.v1"
+  | "ogmr.alchemy.v1"
+  | "ogmr.social.v1"
+  | "ogmr.occult.v1";
+
+/* ========================================================================= */
+/* 3. Sandbox Preset Library & Noita Catalog Metadata                        */
 /* ========================================================================= */
 
 /** Primary simulation domain of a Sandbox preset. */
@@ -165,6 +177,8 @@ export type PresetKind =
   | `noita:${NoitaGroup}`
   | "use case"
   | "gallery"
+  | "social"
+  | "occult"
   | "social & occult (0D)"
   | "composed"
   | "wand"
@@ -178,6 +192,7 @@ export interface PresetEntry {
   what: string;
   domain: PresetDomain;
   group: PresetGroup;
+  lexicon?: LexiconId;
   noitaType?: NoitaType;
   technique?: string;
   featured?: boolean;

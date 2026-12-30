@@ -1,51 +1,40 @@
 /**
  * OGMR v1.0.0 Noita Deck-Wand Compiler (`examples/ts/presets/wand/compiler.ts`).
  *
- * Compiles linear Noita wand card sequences across all 105 cards (`CARDS`)
- * directly into canonical `ogmr-graph/1.0.0` JSON (`V1GraphDoc`) over the
- * unified `ogmr.sandbox.v1` lexicon:
- * - Clean direct root graphs for single-unit unlinked casts (no fake wrapper
- *   subgraphs or instances);
- * - True inline subgraph structural reuse and mixed glue-node fan-out for
- *   `divide-*`, `formation-*`, `echo` (`alpha`), `mirror` (`gamma`), `tau`,
- *   and repeated multicast shots;
- * - Pure decoupled `projectile` + standalone `contact` (`IMPACT`, `PIERCE`,
- *   `BOUNCE`, `EXPIRE`) triggers: `projectile` NEVER uses a `MATCH` exit;
- * - Exact IEEE-754 dyadic sub-Markov weight allocation (`dyadicShare` /
- *   `dyadicWeights`) across every `(node, exit)` so ZERO sub-Markovian
- *   violations can ever occur under `ogmr.dll` exact-rational validation.
+ * Compiles linear Noita wand card decks across 106 genuine spells, modifiers,
+ * multicasts, formations, static fields, materials, and world-sensor utilities
+ * into canonical `ogmr-graph/1.0.0` documents targeting `ogmr.alchemy.v1`:
+ * - Zero legacy v0.x concepts (`emit`, `modulate`, `sensor`, `contact`, `delay`,
+ *   `periodic`, `thread`) and zero arbitrary enum mode-dispatch parameters;
+ * - Genuine `FlowKind.PULSE` (LIF-shaped root bolts) vs `FlowKind.CONTINUOUS`
+ *   (un-gated beams, cutters, and black-hole streams);
+ * - Direct carrier exits (`--MATCH-->` impact triggers, `--FLOW-->` trails and
+ *   orbits, `--REST-->` timer/expiry payloads) with structural subgraph reuse;
+ * - Exact binary64 dyadic sub-Markov weight allocation (`2^-50` grid) and
+ *   conversion-reachable measure routing for every valid card combination.
  */
 import {
+  composedGraph,
+  directGraph,
+  dyadicBudgetPair,
   dyadicShare,
   dyadicWeights,
-  eff,
-  harmEff,
   instEnd,
-  makeBoltSubgraph,
+  makeChannel,
   makeConceptNode,
   makeEntryNode,
+  makeLifNode,
   makeSubgraph,
-  multiInstanceGraph,
-  singleSubgraphToGraph,
-  type EmitEffect,
+  type AreaShaperConcept,
 } from "../builders.ts";
 import {
-  CONTACT_MODE,
-  DIR_MODE,
-  MOD_KIND,
-  PATH_MODE,
-  SENSOR_KIND,
-  SHAPE,
-  contactParams,
-  delayParams,
-  emitParams,
-  modulateParams,
-  periodicParams,
+  ALCHEMY_LEXICON_ID,
+  getConceptAllowedMeasures,
   projectileParams,
-  sensorParams,
-  type SandboxMeasureName,
+  type AlchemyMeasureName,
 } from "../lexicon.ts";
 import type {
+  LexiconId,
   V1ChannelDoc,
   V1ExitKind,
   V1GraphDoc,
@@ -55,1277 +44,22 @@ import type {
 } from "../types.ts";
 
 /* ========================================================================= */
-/* 1. Card Model & 105-Card Table                                            */
+/* 1. Card Model & Public Types                                              */
 /* ========================================================================= */
 
-interface PhysicsSpec {
-  gravity?: number;
-  thrust?: number;
-  bounces?: number;
-  pierce?: number;
-  homing?: number;
-  recall?: number;
-  jitter?: number;
-  pathMode?: number;
+export type CardGroup =
+  | "multicast"
+  | "projectile"
+  | "modifier"
+  | "static"
+  | "utility";
+
+export interface CompileWandOptions {
+  id?: string;
+  title?: string;
+  lexicon?: LexiconId;
+  spellsPerCast?: number;
 }
-
-interface ExtraEmitSpec {
-  exit: "flow" | "match" | "rest";
-  weight: number;
-  effects: readonly EmitEffect[];
-  radius: number;
-  shape?: number;
-  falloff?: number;
-  dirMode?: number;
-  upkeepRate?: number;
-}
-
-interface ExtraUnitSpec {
-  exit: "flow" | "match" | "rest";
-  weight: number;
-  makeUnit: () => CompiledUnit;
-}
-
-interface ShotState {
-  speedScale: number;
-  durationScale: number;
-  damageScale: number;
-  physics: PhysicsSpec;
-  extraEmits: ExtraEmitSpec[];
-  extraUnits: ExtraUnitSpec[];
-  addTrigger: "contact" | "timer" | "expire" | null;
-  copies: number;
-  mana: number;
-  orbitSatellite: boolean;
-  bounceMod: boolean;
-  pierceMod: boolean;
-}
-
-interface BaseBallistic {
-  speed?: number;
-  yaw?: number;
-  pitch?: number;
-  spread?: number;
-  radius?: number;
-  duration?: number;
-  count?: number;
-  upkeepRate?: number;
-  carrierMeasure?: SandboxMeasureName;
-}
-
-export type ProjectileCard = {
-  kind: "projectile";
-  mana: number;
-  base: BaseBallistic;
-  physics?: PhysicsSpec;
-  burst: readonly EmitEffect[];
-  burstWhen?: "contact" | "rest";
-  radius?: number;
-  trail?: readonly EmitEffect[];
-  trailRadius?: number;
-  trigger?: "contact" | "timer" | "expire";
-  payloadDraws?: number;
-};
-
-export type ModifierCard = {
-  kind: "modifier";
-  mana: number;
-  apply: (shot: ShotState) => void;
-};
-
-export type StaticCard = {
-  kind: "static";
-  mana: number;
-  makeSubgraph: () => V1SubgraphDoc;
-};
-
-export type MulticastCard = {
-  kind: "multicast";
-  mana: number;
-  draws: number;
-  yaws?: readonly number[];
-  radialRing?: boolean;
-};
-
-export type DivideCard = {
-  kind: "divide";
-  mana: number;
-  copies: number;
-};
-
-export type AddTriggerCard = {
-  kind: "add-trigger";
-  mana: number;
-  trigger: "contact" | "timer" | "expire";
-};
-
-export type CopyCard = {
-  kind: "copy";
-  mana: number;
-  which: "first" | "last" | "next2";
-};
-
-export type Card =
-  | ProjectileCard
-  | ModifierCard
-  | StaticCard
-  | MulticastCard
-  | DivideCard
-  | AddTriggerCard
-  | CopyCard;
-
-interface CompiledLink {
-  srcNode: string;
-  exit: "flow" | "match" | "rest";
-  weight: number;
-  target: CompiledUnit;
-}
-
-interface CompiledUnit {
-  subgraph: V1SubgraphDoc;
-  entryNode: string;
-  exitNode: string;
-  mana: number;
-  /** Number of identical subgraph instances to emit for this unit (e.g., Divide By N). */
-  copies: number;
-  links: CompiledLink[];
-}
-
-const kin = (w = 1): EmitEffect => eff("kinetic", w);
-const heat = (w = 1): EmitEffect => eff("heat", w);
-const harm = (w = 1): EmitEffect => harmEff(w);
-const rad = (w = 1): EmitEffect => eff("radiance", w);
-const elec = (w = 1): EmitEffect => eff("electricity", w);
-const frost = (w = 1): EmitEffect => eff("frost", w);
-
-function appendEmitGroup(
-  nodes: V1NodeDoc[],
-  channels: V1ChannelDoc[],
-  fromRef: string,
-  exit: V1ExitKind | undefined,
-  effects: readonly EmitEffect[],
-  budget: number,
-  prefix: string,
-  defaults: {
-    radius: number;
-    shape?: number;
-    upkeepRate?: number;
-    falloff?: number;
-    length?: number;
-    growth?: number;
-    dirMode?: number;
-  },
-): void {
-  if (effects.length === 0 || budget <= 0) return;
-  const weights = dyadicWeights(
-    effects.map((e) => e.weight ?? 1),
-    budget,
-  );
-  for (let i = 0; i < effects.length; i++) {
-    const e = effects[i]!;
-    const w = weights[i]!;
-    if (w <= 0) continue;
-    const nodeName = effects.length === 1 ? prefix : `${prefix}_${i}`;
-    nodes.push(
-      makeConceptNode(
-        nodeName,
-        e.measure,
-        "emit",
-        emitParams({
-          radius: e.radius ?? defaults.radius,
-          shape: e.shape ?? defaults.shape ?? SHAPE.SPHERE,
-          upkeepRate: e.upkeepRate ?? defaults.upkeepRate ?? 0,
-          falloff: e.falloff ?? defaults.falloff ?? 1,
-          sign: e.sign ?? 1,
-          length: e.length ?? defaults.length ?? 0,
-          growth: e.growth ?? defaults.growth ?? 0,
-          dirMode: e.dirMode ?? defaults.dirMode ?? DIR_MODE.RADIAL,
-        }),
-      ),
-    );
-    const ch: V1ChannelDoc = { from: fromRef, to: nodeName, weight: w };
-    if (exit && exit !== "none") ch.exit = exit;
-    channels.push(ch);
-  }
-}
-
-function makeLeafEmitSubgraph(
-  effects: readonly EmitEffect[],
-  opts: {
-    radius: number;
-    shape?: number;
-    upkeepRate?: number;
-    falloff?: number;
-    length?: number;
-    growth?: number;
-    dirMode?: number;
-  },
-): V1SubgraphDoc {
-  const nodes: V1NodeDoc[] = [makeEntryNode("mana", { name: "in" })];
-  const channels: V1ChannelDoc[] = [];
-  appendEmitGroup(nodes, channels, "in", "none", effects, 1, "emit", opts);
-  return makeSubgraph(nodes, channels);
-}
-
-function makePeriodicEmitSubgraph(
-  cooldown: number,
-  radius: number,
-  sweepRate: number,
-  branches: readonly {
-    prefix: string;
-    weight: number;
-    effects: readonly EmitEffect[];
-    radius: number;
-    shape?: number;
-    length?: number;
-    falloff?: number;
-  }[],
-): V1SubgraphDoc {
-  const nodes: V1NodeDoc[] = [
-    makeEntryNode("mana", { name: "in" }),
-    makeConceptNode(
-      "periodic",
-      "mana",
-      "periodic",
-      periodicParams({ rate: 32, cooldown, radius, sweepRate, orbitMode: 0 }),
-    ),
-  ];
-  const channels: V1ChannelDoc[] = [{ from: "in", to: "periodic", weight: 1 }];
-  const bWeights = dyadicWeights(
-    branches.map((b) => b.weight),
-    1,
-  );
-  for (let i = 0; i < branches.length; i++) {
-    const b = branches[i]!;
-    const bw = bWeights[i]!;
-    if (bw <= 0) continue;
-    appendEmitGroup(nodes, channels, "periodic", "match", b.effects, bw, `${b.prefix}_m`, {
-      radius: b.radius,
-      shape: b.shape,
-      length: b.length,
-      falloff: b.falloff ?? 0.4,
-    });
-    appendEmitGroup(nodes, channels, "periodic", "rest", b.effects, bw, `${b.prefix}_r`, {
-      radius: b.radius,
-      shape: b.shape,
-      length: b.length,
-      falloff: b.falloff ?? 0.4,
-    });
-  }
-  return makeSubgraph(nodes, channels);
-}
-
-function makeSensorCritUnit(
-  kind: number,
-  effects: readonly EmitEffect[],
-  radius: number,
-  mana: number,
-): CompiledUnit {
-  const nodes: V1NodeDoc[] = [
-    makeEntryNode("mana", { name: "in" }),
-    makeConceptNode(
-      "sensor",
-      "mana",
-      "sensor",
-      sensorParams({ kind, radius: 1.5, threshold: 1, holdMode: 0, gain: 0.85 }),
-    ),
-  ];
-  const channels: V1ChannelDoc[] = [{ from: "in", to: "sensor", weight: 1 }];
-  appendEmitGroup(nodes, channels, "sensor", "match", effects, 1, "crit", {
-    radius,
-    falloff: 1,
-  });
-  appendEmitGroup(nodes, channels, "sensor", "rest", [kin(0.7), harm(0.3)], 1, "dry_hit", {
-    radius: Math.max(0.8, radius * 0.65),
-    falloff: 1,
-  });
-  return {
-    subgraph: makeSubgraph(nodes, channels),
-    entryNode: "in",
-    exitNode: "sensor",
-    mana,
-    copies: 1,
-    links: [],
-  };
-}
-
-function makeFireballThrowerUnit(): CompiledUnit {
-  const radialSub = makeBoltSubgraph({
-    carrierMeasure: "heat",
-    speed: 12,
-    duration: 0.7,
-    gravity: 0.2,
-    radius: 0.1,
-    count: 4,
-    spread: Math.PI,
-    endBurst: {
-      effects: [heat(0.6), kin(0.4)],
-      radius: 1.8,
-      falloff: 1,
-    },
-  });
-  const radialUnit: CompiledUnit = {
-    subgraph: radialSub,
-    entryNode: "in",
-    exitNode: "proj",
-    mana: 40,
-    copies: 1,
-    links: [],
-  };
-  const emitterSub = makeSubgraph(
-    [
-      makeEntryNode("mana", { name: "in" }),
-      makeConceptNode(
-        "periodic",
-        "mana",
-        "periodic",
-        periodicParams({ rate: 35, cooldown: 0.35, radius: 1.0, sweepRate: 0, orbitMode: 0 }),
-      ),
-    ],
-    [{ from: "in", to: "periodic", weight: 1 }],
-  );
-  return {
-    subgraph: emitterSub,
-    entryNode: "in",
-    exitNode: "periodic",
-    mana: 100,
-    copies: 1,
-    links: [
-      { srcNode: "periodic", exit: "match", weight: 1, target: radialUnit },
-      { srcNode: "periodic", exit: "rest", weight: 1, target: radialUnit },
-    ],
-  };
-}
-
-/**
- * Complete 105-card Noita deck-wand vocabulary compiled onto OGMR v1.0.0
- * (`ogmr.sandbox.v1`).
- */
-export const CARDS: Record<string, Card> = {
-  // ---- Projectiles (28) ----
-  spark: {
-    kind: "projectile",
-    mana: 5,
-    base: { speed: 40, duration: 1.2, radius: 0.05 },
-    physics: { gravity: 0.05 },
-    burst: [kin(0.7), harm(0.3)],
-    radius: 0.6,
-  },
-  bolt: {
-    kind: "projectile",
-    mana: 15,
-    base: { speed: 28, duration: 1.5, radius: 0.1 },
-    physics: { gravity: 0.1 },
-    burst: [kin(0.6), harm(0.4)],
-    radius: 1.0,
-  },
-  spitter: {
-    kind: "projectile",
-    mana: 5,
-    base: { speed: 34, duration: 0.38, radius: 0.06 },
-    physics: { gravity: 0.15 },
-    burst: [kin(0.6), harm(0.4)],
-    radius: 0.55,
-  },
-  triplicate: {
-    kind: "projectile",
-    mana: 20,
-    base: { speed: 36, duration: 1.1, spread: 0.16, count: 3, radius: 0.06 },
-    physics: { gravity: 0.1 },
-    burst: [kin(0.6), harm(0.4)],
-    radius: 0.55,
-  },
-  fireball: {
-    kind: "projectile",
-    mana: 40,
-    base: { speed: 18, duration: 2.0, radius: 0.2, upkeepRate: 12, carrierMeasure: "heat" },
-    physics: { gravity: 0.3 },
-    burst: [heat(0.5), kin(0.3), harm(0.2)],
-    radius: 3.0,
-    trail: [heat(1)],
-  },
-  firebolt: {
-    kind: "projectile",
-    mana: 30,
-    base: { speed: 22, duration: 2.0, radius: 0.14, upkeepRate: 10, carrierMeasure: "heat" },
-    physics: { gravity: 0.25, bounces: 2 },
-    burst: [heat(0.55), kin(0.25), harm(0.2)],
-    radius: 2.2,
-    trail: [heat(1)],
-  },
-  bomb: {
-    kind: "projectile",
-    mana: 25,
-    base: { speed: 8, duration: 3.0, radius: 0.25 },
-    physics: { gravity: 0.9 },
-    burst: [harm(0.7), kin(0.3)],
-    radius: 4.0,
-  },
-  "holy-bomb": {
-    kind: "projectile",
-    mana: 150,
-    base: { speed: 9, duration: 2.4, radius: 0.3, carrierMeasure: "radiance" },
-    physics: { gravity: 0.8, bounces: 3 },
-    burst: [harm(0.5), kin(0.3), rad(0.2)],
-    radius: 6.5,
-  },
-  orb: {
-    kind: "projectile",
-    mana: 30,
-    base: { speed: 6, duration: 4.0, radius: 0.4, carrierMeasure: "electricity" },
-    physics: { gravity: 0 },
-    burst: [kin(0.5), elec(0.5)],
-    radius: 2.0,
-  },
-  arrow: {
-    kind: "projectile",
-    mana: 10,
-    base: { speed: 30, duration: 2.0, radius: 0.05 },
-    physics: { gravity: 0.8 },
-    burst: [kin(0.8), harm(0.2)],
-    radius: 0.4,
-  },
-  bubble: {
-    kind: "projectile",
-    mana: 6,
-    base: { speed: 15, duration: 3.0, radius: 0.1 },
-    physics: { gravity: 0.2, bounces: 6 },
-    burst: [kin(1)],
-    burstWhen: "contact",
-    radius: 0.5,
-  },
-  lance: {
-    kind: "projectile",
-    mana: 30,
-    base: { speed: 60, duration: 1.0, radius: 0.05 },
-    physics: { gravity: 0, pierce: 3 },
-    burst: [harm(0.6), kin(0.4)],
-    burstWhen: "contact",
-    radius: 0.5,
-  },
-  disc: {
-    kind: "projectile",
-    mana: 12,
-    base: { speed: 20, duration: 2.5, radius: 0.15 },
-    physics: { gravity: 0, bounces: 3 },
-    burst: [harm(0.7), kin(0.3)],
-    burstWhen: "contact",
-    radius: 0.5,
-  },
-  "giga-disc": {
-    kind: "projectile",
-    mana: 40,
-    base: { speed: 22, duration: 3.2, radius: 0.25 },
-    physics: { gravity: 0, recall: 6, bounces: 4, pierce: 2, pathMode: PATH_MODE.BOOMERANG },
-    burst: [harm(0.8), kin(0.2)],
-    burstWhen: "contact",
-    radius: 0.9,
-  },
-  pollen: {
-    kind: "projectile",
-    mana: 8,
-    base: { speed: 6, duration: 5.0, radius: 0.05, carrierMeasure: "poison" },
-    physics: { gravity: 0, homing: 2 },
-    burst: [eff("poison", 1)],
-    radius: 0.5,
-  },
-  "freezing-gaze": {
-    kind: "projectile",
-    mana: 50,
-    base: { speed: 26, duration: 0.9, spread: 0.45, count: 10, radius: 0.06, carrierMeasure: "frost" },
-    physics: { gravity: 0.05 },
-    burst: [frost(0.7), kin(0.3)],
-    radius: 0.6,
-  },
-  "propane-tank": {
-    kind: "projectile",
-    mana: 75,
-    base: { speed: 12, duration: 2.2, radius: 0.25, carrierMeasure: "frost" },
-    physics: { gravity: 0.5, thrust: 2.8, jitter: 0.85, pathMode: PATH_MODE.CHAOTIC },
-    burst: [frost(0.45), harm(0.35), kin(0.2)],
-    radius: 4.5,
-  },
-  "black-hole": {
-    kind: "projectile",
-    mana: 180,
-    base: { speed: 3, duration: 4.0, radius: 0.5, upkeepRate: 16 },
-    physics: { gravity: 0, pierce: 8 },
-    burst: [harm(1)],
-    radius: 2.0,
-    trail: [harm(0.6), kin(0.4)],
-    trailRadius: 1.6,
-  },
-  meteor: {
-    kind: "projectile",
-    mana: 110,
-    base: { speed: 22, pitch: -0.2, duration: 2.4, radius: 0.3, upkeepRate: 12, carrierMeasure: "heat" },
-    physics: { gravity: 0.9 },
-    burst: [heat(0.45), harm(0.35), kin(0.2)],
-    radius: 5.5,
-    trail: [heat(0.7), eff("lava", 0.3)],
-  },
-  lightning: {
-    kind: "projectile",
-    mana: 70,
-    base: { speed: 75, duration: 0.35, radius: 0.1, carrierMeasure: "electricity" },
-    physics: { gravity: 0, pierce: 2 },
-    burst: [elec(0.7), kin(0.3)],
-    radius: 2.6,
-  },
-  slimeball: {
-    kind: "projectile",
-    mana: 20,
-    base: { speed: 16, duration: 2.2, radius: 0.18, carrierMeasure: "slime" },
-    physics: { gravity: 0.5, bounces: 3 },
-    burst: [eff("slime", 0.6), harm(0.4)],
-    radius: 1.5,
-  },
-  "magic-missile": {
-    kind: "projectile",
-    mana: 70,
-    base: { speed: 18, duration: 2.5, radius: 0.18, upkeepRate: 10, carrierMeasure: "heat" },
-    physics: { gravity: 0.1, thrust: 3.5 },
-    burst: [harm(0.45), kin(0.35), heat(0.2)],
-    radius: 4.0,
-    trail: [heat(1)],
-  },
-  "long-distance": {
-    kind: "projectile",
-    mana: 0,
-    base: { speed: 45, duration: 0.16, radius: 0.04, carrierMeasure: "radiance" },
-    physics: { gravity: 0, pierce: 12 },
-    burst: [rad(1)],
-    radius: 0.3,
-    trigger: "expire",
-  },
-  "spark-trigger": {
-    kind: "projectile",
-    mana: 10,
-    base: { speed: 40, duration: 1.2, radius: 0.05 },
-    physics: { gravity: 0.05 },
-    burst: [kin(0.7), harm(0.3)],
-    radius: 0.6,
-    trigger: "contact",
-  },
-  "spark-double-trigger": {
-    kind: "projectile",
-    mana: 15,
-    base: { speed: 40, duration: 1.2, radius: 0.05 },
-    physics: { gravity: 0.05 },
-    burst: [kin(1)],
-    radius: 0.6,
-    trigger: "contact",
-    payloadDraws: 2,
-  },
-  "spark-timer": {
-    kind: "projectile",
-    mana: 10,
-    base: { speed: 40, duration: 1.2, radius: 0.05 },
-    physics: { gravity: 0.05 },
-    burst: [kin(0.7), harm(0.3)],
-    radius: 0.6,
-    trigger: "timer",
-  },
-  "spark-expiry": {
-    kind: "projectile",
-    mana: 10,
-    base: { speed: 40, duration: 0.6, radius: 0.05 },
-    physics: { gravity: 0.05 },
-    burst: [kin(0.7), harm(0.3)],
-    radius: 0.6,
-    trigger: "expire",
-  },
-  "orb-trigger": {
-    kind: "projectile",
-    mana: 40,
-    base: { speed: 10, duration: 3.0, radius: 0.3, carrierMeasure: "electricity" },
-    physics: { gravity: 0 },
-    burst: [elec(0.6), kin(0.4)],
-    radius: 1.8,
-    trigger: "contact",
-  },
-
-  // ---- Modifiers (36) ----
-  bounce: {
-    kind: "modifier",
-    mana: 0,
-    apply: (s) => {
-      s.physics.bounces = (s.physics.bounces ?? 0) + 10;
-      s.bounceMod = true;
-    },
-  },
-  "remove-bounce": {
-    kind: "modifier",
-    mana: 0,
-    apply: (s) => {
-      s.physics.bounces = 0;
-      s.bounceMod = false;
-    },
-  },
-  "explosive-bounce": {
-    kind: "modifier",
-    mana: 25,
-    apply: (s) => {
-      s.extraEmits.push({
-        exit: "match",
-        weight: 0.35,
-        effects: [harm(0.6), kin(0.4)],
-        radius: 2.0,
-      });
-    },
-  },
-  pierce: {
-    kind: "modifier",
-    mana: 75,
-    apply: (s) => {
-      s.physics.pierce = (s.physics.pierce ?? 0) + 5;
-      s.pierceMod = true;
-    },
-  },
-  homing: {
-    kind: "modifier",
-    mana: 70,
-    apply: (s) => {
-      s.physics.homing = Math.max(s.physics.homing ?? 0, 3);
-    },
-  },
-  boomerang: {
-    kind: "modifier",
-    mana: 10,
-    apply: (s) => {
-      s.physics.recall = 5;
-      s.physics.pathMode = PATH_MODE.BOOMERANG;
-    },
-  },
-  "chaotic-path": {
-    kind: "modifier",
-    mana: 0,
-    apply: (s) => {
-      s.physics.jitter = 0.85;
-      s.physics.pathMode = PATH_MODE.CHAOTIC;
-    },
-  },
-  "speed-up": {
-    kind: "modifier",
-    mana: 3,
-    apply: (s) => {
-      s.speedScale *= 1.75;
-    },
-  },
-  "heavy-shot": {
-    kind: "modifier",
-    mana: 7,
-    apply: (s) => {
-      s.speedScale *= 0.5;
-      s.damageScale *= 1.6;
-    },
-  },
-  "light-shot": {
-    kind: "modifier",
-    mana: 5,
-    apply: (s) => {
-      s.speedScale *= 1.6;
-      s.damageScale *= 0.6;
-    },
-  },
-  "damage-plus": {
-    kind: "modifier",
-    mana: 5,
-    apply: (s) => {
-      s.damageScale *= 1.5;
-    },
-  },
-  "increase-lifetime": {
-    kind: "modifier",
-    mana: 40,
-    apply: (s) => {
-      s.durationScale *= 2;
-    },
-  },
-  "reduce-lifetime": {
-    kind: "modifier",
-    mana: 10,
-    apply: (s) => {
-      s.durationScale *= 0.5;
-    },
-  },
-  accelerate: {
-    kind: "modifier",
-    mana: 20,
-    apply: (s) => {
-      s.physics.thrust = (s.physics.thrust ?? 0) + 1.5;
-      s.speedScale *= 1.35;
-    },
-  },
-  decelerate: {
-    kind: "modifier",
-    mana: 10,
-    apply: (s) => {
-      s.physics.thrust = (s.physics.thrust ?? 0) - 1.5;
-      s.speedScale *= 0.65;
-    },
-  },
-  "anti-gravity": {
-    kind: "modifier",
-    mana: 15,
-    apply: (s) => {
-      s.physics.gravity = -0.6;
-    },
-  },
-  gravity: {
-    kind: "modifier",
-    mana: 15,
-    apply: (s) => {
-      s.physics.gravity = 2.0;
-    },
-  },
-  "fire-trail": {
-    kind: "modifier",
-    mana: 10,
-    apply: (s) => {
-      s.extraEmits.push({
-        exit: "flow",
-        weight: 0.25,
-        effects: [heat(1)],
-        radius: 0.8,
-      });
-    },
-  },
-  "water-trail": {
-    kind: "modifier",
-    mana: 10,
-    apply: (s) => {
-      s.extraEmits.push({
-        exit: "flow",
-        weight: 0.25,
-        effects: [eff("liquid", 1)],
-        radius: 0.8,
-      });
-    },
-  },
-  "oil-trail": {
-    kind: "modifier",
-    mana: 10,
-    apply: (s) => {
-      s.extraEmits.push({
-        exit: "flow",
-        weight: 0.25,
-        effects: [eff("oil", 1)],
-        radius: 0.8,
-      });
-    },
-  },
-  "acid-trail": {
-    kind: "modifier",
-    mana: 15,
-    apply: (s) => {
-      s.extraEmits.push({
-        exit: "flow",
-        weight: 0.25,
-        effects: [eff("acid", 1)],
-        radius: 0.85,
-      });
-    },
-  },
-  "poison-trail": {
-    kind: "modifier",
-    mana: 10,
-    apply: (s) => {
-      s.extraEmits.push({
-        exit: "flow",
-        weight: 0.25,
-        effects: [eff("poison", 1)],
-        radius: 0.8,
-      });
-    },
-  },
-  "damage-field": {
-    kind: "modifier",
-    mana: 25,
-    apply: (s) => {
-      s.extraEmits.push({
-        exit: "flow",
-        weight: 0.35,
-        effects: [harm(0.75), heat(0.25)],
-        radius: 2.2,
-        falloff: 0.5,
-      });
-    },
-  },
-  "matter-eater": {
-    kind: "modifier",
-    mana: 60,
-    apply: (s) => {
-      s.physics.pierce = Math.max(s.physics.pierce ?? 0, 6);
-      s.extraEmits.push({
-        exit: "flow",
-        weight: 0.35,
-        effects: [harm(1)],
-        radius: 1.2,
-        falloff: 0,
-      });
-    },
-  },
-  "fireball-thrower": {
-    kind: "modifier",
-    mana: 100,
-    apply: (s) => {
-      s.extraUnits.push({
-        exit: "flow",
-        weight: 0.65,
-        makeUnit: makeFireballThrowerUnit,
-      });
-    },
-  },
-  "freeze-charge": {
-    kind: "modifier",
-    mana: 10,
-    apply: (s) => {
-      s.extraEmits.push({
-        exit: "match",
-        weight: 0.3,
-        effects: [frost(1)],
-        radius: 1.4,
-      });
-    },
-  },
-  "electric-charge": {
-    kind: "modifier",
-    mana: 20,
-    apply: (s) => {
-      s.extraEmits.push({
-        exit: "match",
-        weight: 0.3,
-        effects: [elec(1)],
-        radius: 1.8,
-      });
-    },
-  },
-  explosive: {
-    kind: "modifier",
-    mana: 30,
-    apply: (s) => {
-      s.extraEmits.push({
-        exit: "rest",
-        weight: 0.35,
-        effects: [harm(0.6), kin(0.4)],
-        radius: 3.0,
-        falloff: 1.5,
-      });
-    },
-  },
-  knockback: {
-    kind: "modifier",
-    mana: 5,
-    apply: (s) => {
-      s.extraEmits.push({
-        exit: "match",
-        weight: 0.25,
-        effects: [kin(1)],
-        radius: 1.5,
-        dirMode: DIR_MODE.FORWARD,
-      });
-    },
-  },
-  "crit-on-wet": {
-    kind: "modifier",
-    mana: 10,
-    apply: (s) => {
-      s.extraUnits.push({
-        exit: "match",
-        weight: 0.5,
-        makeUnit: () => makeSensorCritUnit(SENSOR_KIND.WET, [harm(0.7), elec(0.3)], 1.6, 10),
-      });
-    },
-  },
-  "crit-on-burning": {
-    kind: "modifier",
-    mana: 10,
-    apply: (s) => {
-      s.extraUnits.push({
-        exit: "match",
-        weight: 0.5,
-        makeUnit: () => makeSensorCritUnit(SENSOR_KIND.BURNING, [harm(0.7), heat(0.3)], 1.8, 10),
-      });
-    },
-  },
-  drag: {
-    kind: "modifier",
-    mana: 5,
-    apply: (s) => {
-      s.speedScale *= 0.72;
-      if (s.physics.pathMode === undefined) s.physics.pathMode = PATH_MODE.FLOATING;
-    },
-  },
-  wave: {
-    kind: "modifier",
-    mana: 0,
-    apply: (s) => {
-      s.physics.pathMode = PATH_MODE.SPIRAL;
-    },
-  },
-  orbit: {
-    kind: "modifier",
-    mana: 0,
-    apply: (s) => {
-      s.physics.pathMode = PATH_MODE.ORBIT;
-      s.orbitSatellite = true;
-    },
-  },
-  "ping-pong": {
-    kind: "modifier",
-    mana: 0,
-    apply: (s) => {
-      s.physics.pathMode = PATH_MODE.PING_PONG;
-    },
-  },
-  spiral: {
-    kind: "modifier",
-    mana: 0,
-    apply: (s) => {
-      s.physics.pathMode = PATH_MODE.SPIRAL;
-    },
-  },
-
-  // ---- Static Projectiles, Beams, Clouds & Materials (22) ----
-  chainsaw: {
-    kind: "static",
-    mana: 1,
-    makeSubgraph: () =>
-      makeLeafEmitSubgraph([harm(0.7), kin(0.3)], {
-        radius: 1.8,
-        shape: SHAPE.CONE,
-        falloff: 0.5,
-        length: 1.8,
-        dirMode: DIR_MODE.FORWARD,
-      }),
-  },
-  "luminous-drill": {
-    kind: "static",
-    mana: 10,
-    makeSubgraph: () =>
-      makeLeafEmitSubgraph([harm(0.65), rad(0.2), kin(0.15)], {
-        radius: 0.25,
-        shape: SHAPE.LINE,
-        length: 3.5,
-        falloff: 0.4,
-        dirMode: DIR_MODE.FORWARD,
-      }),
-  },
-  "plasma-beam": {
-    kind: "static",
-    mana: 40,
-    makeSubgraph: () => {
-      const nodes: V1NodeDoc[] = [
-        makeEntryNode("mana", { name: "in" }),
-        makeConceptNode("delay", "mana", "delay", delayParams({ duration: 0.2, radius: 0.5 })),
-      ];
-      const channels: V1ChannelDoc[] = [{ from: "in", to: "delay", weight: 1 }];
-      appendEmitGroup(nodes, channels, "delay", "rest", [heat(0.5), harm(0.35), rad(0.15)], 1, "beam", {
-        radius: 0.28,
-        shape: SHAPE.LINE,
-        length: 11,
-        upkeepRate: 45,
-        falloff: 0.3,
-        dirMode: DIR_MODE.FORWARD,
-      });
-      return makeSubgraph(nodes, channels);
-    },
-  },
-  "plasma-beam-cross": {
-    kind: "static",
-    mana: 65,
-    makeSubgraph: () =>
-      makePeriodicEmitSubgraph(0.12, 1.0, 2.4, [
-        {
-          prefix: "arm",
-          weight: 1,
-          effects: [heat(0.45), harm(0.4), rad(0.15)],
-          radius: 0.24,
-          shape: SHAPE.LINE,
-          length: 7.5,
-          falloff: 0.4,
-        },
-      ]),
-  },
-  "death-cross": {
-    kind: "static",
-    mana: 40,
-    makeSubgraph: () => {
-      const nodes: V1NodeDoc[] = [
-        makeEntryNode("mana", { name: "in" }),
-        makeConceptNode(
-          "warn",
-          "radiance",
-          "emit",
-          emitParams({ radius: 0.9, upkeepRate: 12, falloff: 1 }),
-        ),
-        makeConceptNode("delay", "mana", "delay", delayParams({ duration: 0.75, radius: 1.0 })),
-      ];
-      const [wWarn, wDelay] = dyadicWeights([0.08, 0.92], 1);
-      const channels: V1ChannelDoc[] = [
-        { from: "in", to: "warn", weight: wWarn! },
-        { from: "in", to: "delay", weight: wDelay! },
-      ];
-      const [wLine, wWall] = dyadicWeights([0.5, 0.5], 1);
-      const crossEffects = [harm(0.6), kin(0.25), heat(0.15)];
-      appendEmitGroup(nodes, channels, "delay", "rest", crossEffects, wLine!, "cross_line", {
-        radius: 0.4,
-        shape: SHAPE.LINE,
-        length: 6.5,
-        falloff: 0.5,
-      });
-      appendEmitGroup(nodes, channels, "delay", "rest", crossEffects, wWall!, "cross_wall", {
-        radius: 0.5,
-        shape: SHAPE.WALL,
-        length: 6.5,
-        falloff: 0.5,
-      });
-      return makeSubgraph(nodes, channels);
-    },
-  },
-  "unstable-crystal": {
-    kind: "static",
-    mana: 20,
-    makeSubgraph: () => {
-      const nodes: V1NodeDoc[] = [
-        makeEntryNode("mana", { name: "in" }),
-        makeConceptNode(
-          "sensor",
-          "mana",
-          "sensor",
-          sensorParams({
-            kind: SENSOR_KIND.PROXIMITY,
-            radius: 3.2,
-            threshold: 10,
-            holdMode: 1,
-            gain: 1,
-          }),
-        ),
-      ];
-      const channels: V1ChannelDoc[] = [{ from: "in", to: "sensor", weight: 1 }];
-      appendEmitGroup(nodes, channels, "sensor", "match", [harm(0.55), kin(0.45)], 1, "boom_m", {
-        radius: 3.8,
-        falloff: 1.2,
-      });
-      appendEmitGroup(nodes, channels, "sensor", "rest", [harm(0.55), kin(0.45)], 1, "boom_r", {
-        radius: 3.8,
-        falloff: 1.2,
-      });
-      return makeSubgraph(nodes, channels);
-    },
-  },
-  "rain-cloud": {
-    kind: "static",
-    mana: 20,
-    makeSubgraph: () =>
-      makePeriodicEmitSubgraph(0.4, 3.0, 0, [
-        { prefix: "rain", weight: 1, effects: [eff("liquid", 1)], radius: 3.2, falloff: 0.5 },
-      ]),
-  },
-  thundercloud: {
-    kind: "static",
-    mana: 50,
-    makeSubgraph: () =>
-      makePeriodicEmitSubgraph(0.75, 3.5, 0, [
-        { prefix: "rain", weight: 0.4, effects: [eff("liquid", 1)], radius: 3.5, falloff: 0.5 },
-        {
-          prefix: "bolt",
-          weight: 0.6,
-          effects: [elec(0.75), kin(0.25)],
-          radius: 0.4,
-          shape: SHAPE.LINE,
-          length: 5.5,
-          falloff: 0.5,
-        },
-      ]),
-  },
-  nuke: {
-    kind: "static",
-    mana: 200,
-    makeSubgraph: () => {
-      const nodes: V1NodeDoc[] = [makeEntryNode("mana", { name: "in" })];
-      const channels: V1ChannelDoc[] = [];
-      const [wGrow, wWave, wFall] = dyadicWeights([0.35, 0.5, 0.15], 1);
-      appendEmitGroup(nodes, channels, "in", "none", [heat(0.45), harm(0.35), kin(0.2)], wGrow!, "fireball", {
-        radius: 2.5,
-        growth: 4.5,
-        upkeepRate: 40,
-        falloff: 1,
-      });
-      appendEmitGroup(nodes, channels, "in", "none", [harm(0.45), kin(0.4), rad(0.15)], wWave!, "wave", {
-        radius: 9.0,
-        falloff: 1.5,
-      });
-      nodes.push(makeConceptNode("after", "mana", "delay", delayParams({ duration: 0.85, radius: 6.0 })));
-      channels.push({ from: "in", to: "after", weight: wFall! });
-      appendEmitGroup(nodes, channels, "after", "rest", [eff("granular", 0.6), heat(0.4)], 1, "fallout", {
-        radius: 8.0,
-        upkeepRate: 30,
-        falloff: 0.5,
-      });
-      return makeSubgraph(nodes, channels);
-    },
-  },
-  explosion: {
-    kind: "static",
-    mana: 80,
-    makeSubgraph: () =>
-      makeLeafEmitSubgraph([harm(0.5), kin(0.3), heat(0.2)], {
-        radius: 4.0,
-        falloff: 1.5,
-      }),
-  },
-  "circle-of-fire": {
-    kind: "static",
-    mana: 20,
-    makeSubgraph: () =>
-      makeLeafEmitSubgraph([heat(1)], { radius: 3.0, upkeepRate: 25, falloff: 0 }),
-  },
-  "circle-of-acid": {
-    kind: "static",
-    mana: 40,
-    makeSubgraph: () =>
-      makeLeafEmitSubgraph([eff("acid", 1)], {
-        radius: 1.5,
-        growth: 2.5,
-        upkeepRate: 30,
-        falloff: 0.5,
-      }),
-  },
-  "circle-of-stillness": {
-    kind: "static",
-    mana: 40,
-    makeSubgraph: () =>
-      makeLeafEmitSubgraph([frost(1)], { radius: 4.5, upkeepRate: 25, falloff: 0.5 }),
-  },
-  "summon-wall": {
-    kind: "static",
-    mana: 25,
-    makeSubgraph: () =>
-      makeLeafEmitSubgraph([eff("solid", 1)], {
-        radius: 0.6,
-        shape: SHAPE.WALL,
-        length: 5.5,
-        falloff: 0,
-      }),
-  },
-  "expanding-sphere": {
-    kind: "static",
-    mana: 70,
-    makeSubgraph: () =>
-      makeLeafEmitSubgraph([kin(0.5), harm(0.5)], {
-        radius: 0.5,
-        growth: 8.0,
-        upkeepRate: 30,
-        falloff: 1,
-      }),
-  },
-  "low-gravity-field": {
-    kind: "static",
-    mana: 30,
-    makeSubgraph: () =>
-      makeSubgraph(
-        [
-          makeEntryNode("mana", { name: "in" }),
-          makeConceptNode(
-            "mod",
-            "mana",
-            "modulate",
-            modulateParams({
-              kind: MOD_KIND.GRAVITY,
-              radius: 4.0,
-              strength: -0.4,
-              upkeepRate: 18,
-            }),
-          ),
-        ],
-        [{ from: "in", to: "mod", weight: 1 }],
-      ),
-  },
-  water: {
-    kind: "static",
-    mana: 10,
-    makeSubgraph: () => makeLeafEmitSubgraph([eff("liquid", 1)], { radius: 1.2, upkeepRate: 30 }),
-  },
-  oil: {
-    kind: "static",
-    mana: 10,
-    makeSubgraph: () => makeLeafEmitSubgraph([eff("oil", 1)], { radius: 1.2, upkeepRate: 30 }),
-  },
-  acid: {
-    kind: "static",
-    mana: 15,
-    makeSubgraph: () => makeLeafEmitSubgraph([eff("acid", 1)], { radius: 1.2, upkeepRate: 30 }),
-  },
-  lava: {
-    kind: "static",
-    mana: 25,
-    makeSubgraph: () => makeLeafEmitSubgraph([eff("lava", 1)], { radius: 1.8, upkeepRate: 35, falloff: 0.5 }),
-  },
-  "healing-circle": {
-    kind: "static",
-    mana: 30,
-    makeSubgraph: () => makeLeafEmitSubgraph([eff("healing", 1)], { radius: 3.0, upkeepRate: 20, falloff: 0 }),
-  },
-  "summon-creature": {
-    kind: "static",
-    mana: 60,
-    makeSubgraph: () => makeLeafEmitSubgraph([eff("creature", 1)], { radius: 1.0, falloff: 1 }),
-  },
-
-  // ---- Multicasts & Formations (9) ----
-  double: { kind: "multicast", mana: 0, draws: 2 },
-  triple: { kind: "multicast", mana: 2, draws: 3 },
-  quadruple: { kind: "multicast", mana: 5, draws: 4 },
-  "scatter-triple": { kind: "multicast", mana: 1, draws: 3, yaws: [-0.35, 0, 0.35] },
-  "quadruple-scatter": { kind: "multicast", mana: 2, draws: 4, yaws: [-0.45, -0.15, 0.15, 0.45] },
-  bifurcated: { kind: "multicast", mana: 1, draws: 1, yaws: [-0.32, 0.32] },
-  "behind-your-back": { kind: "multicast", mana: 0, draws: 1, yaws: [0, Math.PI] },
-  pentagon: { kind: "multicast", mana: 5, draws: 1, radialRing: true, yaws: [0, 0, 0, 0, 0] },
-  hexagon: { kind: "multicast", mana: 8, draws: 1, radialRing: true, yaws: [0, 0, 0, 0, 0, 0] },
-
-  // ---- Divide, Trigger Adders & Greek Copies (10) ----
-  "divide-2": { kind: "divide", mana: 35, copies: 2 },
-  "divide-3": { kind: "divide", mana: 50, copies: 3 },
-  "divide-4": { kind: "divide", mana: 70, copies: 4 },
-  "divide-10": { kind: "divide", mana: 200, copies: 10 },
-  "add-trigger": { kind: "add-trigger", mana: 10, trigger: "contact" },
-  "add-timer": { kind: "add-trigger", mana: 10, trigger: "timer" },
-  "add-expiry": { kind: "add-trigger", mana: 10, trigger: "expire" },
-  echo: { kind: "copy", mana: 30, which: "first" },
-  mirror: { kind: "copy", mana: 30, which: "last" },
-  tau: { kind: "copy", mana: 90, which: "next2" },
-};
-
-const CARD_ALIASES: Record<string, string> = {
-  alpha: "echo",
-  gamma: "mirror",
-};
-
-export const CARD_NAMES: readonly string[] = Object.keys(CARDS);
-
-export const CARD_GROUPS: Record<string, string[]> = {
-  projectile: Object.entries(CARDS)
-    .filter(([, c]) => c.kind === "projectile")
-    .map(([k]) => k),
-  static: Object.entries(CARDS)
-    .filter(([, c]) => c.kind === "static")
-    .map(([k]) => k),
-  modifier: Object.entries(CARDS)
-    .filter(([, c]) => c.kind === "modifier")
-    .map(([k]) => k),
-  multicast: Object.entries(CARDS)
-    .filter(([, c]) => c.kind === "multicast" || c.kind === "divide")
-    .map(([k]) => k),
-  trigger: Object.entries(CARDS)
-    .filter(([, c]) => c.kind === "add-trigger" || c.kind === "copy")
-    .map(([k]) => k),
-};
-
-/* ========================================================================= */
-/* 2. v1.0 Deck-Wand Compiler -> Canonical `ogmr-graph/1.0.0`                */
-/* ========================================================================= */
 
 export interface CompileWandResult {
   graph: V1GraphDoc;
@@ -1336,587 +70,2133 @@ export interface CompileWandResult {
   instanceCount: number;
 }
 
-const wrapAngle = (a: number): number => {
-  const w = Math.atan2(Math.sin(a), Math.cos(a));
-  return Math.max(-3.1415, Math.min(3.1415, w));
+interface LeafEffectSpec {
+  concept: string;
+  measure: AlchemyMeasureName;
+  params?: Record<string, number>;
+  weight: number;
+}
+
+type SubEffectSpec =
+  | {
+      kind: "leaf";
+      concept: string;
+      measure: AlchemyMeasureName;
+      params?: Record<string, number>;
+      weight: number;
+    }
+  | {
+      kind: "area";
+      shaper: AreaShaperConcept;
+      shaperParams: Record<string, number>;
+      effects: readonly LeafEffectSpec[];
+      weight: number;
+    }
+  | {
+      kind: "orbit";
+      orbitParams: Record<string, number>;
+      effects: readonly LeafEffectSpec[];
+      weight: number;
+    }
+  | {
+      kind: "chain";
+      chainParams: Record<string, number>;
+      effects: readonly LeafEffectSpec[];
+      weight: number;
+    };
+
+interface ShotState {
+  speedScale: number;
+  gravityDelta: number;
+  bounceAdd: number;
+  pierceAdd: number;
+  homingAdd: number;
+  radiusScale: number;
+  damageScale: number;
+  addTrigger: "match" | "rest" | null;
+  extraFlow: SubEffectSpec[];
+  extraMatch: SubEffectSpec[];
+  mana: number;
+}
+
+export interface MulticastCard {
+  readonly kind: "multicast";
+  readonly group: "multicast";
+  readonly title: string;
+  readonly mana: number;
+  readonly doc: string;
+  readonly mode:
+    | "draw"
+    | "scatter"
+    | "formation"
+    | "divide"
+    | "alpha"
+    | "gamma"
+    | "tau"
+    | "omega";
+  readonly count: number;
+  readonly spreadAngle?: number;
+  readonly forwardDist?: number;
+  readonly sides?: number;
+  readonly radius?: number;
+  readonly decay?: number;
+  readonly interval?: number;
+}
+
+export interface ProjectileCard {
+  readonly kind: "projectile";
+  readonly group: "projectile";
+  readonly title: string;
+  readonly mana: number;
+  readonly doc: string;
+  readonly carrier: "projectile" | "boomerang" | "chain" | "wave" | "area_cone";
+  readonly flowKind: "pulse" | "continuous";
+  readonly lifThreshold?: number;
+  readonly carrierParams: Record<string, number>;
+  readonly impact: readonly SubEffectSpec[];
+  readonly trail?: readonly SubEffectSpec[];
+  readonly onExpire?: readonly SubEffectSpec[];
+  readonly trigger?: "match" | "rest";
+  readonly payloadDraws?: number;
+}
+
+export interface ModifierCard {
+  readonly kind: "modifier";
+  readonly group: "modifier";
+  readonly title: string;
+  readonly mana: number;
+  readonly doc: string;
+  readonly apply: (shot: ShotState) => void;
+}
+
+export interface StaticCard {
+  readonly kind: "static";
+  readonly group: "static";
+  readonly title: string;
+  readonly mana: number;
+  readonly doc: string;
+  readonly makeSubgraph: () => V1SubgraphDoc;
+}
+
+export interface UtilityCard {
+  readonly kind: "utility";
+  readonly group: "utility";
+  readonly title: string;
+  readonly mana: number;
+  readonly doc: string;
+  readonly mode:
+    | "proximity"
+    | "wet"
+    | "raycast"
+    | "delay"
+    | "caster"
+    | "surface"
+    | "motion";
+}
+
+export type Card =
+  | MulticastCard
+  | ProjectileCard
+  | ModifierCard
+  | StaticCard
+  | UtilityCard;
+
+/* ========================================================================= */
+/* 2. Internal Subgraph Construction Helpers                                 */
+/* ========================================================================= */
+
+const leaf = (
+  measure: AlchemyMeasureName,
+  weight = 1,
+  concept = "manifest",
+  params?: Record<string, number>,
+): SubEffectSpec => ({
+  kind: "leaf",
+  concept,
+  measure,
+  params,
+  weight,
+});
+
+const leafEff = (
+  measure: AlchemyMeasureName,
+  weight = 1,
+  concept = "manifest",
+  params?: Record<string, number>,
+): LeafEffectSpec => ({
+  concept,
+  measure,
+  params,
+  weight,
+});
+
+const areaEff = (
+  shaper: AreaShaperConcept,
+  shaperParams: Record<string, number>,
+  effects: readonly LeafEffectSpec[],
+  weight = 1,
+): SubEffectSpec => ({
+  kind: "area",
+  shaper,
+  shaperParams,
+  effects,
+  weight,
+});
+
+function appendLeafEffects(
+  nodes: V1NodeDoc[],
+  channels: V1ChannelDoc[],
+  from: string,
+  exit: V1ExitKind,
+  effects: readonly LeafEffectSpec[],
+  budget: number,
+  prefix: string,
+): void {
+  if (effects.length === 0 || budget <= 0) return;
+  const weights = dyadicWeights(
+    effects.map((e) => e.weight),
+    budget,
+  );
+  for (let i = 0; i < effects.length; i++) {
+    const eff = effects[i]!;
+    const w = weights[i]!;
+    if (w <= 0) continue;
+    const name = effects.length === 1 ? prefix : `${prefix}_${i}`;
+    nodes.push(makeConceptNode(name, eff.concept, eff.params, eff.measure));
+    channels.push(makeChannel(from, name, { exit, weight: w }));
+  }
+}
+
+function appendSubEffect(
+  nodes: V1NodeDoc[],
+  channels: V1ChannelDoc[],
+  from: string,
+  exit: V1ExitKind,
+  spec: SubEffectSpec,
+  weight: number,
+  prefix: string,
+  radiusScale = 1,
+): void {
+  if (weight <= 0) return;
+  switch (spec.kind) {
+    case "leaf": {
+      nodes.push(makeConceptNode(prefix, spec.concept, spec.params, spec.measure));
+      channels.push(makeChannel(from, prefix, { exit, weight }));
+      return;
+    }
+    case "area": {
+      const scaledParams: Record<string, number> = { ...spec.shaperParams };
+      if (radiusScale !== 1 && typeof scaledParams.radius === "number") {
+        scaledParams.radius = Math.min(25, Math.max(0.2, scaledParams.radius * radiusScale));
+      }
+      if (radiusScale !== 1 && typeof scaledParams.range === "number") {
+        scaledParams.range = Math.min(30, Math.max(0.5, scaledParams.range * radiusScale));
+      }
+      nodes.push(makeConceptNode(prefix, spec.shaper, scaledParams, "mana"));
+      channels.push(makeChannel(from, prefix, { exit, weight }));
+      appendLeafEffects(nodes, channels, prefix, "flow", spec.effects, 1, `${prefix}_e`);
+      return;
+    }
+    case "orbit": {
+      nodes.push(makeConceptNode(prefix, "orbit", spec.orbitParams, "mana"));
+      channels.push(makeChannel(from, prefix, { exit, weight }));
+      appendLeafEffects(nodes, channels, prefix, "flow", spec.effects, 1, `${prefix}_f`);
+      appendLeafEffects(nodes, channels, prefix, "match", spec.effects, 1, `${prefix}_m`);
+      return;
+    }
+    case "chain": {
+      nodes.push(makeConceptNode(prefix, "chain", spec.chainParams, "mana"));
+      channels.push(makeChannel(from, prefix, { exit, weight }));
+      appendLeafEffects(nodes, channels, prefix, "match", spec.effects, 1, `${prefix}_h`);
+      return;
+    }
+  }
+}
+
+function makeStaticRaycastAreaSubgraph(
+  maxRange: number,
+  shaper: AreaShaperConcept,
+  shaperParams: Record<string, number>,
+  effects: readonly LeafEffectSpec[],
+): V1SubgraphDoc {
+  const nodes: V1NodeDoc[] = [
+    makeEntryNode("in", "mana"),
+    makeConceptNode("aim", "raycast", { maxRange }, "mana"),
+    makeEntryNode("focus", "mana"),
+    makeConceptNode("area", shaper, shaperParams, "mana"),
+  ];
+  const channels: V1ChannelDoc[] = [
+    makeChannel("in", "aim", { weight: 1 }),
+    makeChannel("aim", "focus", { exit: "match", weight: 1 }),
+    makeChannel("aim", "focus", { exit: "rest", weight: 1 }),
+    makeChannel("focus", "area", { weight: 1 }),
+  ];
+  appendLeafEffects(nodes, channels, "area", "flow", effects, 1, "eff");
+  return makeSubgraph(nodes, channels);
+}
+
+function makeStaticAreaSubgraph(
+  shaper: AreaShaperConcept,
+  shaperParams: Record<string, number>,
+  effects: readonly LeafEffectSpec[],
+  bindCaster = false,
+): V1SubgraphDoc {
+  const nodes: V1NodeDoc[] = [makeEntryNode("in", "mana")];
+  const channels: V1ChannelDoc[] = [];
+  let cursor = "in";
+  let cursorExit: V1ExitKind = "none";
+
+  if (bindCaster) {
+    nodes.push(makeConceptNode("caster", "bind_caster", undefined, "mana"));
+    channels.push(makeChannel(cursor, "caster", { weight: 1 }));
+    cursor = "caster";
+    cursorExit = "flow";
+  }
+
+  nodes.push(makeConceptNode("area", shaper, shaperParams, "mana"));
+  channels.push(makeChannel(cursor, "area", { exit: cursorExit, weight: 1 }));
+  appendLeafEffects(nodes, channels, "area", "flow", effects, 1, "eff");
+  return makeSubgraph(nodes, channels);
+}
+
+/* ========================================================================= */
+/* 3. Complete 106-Card Noita Deck-Wand Vocabulary (`ogmr.alchemy.v1`)       */
+/* ========================================================================= */
+
+export const CARDS: Record<string, Card> = {
+  // =========================================================================
+  // Group 1: Multicast / Repeat / Formations (18)
+  // =========================================================================
+  "double-spell": {
+    kind: "multicast",
+    group: "multicast",
+    title: "Double Spell",
+    mana: 2,
+    mode: "draw",
+    count: 2,
+    spreadAngle: 0.24,
+    doc: "Casts 2 spells together, or fans a single spell via scatter(2).",
+  },
+  "triple-spell": {
+    kind: "multicast",
+    group: "multicast",
+    title: "Triple Spell",
+    mana: 4,
+    mode: "draw",
+    count: 3,
+    spreadAngle: 0.36,
+    doc: "Casts 3 spells together, or fans a single spell via scatter(3).",
+  },
+  "quadruple-spell": {
+    kind: "multicast",
+    group: "multicast",
+    title: "Quadruple Spell",
+    mana: 6,
+    mode: "draw",
+    count: 4,
+    spreadAngle: 0.48,
+    doc: "Casts 4 spells together, or fans a single spell via scatter(4).",
+  },
+  "hex-scatter": {
+    kind: "multicast",
+    group: "multicast",
+    title: "Hex Scatter",
+    mana: 8,
+    mode: "scatter",
+    count: 6,
+    spreadAngle: 1.05,
+    forwardDist: 0.2,
+    doc: "Fans the following spell across 6 wide scatter loci.",
+  },
+  bifurcated: {
+    kind: "multicast",
+    group: "multicast",
+    title: "Formation: Bifurcated",
+    mana: 3,
+    mode: "scatter",
+    count: 2,
+    spreadAngle: 0.65,
+    forwardDist: 0,
+    doc: "Splits launch heading into 2 symmetrical diagonal rays via scatter(2).",
+  },
+  trifurcated: {
+    kind: "multicast",
+    group: "multicast",
+    title: "Formation: Trifurcated",
+    mana: 5,
+    mode: "scatter",
+    count: 3,
+    spreadAngle: 1.05,
+    forwardDist: 0,
+    doc: "Splits launch heading into 3 wide forward rays via scatter(3).",
+  },
+  "behind-your-back": {
+    kind: "multicast",
+    group: "multicast",
+    title: "Formation: Behind Your Back",
+    mana: 2,
+    mode: "scatter",
+    count: 2,
+    spreadAngle: Math.PI,
+    forwardDist: 0,
+    doc: "Casts simultaneously ahead and directly behind via scatter(2, pi).",
+  },
+  "pentagon-formation": {
+    kind: "multicast",
+    group: "multicast",
+    title: "Formation: Pentagon",
+    mana: 10,
+    mode: "formation",
+    count: 5,
+    sides: 5,
+    radius: 2.8,
+    spreadAngle: 6.28318,
+    doc: "Shapes a 5-sided area_polygon and fans 5 symmetric scatter rays.",
+  },
+  "hexagon-formation": {
+    kind: "multicast",
+    group: "multicast",
+    title: "Formation: Hexagon",
+    mana: 12,
+    mode: "formation",
+    count: 6,
+    sides: 6,
+    radius: 3.2,
+    spreadAngle: 6.28318,
+    doc: "Shapes a 6-sided area_polygon and fans 6 symmetric scatter rays.",
+  },
+  "octagon-formation": {
+    kind: "multicast",
+    group: "multicast",
+    title: "Formation: Octagon",
+    mana: 16,
+    mode: "formation",
+    count: 8,
+    sides: 8,
+    radius: 3.5,
+    spreadAngle: 6.28318,
+    doc: "Shapes an 8-sided area_polygon and fans 8 symmetric scatter rays.",
+  },
+  "divide-by-2": {
+    kind: "multicast",
+    group: "multicast",
+    title: "Divide By 2",
+    mana: 28,
+    mode: "divide",
+    count: 2,
+    decay: 0.5,
+    doc: "Duplicates the following spell through split_echo(2, 0.50).",
+  },
+  "divide-by-3": {
+    kind: "multicast",
+    group: "multicast",
+    title: "Divide By 3",
+    mana: 45,
+    mode: "divide",
+    count: 3,
+    decay: 0.58,
+    doc: "Triplicates the following spell through split_echo(3, 0.58).",
+  },
+  "divide-by-4": {
+    kind: "multicast",
+    group: "multicast",
+    title: "Divide By 4",
+    mana: 65,
+    mode: "divide",
+    count: 4,
+    decay: 0.62,
+    doc: "Quadruplicates the following spell through split_echo(4, 0.62).",
+  },
+  "divide-by-6": {
+    kind: "multicast",
+    group: "multicast",
+    title: "Divide By 6",
+    mana: 95,
+    mode: "divide",
+    count: 6,
+    decay: 0.68,
+    doc: "Emits 6 attenuated spell echoes through split_echo(6, 0.68).",
+  },
+  "alpha-echo": {
+    kind: "multicast",
+    group: "multicast",
+    title: "Alpha Echo",
+    mana: 35,
+    mode: "alpha",
+    count: 2,
+    decay: 0.5,
+    doc: "Greek Alpha: echoes the first spell in the wand via split_echo(2, 0.50).",
+  },
+  "gamma-repeat": {
+    kind: "multicast",
+    group: "multicast",
+    title: "Gamma Repeat",
+    mana: 40,
+    mode: "gamma",
+    count: 3,
+    interval: 0.22,
+    doc: "Greek Gamma: repeats the last spell in the wand via pulse_repeat(3).",
+  },
+  "tau-twin": {
+    kind: "multicast",
+    group: "multicast",
+    title: "Tau Twin",
+    mana: 55,
+    mode: "tau",
+    count: 2,
+    interval: 0.14,
+    doc: "Greek Tau: casts copies of the next 2 spells in parallel.",
+  },
+  "omega-burst": {
+    kind: "multicast",
+    group: "multicast",
+    title: "Omega Burst",
+    mana: 90,
+    mode: "omega",
+    count: 4,
+    interval: 0.16,
+    spreadAngle: 0.68,
+    doc: "Greek Omega: fires a timed 4-wave scatter salvo via pulse_repeat + scatter.",
+  },
+
+  // =========================================================================
+  // Group 2: Projectiles, Beams & Triggers (33)
+  // =========================================================================
+  "spark-bolt": {
+    kind: "projectile",
+    group: "projectile",
+    title: "Spark Bolt",
+    mana: 5,
+    carrier: "projectile",
+    flowKind: "pulse",
+    lifThreshold: 50,
+    carrierParams: { speed: 42, gravity: 0.2, bounce: 0, pierce: 0, homing: 0, radius: 0.08 },
+    impact: [leaf("damage", 0.65), leaf("kinetic", 0.35)],
+    doc: "Fast pulsed arcane bolt delivering focused kinetic and damage impact.",
+  },
+  "spark-bolt-trigger": {
+    kind: "projectile",
+    group: "projectile",
+    title: "Spark Bolt With Trigger",
+    mana: 10,
+    carrier: "projectile",
+    flowKind: "pulse",
+    lifThreshold: 50,
+    carrierParams: { speed: 40, gravity: 0.2, bounce: 0, pierce: 0, homing: 0, radius: 0.09 },
+    impact: [leaf("kinetic", 0.55), leaf("damage", 0.45)],
+    trigger: "match",
+    payloadDraws: 1,
+    doc: "Fast bolt releasing the next spell directly from its MATCH impact exit.",
+  },
+  "spark-bolt-timer": {
+    kind: "projectile",
+    group: "projectile",
+    title: "Spark Bolt With Timer",
+    mana: 10,
+    carrier: "projectile",
+    flowKind: "pulse",
+    lifThreshold: 50,
+    carrierParams: { speed: 38, gravity: 0.25, bounce: 0, pierce: 0, homing: 0, radius: 0.09 },
+    impact: [leaf("kinetic", 0.55), leaf("damage", 0.45)],
+    trigger: "rest",
+    payloadDraws: 1,
+    doc: "Fast bolt driving a timed hold(0.35s) impact fuse and REST expiry trigger for the next spell.",
+  },
+  "spark-double-trigger": {
+    kind: "projectile",
+    group: "projectile",
+    title: "Spark Bolt Double Trigger",
+    mana: 16,
+    carrier: "projectile",
+    flowKind: "pulse",
+    lifThreshold: 50,
+    carrierParams: { speed: 38, gravity: 0.2, bounce: 0, pierce: 0, homing: 0, radius: 0.1 },
+    impact: [leaf("kinetic", 1)],
+    trigger: "match",
+    payloadDraws: 2,
+    doc: "Bolt releasing two payload spells simultaneously on MATCH impact.",
+  },
+  "magic-arrow": {
+    kind: "projectile",
+    group: "projectile",
+    title: "Magic Arrow",
+    mana: 12,
+    carrier: "projectile",
+    flowKind: "pulse",
+    lifThreshold: 50,
+    carrierParams: { speed: 48, gravity: 1.8, bounce: 0, pierce: 0, homing: 0, radius: 0.07 },
+    impact: [leaf("kinetic", 0.6), leaf("damage", 0.4)],
+    doc: "High-velocity ballistic arrow with arcing gravity drop.",
+  },
+  "magic-bolt": {
+    kind: "projectile",
+    group: "projectile",
+    title: "Magic Bolt",
+    mana: 18,
+    carrier: "projectile",
+    flowKind: "pulse",
+    lifThreshold: 50,
+    carrierParams: { speed: 30, gravity: 0.8, bounce: 0, pierce: 0, homing: 0, radius: 0.14 },
+    impact: [
+      areaEff("area_polygon", { sides: 0, radius: 1.5 }, [
+        leafEff("damage", 0.6),
+        leafEff("kinetic", 0.4),
+      ]),
+    ],
+    doc: "Heavy arcane bolt bursting into a localized impact disk.",
+  },
+  "bouncing-burst": {
+    kind: "projectile",
+    group: "projectile",
+    title: "Bouncing Burst",
+    mana: 8,
+    carrier: "projectile",
+    flowKind: "pulse",
+    lifThreshold: 50,
+    carrierParams: { speed: 26, gravity: 1.5, bounce: 6, pierce: 0, homing: 0, radius: 0.1 },
+    impact: [leaf("kinetic", 0.65), leaf("damage", 0.35)],
+    doc: "High-ricochet projectile bouncing up to 6 times off surfaces.",
+  },
+  "energy-sphere": {
+    kind: "projectile",
+    group: "projectile",
+    title: "Energy Sphere",
+    mana: 22,
+    carrier: "projectile",
+    flowKind: "pulse",
+    lifThreshold: 50,
+    carrierParams: { speed: 18, gravity: 0.5, bounce: 3, pierce: 0, homing: 0, radius: 0.22 },
+    impact: [
+      areaEff("area_polygon", { sides: 0, radius: 1.8 }, [
+        leafEff("electric", 0.5),
+        leafEff("radiance", 0.5),
+      ]),
+    ],
+    doc: "Bouncing luminous plasma orb discharging electric and radiant energy.",
+  },
+  firebolt: {
+    kind: "projectile",
+    group: "projectile",
+    title: "Firebolt",
+    mana: 28,
+    carrier: "projectile",
+    flowKind: "pulse",
+    lifThreshold: 50,
+    carrierParams: { speed: 26, gravity: 1.2, bounce: 2, pierce: 0, homing: 0, radius: 0.14 },
+    trail: [leaf("heat", 0.2)],
+    impact: [
+      areaEff("area_polygon", { sides: 0, radius: 2.2 }, [
+        leafEff("heat", 0.6),
+        leafEff("damage", 0.4),
+      ]),
+    ],
+    doc: "Incendiary bolt shedding a continuous FLOW heat trail before bursting.",
+  },
+  fireball: {
+    kind: "projectile",
+    group: "projectile",
+    title: "Fireball",
+    mana: 42,
+    carrier: "projectile",
+    flowKind: "pulse",
+    lifThreshold: 50,
+    carrierParams: { speed: 20, gravity: 1.4, bounce: 0, pierce: 0, homing: 0, radius: 0.22 },
+    trail: [leaf("heat", 0.2)],
+    impact: [
+      areaEff("area_polygon", { sides: 0, radius: 3.2 }, [
+        leafEff("heat", 0.55),
+        leafEff("kinetic", 0.25),
+        leafEff("damage", 0.2),
+      ]),
+    ],
+    doc: "Volatile thermal sphere detonating in a wide heat and kinetic blast.",
+  },
+  "ice-shard": {
+    kind: "projectile",
+    group: "projectile",
+    title: "Ice Shard",
+    mana: 16,
+    carrier: "projectile",
+    flowKind: "pulse",
+    lifThreshold: 50,
+    carrierParams: { speed: 34, gravity: 0.4, bounce: 0, pierce: 1, homing: 0, radius: 0.1 },
+    impact: [
+      leaf("frost", 0.55),
+      leaf("ice", 0.2),
+      leaf("damage", 0.25),
+    ],
+    doc: "Piercing crystalline shard chilling targets and depositing ice.",
+  },
+  "lightning-bolt": {
+    kind: "projectile",
+    group: "projectile",
+    title: "Lightning Bolt",
+    mana: 55,
+    carrier: "projectile",
+    flowKind: "pulse",
+    lifThreshold: 50,
+    carrierParams: { speed: 78, gravity: 0, bounce: 0, pierce: 2, homing: 0, radius: 0.12 },
+    impact: [
+      areaEff("area_polygon", { sides: 0, radius: 2.6 }, [
+        leafEff("electric", 0.65),
+        leafEff("kinetic", 0.35),
+      ]),
+    ],
+    doc: "Blistering high-voltage discharge tearing through targets and wet terrain.",
+  },
+  "chain-bolt": {
+    kind: "projectile",
+    group: "projectile",
+    title: "Chain Bolt",
+    mana: 45,
+    carrier: "chain",
+    flowKind: "pulse",
+    lifThreshold: 50,
+    carrierParams: { maxHops: 5, jumpRange: 6.5 },
+    impact: [leaf("electric", 0.65), leaf("damage", 0.35)],
+    doc: "Arcing electric chain leaping across up to 5 distinct nearby targets.",
+  },
+  "acid-ball": {
+    kind: "projectile",
+    group: "projectile",
+    title: "Acid Ball",
+    mana: 32,
+    carrier: "projectile",
+    flowKind: "pulse",
+    lifThreshold: 50,
+    carrierParams: { speed: 18, gravity: 2.2, bounce: 0, pierce: 0, homing: 0, radius: 0.18 },
+    trail: [leaf("acid", 0.2)],
+    impact: [
+      areaEff("area_polygon", { sides: 0, radius: 2.3 }, [
+        leafEff("acid", 0.65),
+        leafEff("acid", 0.35, "excavate", { hardness: 3.5 }),
+      ]),
+    ],
+    doc: "Corrosive globule dripping acid and dissolving stone on impact.",
+  },
+  "slime-ball": {
+    kind: "projectile",
+    group: "projectile",
+    title: "Slime Ball",
+    mana: 18,
+    carrier: "projectile",
+    flowKind: "pulse",
+    lifThreshold: 50,
+    carrierParams: { speed: 16, gravity: 2.4, bounce: 2, pierce: 0, homing: 0, radius: 0.2 },
+    impact: [
+      areaEff("area_polygon", { sides: 0, radius: 2.2 }, [
+        leafEff("slime", 0.5, "imbue", { duration: 6 }),
+        leafEff("slime", 0.5, "damp", { factor: 0.35, upkeep: 8 }),
+      ]),
+    ],
+    doc: "Sticky gelatinous ball coating targets in slime and imposing viscous drag.",
+  },
+  "spitter-bolt": {
+    kind: "projectile",
+    group: "projectile",
+    title: "Spitter Bolt",
+    mana: 6,
+    carrier: "projectile",
+    flowKind: "pulse",
+    lifThreshold: 50,
+    carrierParams: { speed: 36, gravity: 0.6, bounce: 0, pierce: 0, homing: 0, radius: 0.08 },
+    impact: [leaf("damage", 0.55), leaf("kinetic", 0.45)],
+    doc: "Low-cost rapid bolt tuned for high-tempo multicast bursts.",
+  },
+  "luminous-drill": {
+    kind: "projectile",
+    group: "projectile",
+    title: "Luminous Drill",
+    mana: 14,
+    carrier: "projectile",
+    flowKind: "continuous",
+    carrierParams: { speed: 55, gravity: 0, bounce: 0, pierce: 4, homing: 0, radius: 0.14 },
+    impact: [
+      leaf("radiance", 0.6, "excavate", { hardness: 8 }),
+      leaf("radiance", 0.4),
+    ],
+    doc: "Continuous coherent cutting beam carving dense rock without LIF gating.",
+  },
+  "plasma-beam": {
+    kind: "projectile",
+    group: "projectile",
+    title: "Plasma Beam",
+    mana: 28,
+    carrier: "projectile",
+    flowKind: "continuous",
+    carrierParams: { speed: 44, gravity: 0, bounce: 0, pierce: 3, homing: 0, radius: 0.16 },
+    trail: [leaf("heat", 0.2)],
+    impact: [leaf("heat", 0.55), leaf("radiance", 0.45)],
+    doc: "Continuous thermal-radiant plasma stream slicing across the line of fire.",
+  },
+  "plasma-cutter": {
+    kind: "projectile",
+    group: "projectile",
+    title: "Plasma Cutter",
+    mana: 36,
+    carrier: "projectile",
+    flowKind: "continuous",
+    carrierParams: { speed: 38, gravity: 0, bounce: 0, pierce: 4, homing: 0, radius: 0.18 },
+    impact: [
+      leaf("heat", 0.55, "excavate", { hardness: 12 }),
+      leaf("heat", 0.45),
+    ],
+    doc: "Continuous industrial excavation beam shearing steel and bedrock.",
+  },
+  chainsaw: {
+    kind: "projectile",
+    group: "projectile",
+    title: "Chainsaw",
+    mana: 4,
+    carrier: "area_cone",
+    flowKind: "continuous",
+    carrierParams: { angle: 0.75, range: 2.6 },
+    impact: [
+      leaf("damage", 0.65),
+      leaf("kinetic", 0.35, "excavate", { hardness: 4 }),
+    ],
+    doc: "Continuous close-quarters cutting cone shredding nearby targets and timber.",
+  },
+  "digging-bolt": {
+    kind: "projectile",
+    group: "projectile",
+    title: "Digging Bolt",
+    mana: 8,
+    carrier: "projectile",
+    flowKind: "continuous",
+    carrierParams: { speed: 30, gravity: 0, bounce: 0, pierce: 2, homing: 0, radius: 0.22 },
+    impact: [
+      leaf("kinetic", 0.75, "excavate", { hardness: 5.5 }),
+      leaf("kinetic", 0.25),
+    ],
+    doc: "Continuous kinetic auger boring tunnels through soil and stone.",
+  },
+  "black-hole": {
+    kind: "projectile",
+    group: "projectile",
+    title: "Black Hole",
+    mana: 140,
+    carrier: "projectile",
+    flowKind: "continuous",
+    carrierParams: { speed: 4.5, gravity: 0, bounce: 0, pierce: 12, homing: 0, radius: 0.55 },
+    trail: [
+      areaEff(
+        "area_polygon",
+        { sides: 0, radius: 2.8 },
+        [
+          leafEff("mana", 0.5, "attract", { strength: 48, upkeep: 12 }),
+          leafEff("mana", 0.5, "excavate", { hardness: 16 }),
+        ],
+        0.25,
+      ),
+    ],
+    impact: [leaf("mana", 0.6, "excavate", { hardness: 18 }), leaf("damage", 0.4)],
+    onExpire: [
+      areaEff("area_polygon", { sides: 0, radius: 3.0 }, [leafEff("damage", 1)]),
+    ],
+    doc: "Slow relentless gravity singularity pulling bodies and excavating everything ahead.",
+  },
+  "teleport-bolt": {
+    kind: "projectile",
+    group: "projectile",
+    title: "Teleport Bolt",
+    mana: 26,
+    carrier: "projectile",
+    flowKind: "pulse",
+    lifThreshold: 50,
+    carrierParams: { speed: 42, gravity: 0, bounce: 0, pierce: 0, homing: 0, radius: 0.1 },
+    impact: [leaf("mana", 1, "teleport", { maxRange: 24 })],
+    onExpire: [leaf("mana", 1, "teleport", { maxRange: 24 })],
+    doc: "Translocates the caster directly to the bolt's impact or expiry point.",
+  },
+  "swapper-bolt": {
+    kind: "projectile",
+    group: "projectile",
+    title: "Swapper Bolt",
+    mana: 30,
+    carrier: "projectile",
+    flowKind: "pulse",
+    lifThreshold: 50,
+    carrierParams: { speed: 40, gravity: 0, bounce: 0, pierce: 0, homing: 0, radius: 0.12 },
+    impact: [leaf("mana", 1, "swap", { maxRange: 24 })],
+    doc: "Instantly exchanges spatial positions between caster and struck entity.",
+  },
+  "boomerang-disc": {
+    kind: "projectile",
+    group: "projectile",
+    title: "Boomerang Disc",
+    mana: 22,
+    carrier: "boomerang",
+    flowKind: "pulse",
+    lifThreshold: 50,
+    carrierParams: { speed: 22, returnDist: 7.5, radius: 0.32 },
+    impact: [leaf("damage", 0.7), leaf("kinetic", 0.3)],
+    onExpire: [
+      areaEff("area_polygon", { sides: 0, radius: 3.2 }, [
+        leafEff("radiance", 0.65),
+        leafEff("kinetic", 0.35, "repel", { strength: 28, upkeep: 8 }),
+      ]),
+    ],
+    doc: "Returning curved sawblade slicing targets on MATCH and discharging a radiant kinetic catch burst on REST.",
+  },
+  "shockwave-nova": {
+    kind: "projectile",
+    group: "projectile",
+    title: "Shockwave Nova",
+    mana: 38,
+    carrier: "wave",
+    flowKind: "pulse",
+    lifThreshold: 50,
+    carrierParams: { expandSpeed: 14, maxRadius: 8.5 },
+    impact: [
+      leaf("kinetic", 0.5, "launch", { impulseScale: 10 }),
+      leaf("damage", 0.5),
+    ],
+    doc: "Expanding circular shockfront hurling entities outward along its wavefront.",
+  },
+  "healing-bolt": {
+    kind: "projectile",
+    group: "projectile",
+    title: "Healing Bolt",
+    mana: 20,
+    carrier: "projectile",
+    flowKind: "pulse",
+    lifThreshold: 50,
+    carrierParams: { speed: 24, gravity: 0.3, bounce: 2, pierce: 0, homing: 0, radius: 0.16 },
+    impact: [leaf("cohesion", 0.7), leaf("radiance", 0.3)],
+    doc: "Restorative bolt knitting cohesion and vitality on impact.",
+  },
+  "oil-glob": {
+    kind: "projectile",
+    group: "projectile",
+    title: "Oil Glob",
+    mana: 16,
+    carrier: "projectile",
+    flowKind: "pulse",
+    lifThreshold: 50,
+    carrierParams: { speed: 17, gravity: 3.0, bounce: 0, pierce: 0, homing: 0, radius: 0.22 },
+    impact: [
+      areaEff("area_polygon", { sides: 0, radius: 2.5 }, [
+        leafEff("oil", 0.6),
+        leafEff("oil", 0.4, "imbue", { duration: 8 }),
+      ]),
+    ],
+    doc: "Heavy hydrocarbon globule slicking surfaces and priming targets for ignition.",
+  },
+  "lava-orb": {
+    kind: "projectile",
+    group: "projectile",
+    title: "Lava Orb",
+    mana: 38,
+    carrier: "projectile",
+    flowKind: "pulse",
+    lifThreshold: 50,
+    carrierParams: { speed: 14, gravity: 3.4, bounce: 0, pierce: 0, homing: 0, radius: 0.24 },
+    trail: [leaf("heat", 0.2)],
+    impact: [
+      areaEff("area_polygon", { sides: 0, radius: 2.6 }, [
+        leafEff("lava", 0.65),
+        leafEff("heat", 0.35),
+      ]),
+    ],
+    doc: "Lobbed sphere of molten silicate pouring lava across the impact zone.",
+  },
+  "gunpowder-shell": {
+    kind: "projectile",
+    group: "projectile",
+    title: "Gunpowder Shell",
+    mana: 34,
+    carrier: "projectile",
+    flowKind: "pulse",
+    lifThreshold: 50,
+    carrierParams: { speed: 16, gravity: 3.8, bounce: 0, pierce: 0, homing: 0, radius: 0.24 },
+    impact: [
+      areaEff("area_polygon", { sides: 0, radius: 3.4 }, [
+        leafEff("gunpowder", 0.5),
+        leafEff("heat", 0.5, "catalyze", { boost: 3.2 }),
+      ]),
+    ],
+    doc: "Mortar canister scattering volatile gunpowder and catalyzing immediate detonation.",
+  },
+  "frost-nova-wave": {
+    kind: "projectile",
+    group: "projectile",
+    title: "Frost Nova Wave",
+    mana: 32,
+    carrier: "wave",
+    flowKind: "pulse",
+    lifThreshold: 50,
+    carrierParams: { expandSpeed: 11, maxRadius: 7.5 },
+    impact: [leaf("frost", 0.65), leaf("ice", 0.35)],
+    doc: "Expanding cryogenic wavefront freezing liquids and chilling targets in range.",
+  },
+  "holy-lance": {
+    kind: "projectile",
+    group: "projectile",
+    title: "Holy Lance",
+    mana: 34,
+    carrier: "projectile",
+    flowKind: "pulse",
+    lifThreshold: 50,
+    carrierParams: { speed: 58, gravity: 0, bounce: 0, pierce: 4, homing: 0, radius: 0.1 },
+    impact: [leaf("radiance", 0.5), leaf("damage", 0.5)],
+    doc: "High-speed penetrating radiant spear piercing up to 4 targets.",
+  },
+  "flamethrower-stream": {
+    kind: "projectile",
+    group: "projectile",
+    title: "Flamethrower Stream",
+    mana: 24,
+    carrier: "projectile",
+    flowKind: "continuous",
+    carrierParams: { speed: 22, gravity: -0.4, bounce: 0, pierce: 0, homing: 0, radius: 0.24 },
+    trail: [leaf("heat", 0.2)],
+    impact: [
+      areaEff("area_cone", { angle: 0.85, range: 4.0 }, [
+        leafEff("heat", 0.7),
+        leafEff("heat", 0.3, "catalyze", { boost: 2.2 }),
+      ]),
+    ],
+    doc: "Continuous buoyant thermal stream catalyzing ignition across a forward cone.",
+  },
+
+  // =========================================================================
+  // Group 3: Modifiers, Arcs & Trails (26)
+  // =========================================================================
+  "damage-plus": {
+    kind: "modifier",
+    group: "modifier",
+    title: "Damage Plus",
+    mana: 8,
+    doc: "Adds focused structural damage to the next spell's impact.",
+    apply: (s) => {
+      s.damageScale *= 1.35;
+      s.extraMatch.push(leaf("damage", 0.45));
+    },
+  },
+  "heavy-shot": {
+    kind: "modifier",
+    group: "modifier",
+    title: "Heavy Shot",
+    mana: 10,
+    doc: "Trades speed for larger caliber, kinetic knockback, and heavy trauma.",
+    apply: (s) => {
+      s.speedScale *= 0.6;
+      s.radiusScale *= 1.4;
+      s.damageScale *= 1.5;
+      s.extraMatch.push(
+        leaf("kinetic", 0.35, "launch", { impulseScale: 11 }),
+        leaf("damage", 0.4),
+      );
+    },
+  },
+  "speed-up": {
+    kind: "modifier",
+    group: "modifier",
+    title: "Speed Up",
+    mana: 4,
+    doc: "Accelerates carrier launch speed by 1.65x.",
+    apply: (s) => {
+      s.speedScale *= 1.65;
+    },
+  },
+  homing: {
+    kind: "modifier",
+    group: "modifier",
+    title: "Homing",
+    mana: 40,
+    doc: "Applies angular steering toward the nearest target in flight.",
+    apply: (s) => {
+      s.homingAdd += 6.5;
+    },
+  },
+  piercing: {
+    kind: "modifier",
+    group: "modifier",
+    title: "Piercing Shot",
+    mana: 55,
+    doc: "Grants +4 entity penetrations to the following projectile.",
+    apply: (s) => {
+      s.pierceAdd += 4;
+    },
+  },
+  bouncing: {
+    kind: "modifier",
+    group: "modifier",
+    title: "Bouncing Shot",
+    mana: 8,
+    doc: "Grants +5 surface reflections to the following projectile.",
+    apply: (s) => {
+      s.bounceAdd += 5;
+    },
+  },
+  "gravity-arc": {
+    kind: "modifier",
+    group: "modifier",
+    title: "Gravity Arc",
+    mana: 6,
+    doc: "Pulls projectile trajectory sharply downward for mortar arcs.",
+    apply: (s) => {
+      s.gravityDelta += 5.5;
+    },
+  },
+  "anti-gravity-arc": {
+    kind: "modifier",
+    group: "modifier",
+    title: "Anti-Gravity Arc",
+    mana: 8,
+    doc: "Applies negative gravity so projectiles climb upward along their path.",
+    apply: (s) => {
+      s.gravityDelta -= 4.5;
+    },
+  },
+  "orbit-arc": {
+    kind: "modifier",
+    group: "modifier",
+    title: "Orbit Arc",
+    mana: 22,
+    doc: "Attaches a revolving satellite orbit along the carrier's FLOW frame.",
+    apply: (s) => {
+      s.extraFlow.push({
+        kind: "orbit",
+        orbitParams: { radius: 2.0, angularSpeed: 5.5, phaseOffset: 0, duration: 4.0 },
+        effects: [leafEff("radiance", 0.5), leafEff("damage", 0.5)],
+        weight: 0.2,
+      });
+    },
+  },
+  "fire-trail": {
+    kind: "modifier",
+    group: "modifier",
+    title: "Fire Trail",
+    mana: 10,
+    doc: "Emits a continuous FLOW trail of heat along flight.",
+    apply: (s) => {
+      s.extraFlow.push(leaf("heat", 0.2));
+    },
+  },
+  "oil-trail": {
+    kind: "modifier",
+    group: "modifier",
+    title: "Oil Trail",
+    mana: 10,
+    doc: "Emits a continuous FLOW trail of flammable oil along flight.",
+    apply: (s) => {
+      s.extraFlow.push(leaf("oil", 0.2));
+    },
+  },
+  "acid-trail": {
+    kind: "modifier",
+    group: "modifier",
+    title: "Acid Trail",
+    mana: 16,
+    doc: "Emits a continuous FLOW trail of corrosive acid along flight.",
+    apply: (s) => {
+      s.extraFlow.push(leaf("acid", 0.2));
+    },
+  },
+  "water-trail": {
+    kind: "modifier",
+    group: "modifier",
+    title: "Water Trail",
+    mana: 8,
+    doc: "Emits a continuous FLOW trail of conductive water along flight.",
+    apply: (s) => {
+      s.extraFlow.push(leaf("water", 0.2));
+    },
+  },
+  "gunpowder-trail": {
+    kind: "modifier",
+    group: "modifier",
+    title: "Gunpowder Trail",
+    mana: 14,
+    doc: "Emits a continuous FLOW fuse line of granular gunpowder along flight.",
+    apply: (s) => {
+      s.extraFlow.push(leaf("gunpowder", 0.2));
+    },
+  },
+  "electric-arc": {
+    kind: "modifier",
+    group: "modifier",
+    title: "Electric Arc",
+    mana: 24,
+    doc: "Forks a 3-hop electric chain out of every impact.",
+    apply: (s) => {
+      s.extraMatch.push({
+        kind: "chain",
+        chainParams: { maxHops: 3, jumpRange: 5.0 },
+        effects: [leafEff("electric", 0.7), leafEff("damage", 0.3)],
+        weight: 0.45,
+      });
+    },
+  },
+  "freeze-charge": {
+    kind: "modifier",
+    group: "modifier",
+    title: "Freeze Charge",
+    mana: 16,
+    doc: "Infuses impact with cryogenic frost and an icy coating.",
+    apply: (s) => {
+      s.extraMatch.push(
+        leaf("frost", 0.35),
+        leaf("ice", 0.25, "imbue", { duration: 4.5 }),
+      );
+    },
+  },
+  "weakening-curse": {
+    kind: "modifier",
+    group: "modifier",
+    title: "Weakening Curse",
+    mana: 22,
+    doc: "Projects a vulnerability field at impact amplifying incoming damage.",
+    apply: (s) => {
+      s.extraMatch.push(
+        areaEff(
+          "area_polygon",
+          { sides: 0, radius: 2.4 },
+          [leafEff("mana", 1, "weaken", { factor: 1.85, upkeep: 8 })],
+          0.4,
+        ),
+      );
+    },
+  },
+  "accelerate-boost": {
+    kind: "modifier",
+    group: "modifier",
+    title: "Accelerate Boost",
+    mana: 16,
+    doc: "Boosts projectile speed and leaves a kinetic haste slipstream on FLOW.",
+    apply: (s) => {
+      s.speedScale *= 1.35;
+      s.extraFlow.push(
+        areaEff(
+          "area_polygon",
+          { sides: 0, radius: 1.9 },
+          [leafEff("kinetic", 1, "accelerate", { factor: 1.8, upkeep: 8 })],
+          0.2,
+        ),
+      );
+    },
+  },
+  "damp-field": {
+    kind: "modifier",
+    group: "modifier",
+    title: "Damp Field",
+    mana: 16,
+    doc: "Deploys a viscous drag field at impact slowing trapped bodies.",
+    apply: (s) => {
+      s.extraMatch.push(
+        areaEff(
+          "area_polygon",
+          { sides: 0, radius: 2.6 },
+          [leafEff("water", 1, "damp", { factor: 0.3, upkeep: 8 })],
+          0.4,
+        ),
+      );
+    },
+  },
+  "tether-hook": {
+    kind: "modifier",
+    group: "modifier",
+    title: "Tether Hook",
+    mana: 20,
+    doc: "Binds struck targets with an elastic spring tether on impact.",
+    apply: (s) => {
+      s.extraMatch.push(
+        leaf("kinetic", 0.4, "tether", { stiffness: 24, maxLength: 9, upkeep: 8 }),
+      );
+    },
+  },
+  "catalyze-spark": {
+    kind: "modifier",
+    group: "modifier",
+    title: "Catalyze Spark",
+    mana: 18,
+    doc: "Accelerates thermal and explosive reagent reactions across the impact zone.",
+    apply: (s) => {
+      s.extraMatch.push(
+        areaEff(
+          "area_polygon",
+          { sides: 0, radius: 2.8 },
+          [leafEff("heat", 1, "catalyze", { boost: 3.2 })],
+          0.45,
+        ),
+      );
+    },
+  },
+  "imbue-oil": {
+    kind: "modifier",
+    group: "modifier",
+    title: "Imbue Oil",
+    mana: 12,
+    doc: "Coats impacted entities and surfaces in flammable oil.",
+    apply: (s) => {
+      s.extraMatch.push(
+        areaEff(
+          "area_polygon",
+          { sides: 0, radius: 2.2 },
+          [leafEff("oil", 1, "imbue", { duration: 8 })],
+          0.35,
+        ),
+      );
+    },
+  },
+  "imbue-poison": {
+    kind: "modifier",
+    group: "modifier",
+    title: "Imbue Poison",
+    mana: 14,
+    doc: "Coats impacted entities in persistent bio-active poison.",
+    apply: (s) => {
+      s.extraMatch.push(
+        areaEff(
+          "area_polygon",
+          { sides: 0, radius: 2.2 },
+          [leafEff("poison", 1, "imbue", { duration: 8 })],
+          0.35,
+        ),
+      );
+    },
+  },
+  "imbue-acid": {
+    kind: "modifier",
+    group: "modifier",
+    title: "Imbue Acid",
+    mana: 18,
+    doc: "Coats impacted entities and armor in corrosive acid.",
+    apply: (s) => {
+      s.extraMatch.push(
+        areaEff(
+          "area_polygon",
+          { sides: 0, radius: 2.2 },
+          [leafEff("acid", 1, "imbue", { duration: 6 })],
+          0.35,
+        ),
+      );
+    },
+  },
+  "add-trigger": {
+    kind: "modifier",
+    group: "modifier",
+    title: "Add Trigger",
+    mana: 12,
+    doc: "Attaches a MATCH impact trigger payload to the following projectile.",
+    apply: (s) => {
+      s.addTrigger = "match";
+    },
+  },
+  "add-timer": {
+    kind: "modifier",
+    group: "modifier",
+    title: "Add Timer",
+    mana: 12,
+    doc: "Attaches a REST timer expiry payload to the following projectile.",
+    apply: (s) => {
+      s.addTrigger = "rest";
+    },
+  },
+
+  // =========================================================================
+  // Group 4: Static Areas, Shields & Materials (22)
+  // =========================================================================
+  "circle-of-shielding": {
+    kind: "static",
+    group: "static",
+    title: "Circle of Shielding",
+    mana: 36,
+    doc: "Sustained circular protective barrier absorbing incoming hazards.",
+    makeSubgraph: () =>
+      makeStaticAreaSubgraph("area_polygon", { sides: 0, radius: 3.2 }, [
+        leafEff("mana", 1, "barrier", { strength: 65, upkeep: 10 }),
+      ]),
+  },
+  "energy-shield": {
+    kind: "static",
+    group: "static",
+    title: "Energy Shield",
+    mana: 40,
+    doc: "Caster-bound directional sector shield deflecting frontal assaults.",
+    makeSubgraph: () =>
+      makeStaticAreaSubgraph(
+        "area_cone",
+        { angle: 1.4, range: 2.8 },
+        [leafEff("mana", 1, "barrier", { strength: 80, upkeep: 12 })],
+        true,
+      ),
+  },
+  "square-barrier": {
+    kind: "static",
+    group: "static",
+    title: "Square Barrier",
+    mana: 34,
+    doc: "Hardened 4-sided stone barrier perimeter.",
+    makeSubgraph: () =>
+      makeStaticAreaSubgraph("area_polygon", { sides: 4, radius: 3.0 }, [
+        leafEff("stone", 1, "barrier", { strength: 75, upkeep: 10 }),
+      ]),
+  },
+  "wall-of-fire": {
+    kind: "static",
+    group: "static",
+    title: "Wall of Fire",
+    mana: 32,
+    doc: "Transverse blazing barrier radiating heat and catalyzing nearby fuel.",
+    makeSubgraph: () =>
+      makeStaticAreaSubgraph("area_wall", { width: 6.0, thickness: 1.2 }, [
+        leafEff("heat", 0.7, "manifest"),
+        leafEff("heat", 0.3, "catalyze", { boost: 2.2 }),
+      ]),
+  },
+  "wall-of-stone": {
+    kind: "static",
+    group: "static",
+    title: "Wall of Stone",
+    mana: 30,
+    doc: "Raises a forward transverse stone rampart via scatter(1, 0, 3.0) and tempers it via hold(0.08s) -> alloy.",
+    makeSubgraph: () => {
+      const [wBuild, wAlloy] = dyadicBudgetPair(0.78, 1);
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeConceptNode(
+          "step",
+          "scatter",
+          { count: 1, spreadAngle: 0, forwardDist: 3.0 },
+          "mana",
+        ),
+        makeConceptNode("wall_zone", "area_wall", { width: 5.5, thickness: 1.4 }, "mana"),
+        makeConceptNode("build_stone", "manifest", undefined, "stone"),
+        makeConceptNode("temper_hold", "hold", { duration: 0.08 }, "mana"),
+        makeConceptNode("alloy_zone", "area_wall", { width: 5.5, thickness: 1.4 }, "mana"),
+        makeConceptNode("temper_alloy", "alloy", { temper: 2.5 }, "stone"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "step", { weight: 1 }),
+        makeChannel("step", "wall_zone", { exit: "match", weight: wBuild }),
+        makeChannel("wall_zone", "build_stone", { exit: "flow", weight: 1 }),
+        makeChannel("step", "temper_hold", { exit: "match", weight: wAlloy }),
+        makeChannel("temper_hold", "alloy_zone", { exit: "rest", weight: 1 }),
+        makeChannel("alloy_zone", "temper_alloy", { exit: "flow", weight: 1 }),
+      ];
+      return makeSubgraph(nodes, channels);
+    },
+  },
+  "circle-of-vigour": {
+    kind: "static",
+    group: "static",
+    title: "Circle of Vigour",
+    mana: 45,
+    doc: "Restorative circular aura mending cohesion and radiant vitality.",
+    makeSubgraph: () =>
+      makeStaticAreaSubgraph("area_polygon", { sides: 0, radius: 3.5 }, [
+        leafEff("cohesion", 0.7, "manifest"),
+        leafEff("radiance", 0.3, "manifest"),
+      ]),
+  },
+  "circle-of-acid": {
+    kind: "static",
+    group: "static",
+    title: "Circle of Acid",
+    mana: 42,
+    doc: "Floods a circular zone with corrosive acid and acid coatings.",
+    makeSubgraph: () =>
+      makeStaticAreaSubgraph("area_polygon", { sides: 0, radius: 3.4 }, [
+        leafEff("acid", 0.7, "manifest"),
+        leafEff("acid", 0.3, "imbue", { duration: 6 }),
+      ]),
+  },
+  "circle-of-oil": {
+    kind: "static",
+    group: "static",
+    title: "Circle of Oil",
+    mana: 32,
+    doc: "Drenches a circular zone in flammable oil ready for catalysis.",
+    makeSubgraph: () =>
+      makeStaticAreaSubgraph("area_polygon", { sides: 0, radius: 3.6 }, [
+        leafEff("oil", 0.65, "manifest"),
+        leafEff("oil", 0.35, "imbue", { duration: 10 }),
+      ]),
+  },
+  "sea-of-lava": {
+    kind: "static",
+    group: "static",
+    title: "Sea of Lava",
+    mana: 80,
+    doc: "Expansive deluge of molten lava radiating intense thermal flux.",
+    makeSubgraph: () =>
+      makeStaticAreaSubgraph("area_polygon", { sides: 0, radius: 5.5 }, [
+        leafEff("lava", 0.75, "manifest"),
+        leafEff("heat", 0.25, "manifest"),
+      ]),
+  },
+  "sea-of-water": {
+    kind: "static",
+    group: "static",
+    title: "Sea of Water",
+    mana: 48,
+    doc: "Expansive aqueous flood soaking entities and priming electric arcs.",
+    makeSubgraph: () =>
+      makeStaticAreaSubgraph("area_polygon", { sides: 0, radius: 5.5 }, [
+        leafEff("water", 0.75, "manifest"),
+        leafEff("water", 0.25, "imbue", { duration: 8 }),
+      ]),
+  },
+  "transmute-oil": {
+    kind: "static",
+    group: "static",
+    title: "Transmute Oil",
+    mana: 38,
+    doc: "Traces raycast(10) downrange and alchemically converts existing matter into oil.",
+    makeSubgraph: () =>
+      makeStaticRaycastAreaSubgraph(10, "area_polygon", { sides: 0, radius: 3.5 }, [
+        leafEff("oil", 1, "transmute"),
+      ]),
+  },
+  "transmute-ice": {
+    kind: "static",
+    group: "static",
+    title: "Transmute Ice",
+    mana: 38,
+    doc: "Traces raycast(10) downrange and alchemically crystallizes existing matter into ice.",
+    makeSubgraph: () =>
+      makeStaticRaycastAreaSubgraph(10, "area_polygon", { sides: 0, radius: 3.5 }, [
+        leafEff("ice", 1, "transmute"),
+      ]),
+  },
+  "transmute-stone": {
+    kind: "static",
+    group: "static",
+    title: "Transmute Stone",
+    mana: 38,
+    doc: "Traces raycast(10) downrange and alchemically petrifies existing matter into stone.",
+    makeSubgraph: () =>
+      makeStaticRaycastAreaSubgraph(10, "area_polygon", { sides: 0, radius: 3.5 }, [
+        leafEff("stone", 1, "transmute"),
+      ]),
+  },
+  "gravity-well": {
+    kind: "static",
+    group: "static",
+    title: "Gravity Well",
+    mana: 44,
+    doc: "Reversible inward pull field collapsing bodies toward the center.",
+    makeSubgraph: () =>
+      makeStaticAreaSubgraph("area_polygon", { sides: 0, radius: 4.5 }, [
+        leafEff("mana", 1, "attract", { strength: 38, upkeep: 10 }),
+      ]),
+  },
+  "repulsion-field": {
+    kind: "static",
+    group: "static",
+    title: "Repulsion Field",
+    mana: 40,
+    doc: "Reversible outward kinetic push field sweeping projectiles and foes back.",
+    makeSubgraph: () =>
+      makeStaticAreaSubgraph("area_polygon", { sides: 0, radius: 4.2 }, [
+        leafEff("kinetic", 1, "repel", { strength: 36, upkeep: 10 }),
+      ]),
+  },
+  "vortex-cyclone": {
+    kind: "static",
+    group: "static",
+    title: "Vortex Cyclone",
+    mana: 46,
+    doc: "Annular tangential swirl field entraining bodies around a hollow eye.",
+    makeSubgraph: () =>
+      makeStaticAreaSubgraph("area_ring", { innerRadius: 0.8, outerRadius: 4.8 }, [
+        leafEff("kinetic", 1, "vortex", { strength: 42, upkeep: 10 }),
+      ]),
+  },
+  "levitation-field": {
+    kind: "static",
+    group: "static",
+    title: "Levitation Field",
+    mana: 30,
+    doc: "Reversible buoyant lift zone suspending bodies against gravity.",
+    makeSubgraph: () =>
+      makeStaticAreaSubgraph("area_polygon", { sides: 0, radius: 4.0 }, [
+        leafEff("mana", 1, "levitate", { lift: 22, upkeep: 8 }),
+      ]),
+  },
+  "anchor-trap": {
+    kind: "static",
+    group: "static",
+    title: "Anchor Trap",
+    mana: 36,
+    doc: "Hexagonal immobilization seal pinning entities in place.",
+    makeSubgraph: () =>
+      makeStaticAreaSubgraph("area_polygon", { sides: 6, radius: 3.2 }, [
+        leafEff("stone", 1, "anchor", { strength: 45, upkeep: 10 }),
+      ]),
+  },
+  "cloak-field": {
+    kind: "static",
+    group: "static",
+    title: "Cloak Field",
+    mana: 32,
+    doc: "Caster-bound concealment field masking presence from hostile sensors.",
+    makeSubgraph: () =>
+      makeStaticAreaSubgraph(
+        "area_polygon",
+        { sides: 0, radius: 2.8 },
+        [leafEff("mana", 1, "cloak", { opacity: 0.2, upkeep: 8 })],
+        true,
+      ),
+  },
+  "dispel-pulse": {
+    kind: "static",
+    group: "static",
+    title: "Dispel Pulse",
+    mana: 34,
+    doc: "Counter-field pulse neutralizing hostile barriers and sustained enchantments.",
+    makeSubgraph: () =>
+      makeStaticAreaSubgraph("area_polygon", { sides: 0, radius: 4.5 }, [
+        leafEff("mana", 1, "dispel", { strength: 35 }),
+      ]),
+  },
+  "distill-elixir": {
+    kind: "static",
+    group: "static",
+    title: "Distill Elixir",
+    mana: 28,
+    doc: "Refines and concentrates aqueous reagents inside a circular alembic.",
+    makeSubgraph: () =>
+      makeStaticAreaSubgraph("area_polygon", { sides: 0, radius: 3.2 }, [
+        leafEff("water", 1, "distill", { purity: 2.5 }),
+      ]),
+  },
+  "forge-alloy": {
+    kind: "static",
+    group: "static",
+    title: "Forge Alloy",
+    mana: 36,
+    doc: "Tempers solid matter along a wall into hardened metallic alloy.",
+    makeSubgraph: () =>
+      makeStaticAreaSubgraph("area_wall", { width: 4.2, thickness: 1.2 }, [
+        leafEff("metal", 1, "alloy", { temper: 4.0 }),
+      ]),
+  },
+
+  // =========================================================================
+  // Group 5: Utilities & World Sensors (7)
+  // =========================================================================
+  "proximity-trigger": {
+    kind: "utility",
+    group: "utility",
+    title: "Proximity Trigger",
+    mana: 18,
+    mode: "proximity",
+    doc: "Seals via sense_hostile and unleashes the next spell when an enemy enters.",
+  },
+  "wet-trigger": {
+    kind: "utility",
+    group: "utility",
+    title: "Wet Trigger",
+    mana: 16,
+    mode: "wet",
+    doc: "Senses water via sense_substance to trigger wet shatter or prime lightning combos.",
+  },
+  "raycast-sight": {
+    kind: "utility",
+    group: "utility",
+    title: "Raycast Sight",
+    mana: 14,
+    mode: "raycast",
+    doc: "Traces an instant geometric raycast and casts the next spell at the hit point.",
+  },
+  "delay-fuse": {
+    kind: "utility",
+    group: "utility",
+    title: "Delay Fuse",
+    mana: 12,
+    mode: "delay",
+    doc: "Seals incoming energy inside a timed hold(1.2s) before unsealing to REST.",
+  },
+  "return-caster": {
+    kind: "utility",
+    group: "utility",
+    title: "Return Caster",
+    mana: 10,
+    mode: "caster",
+    doc: "Rebinds outLocus onto the caster via bind_caster before executing the next spell.",
+  },
+  "ground-anchor": {
+    kind: "utility",
+    group: "utility",
+    title: "Ground Anchor",
+    mana: 10,
+    mode: "surface",
+    doc: "Projects outLocus downward onto terrain via bind_surface before casting.",
+  },
+  "motion-tripwire": {
+    kind: "utility",
+    group: "utility",
+    title: "Motion Tripwire",
+    mana: 18,
+    mode: "motion",
+    doc: "Watches an annular ring via sense_motion and springs the next spell on fast movement.",
+  },
 };
+
+const CARD_ALIASES: Record<string, string> = {
+  spark: "spark-bolt",
+  "spark-trigger": "spark-bolt-trigger",
+  "spark-timer": "spark-bolt-timer",
+  arrow: "magic-arrow",
+  bolt: "magic-bolt",
+  bubble: "bouncing-burst",
+  orb: "energy-sphere",
+  lightning: "lightning-bolt",
+  slimeball: "slime-ball",
+  spitter: "spitter-bolt",
+  boomerang: "boomerang-disc",
+  double: "double-spell",
+  triple: "triple-spell",
+  quadruple: "quadruple-spell",
+  pentagon: "pentagon-formation",
+  hexagon: "hexagon-formation",
+  "divide-2": "divide-by-2",
+  "divide-3": "divide-by-3",
+  "divide-4": "divide-by-4",
+  alpha: "alpha-echo",
+  gamma: "gamma-repeat",
+  tau: "tau-twin",
+  omega: "omega-burst",
+  bounce: "bouncing",
+  pierce: "piercing",
+  "healing-circle": "circle-of-vigour",
+};
+
+export const CARD_NAMES: readonly string[] = Object.keys(CARDS);
+
+export const CARD_GROUPS: Record<CardGroup, string[]> = {
+  multicast: Object.entries(CARDS)
+    .filter(([, c]) => c.group === "multicast")
+    .map(([k]) => k),
+  projectile: Object.entries(CARDS)
+    .filter(([, c]) => c.group === "projectile")
+    .map(([k]) => k),
+  modifier: Object.entries(CARDS)
+    .filter(([, c]) => c.group === "modifier")
+    .map(([k]) => k),
+  static: Object.entries(CARDS)
+    .filter(([, c]) => c.group === "static")
+    .map(([k]) => k),
+  utility: Object.entries(CARDS)
+    .filter(([, c]) => c.group === "utility")
+    .map(([k]) => k),
+};
+
+/* ========================================================================= */
+/* 4. Compiled Unit Tree & Conversion Safety Helpers                         */
+/* ========================================================================= */
+
+interface CompiledLink {
+  srcNode: string;
+  exit: V1ExitKind;
+  weight: number;
+  target: CompiledUnit;
+}
+
+interface CompiledUnit {
+  subgraph: V1SubgraphDoc;
+  entryNode: string;
+  mana: number;
+  links: CompiledLink[];
+}
+
+const WATER_REACHABLE_MEASURES: ReadonlySet<string> = new Set([
+  "water",
+  "ice",
+  "frost",
+  "slime",
+  "damage",
+]);
 
 function freshShot(): ShotState {
   return {
     speedScale: 1,
-    durationScale: 1,
+    gravityDelta: 0,
+    bounceAdd: 0,
+    pierceAdd: 0,
+    homingAdd: 0,
+    radiusScale: 1,
     damageScale: 1,
-    physics: {},
-    extraEmits: [],
-    extraUnits: [],
     addTrigger: null,
-    copies: 1,
+    extraFlow: [],
+    extraMatch: [],
     mana: 0,
-    orbitSatellite: false,
-    bounceMod: false,
-    pierceMod: false,
   };
 }
 
 function cloneShot(s: ShotState): ShotState {
   return {
     speedScale: s.speedScale,
-    durationScale: s.durationScale,
+    gravityDelta: s.gravityDelta,
+    bounceAdd: s.bounceAdd,
+    pierceAdd: s.pierceAdd,
+    homingAdd: s.homingAdd,
+    radiusScale: s.radiusScale,
     damageScale: s.damageScale,
-    physics: { ...s.physics },
-    extraEmits: [...s.extraEmits],
-    extraUnits: [...s.extraUnits],
     addTrigger: s.addTrigger,
-    copies: s.copies,
+    extraFlow: [...s.extraFlow],
+    extraMatch: [...s.extraMatch],
     mana: s.mana,
-    orbitSatellite: s.orbitSatellite,
-    bounceMod: s.bounceMod,
-    pierceMod: s.pierceMod,
   };
 }
 
-function cloneUnitWithYaw(u: CompiledUnit, yawOffset: number): CompiledUnit {
-  const sub = structuredClone(u.subgraph);
-  const projNode = sub.nodes?.find((n) => n.concept === "projectile");
-  if (projNode && projNode.params && !Array.isArray(projNode.params)) {
-    const curYaw = projNode.params.yaw ?? 0;
-    projNode.params.yaw = wrapAngle(curYaw + yawOffset);
+function isUnitWaterCompatible(unit: CompiledUnit): boolean {
+  const checkSub = (sub: V1SubgraphDoc): boolean => {
+    for (const node of sub.nodes ?? []) {
+      const m = node.measure;
+      if (typeof m === "string" && m !== "mana" && !WATER_REACHABLE_MEASURES.has(m)) {
+        return false;
+      }
+      if (typeof node.concept === "string" && (m === "mana" || m === undefined || m === null)) {
+        const allowed = getConceptAllowedMeasures(node.concept);
+        if (allowed.length > 0 && !allowed.includes("water")) {
+          return false;
+        }
+      }
+    }
+    if (sub.subgraphs) {
+      for (const child of Object.values(sub.subgraphs)) {
+        if (!checkSub(child)) return false;
+      }
+    }
+    return true;
+  };
+  if (!checkSub(unit.subgraph)) return false;
+  for (const link of unit.links) {
+    if (!isUnitWaterCompatible(link.target)) return false;
   }
+  return true;
+}
+
+function retagUnitManaToWater(unit: CompiledUnit): CompiledUnit {
+  const cloneSub = (sub: V1SubgraphDoc): V1SubgraphDoc => {
+    const out: V1SubgraphDoc = {};
+    if (sub.id) out.id = sub.id;
+    if (sub.doc) out.doc = sub.doc;
+    if (sub.nodes) {
+      out.nodes = sub.nodes.map((n) => ({
+        ...n,
+        ...(n.measure === "mana" ? { measure: "water" } : {}),
+        ...(n.params && !Array.isArray(n.params) ? { params: { ...n.params } } : {}),
+      }));
+    }
+    if (sub.instances) out.instances = sub.instances.map((i) => ({ ...i }));
+    if (sub.channels) out.channels = sub.channels.map((c) => ({ ...c }));
+    if (sub.subgraphs) {
+      out.subgraphs = {};
+      for (const [k, v] of Object.entries(sub.subgraphs)) {
+        out.subgraphs[k] = cloneSub(v);
+      }
+    }
+    return out;
+  };
   return {
-    ...u,
-    subgraph: sub,
-    links: u.links.map((l) => ({ ...l })),
+    subgraph: cloneSub(unit.subgraph),
+    entryNode: unit.entryNode,
+    mana: unit.mana,
+    links: unit.links.map((l) => ({
+      ...l,
+      target: retagUnitManaToWater(l.target),
+    })),
   };
 }
 
-/**
- * Compiles a linear Noita wand deck into a schema-valid `ogmr-graph/1.0.0`
- * document over `ogmr.sandbox.v1` with structural subgraph deduplication and
- * exact dyadic sub-Markov weights.
- */
+function makeWrapperUnit(
+  nodes: V1NodeDoc[],
+  channels: V1ChannelDoc[],
+  links: CompiledLink[],
+  mana: number,
+): CompiledUnit {
+  return {
+    subgraph: makeSubgraph(nodes, channels),
+    entryNode: "in",
+    mana,
+    links,
+  };
+}
+
+/* ========================================================================= */
+/* 5. Deck-Wand Compiler (`compileWand`)                                     */
+/* ========================================================================= */
+
 export function compileWand(
-  cards: readonly string[],
-  spellsPerCast = 1,
+  cardNames: readonly string[],
+  opts?: CompileWandOptions | number,
 ): CompileWandResult {
+  const options: CompileWandOptions =
+    typeof opts === "number" ? { spellsPerCast: opts } : (opts ?? {});
+  const lexicon: LexiconId = options.lexicon ?? ALCHEMY_LEXICON_ID;
+  const spellsPerCast = Math.max(1, Math.floor(options.spellsPerCast ?? 1));
+
   const deck: string[] = [];
   const dropped: string[] = [];
-  for (const raw of cards) {
-    const mapped = CARD_ALIASES[raw] ?? raw;
+  for (const raw of cardNames) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const mapped = CARD_ALIASES[trimmed] ?? trimmed;
     if (CARDS[mapped]) deck.push(mapped);
-    else dropped.push(raw);
+    else dropped.push(trimmed);
   }
 
   let pos = 0;
   const draw = (): string | null => (pos < deck.length ? deck[pos++]! : null);
 
+  const defaultSpark = (
+    shot: ShotState,
+    depth: number,
+    isPulsed: boolean,
+    isSplit: boolean,
+  ): CompiledUnit =>
+    compileProjectile(CARDS["spark-bolt"] as ProjectileCard, shot, depth, isPulsed, isSplit);
+
   const compileProjectile = (
     card: ProjectileCard,
     shot: ShotState,
     depth: number,
+    isPulsed: boolean,
+    isSplit: boolean,
   ): CompiledUnit => {
-    const physics: PhysicsSpec = { ...card.physics, ...shot.physics };
-    const carrierMeasure: SandboxMeasureName = card.base.carrierMeasure ?? "mana";
-    const speed = Math.min(120, Math.max(0.5, (card.base.speed ?? 24) * shot.speedScale));
-    const fullDur = Math.min(30, Math.max(0.05, (card.base.duration ?? 1.2) * shot.durationScale));
-    const trigger = card.trigger ?? shot.addTrigger;
-    const isTimer = trigger === "timer";
-    const isExpire = trigger === "expire";
-    const carrierDur = isTimer ? Math.min(fullDur, 0.5) : fullDur;
-    const copies = Math.min(24, Math.max(1, shot.copies));
-    const baseCount = card.base.count ?? 1;
-    const extraCountFactor = shot.copies > 24 ? Math.ceil(shot.copies / 24) : 1;
-    const count = Math.min(16, baseCount * extraCountFactor);
-    const spread = card.base.spread ?? (copies > 1 || count > 1 ? 0.15 : 0);
-    const pierceCount = physics.pierce ?? 0;
-    const bounceCount = physics.bounces ?? 0;
-    const isMidFlight = pierceCount > 0 || bounceCount > 0;
-
-    // Draw trigger payloads before assembling node edges so exit budgets are exact.
-    const triggerPayloads: CompiledUnit[] = [];
-    if (trigger) {
-      const draws = card.payloadDraws ?? 1;
-      for (let d = 0; d < draws; d++) {
-        triggerPayloads.push(...drawUnit(freshShot(), depth + 1));
-      }
-    }
-
-    const burstRadius = Math.min(
-      20,
-      Math.max(
-        0.1,
-        (card.radius ?? 1.0) *
-          (shot.damageScale > 1 ? Math.min(1.8, Math.sqrt(shot.damageScale)) : 1),
-      ),
-    );
-
-    type ExitEntry =
-      | {
-          kind: "emit";
-          weight: number;
-          effects: readonly EmitEffect[];
-          radius: number;
-          falloff?: number;
-          dirMode?: number;
-        }
-      | { kind: "unit"; weight: number; target: CompiledUnit };
-
-    // Collect contact-triggered effects/payloads (routed through standalone `contact`, NEVER `proj.MATCH`).
-    const matchEntries: ExitEntry[] = [];
-    const wantContactBurst =
-      card.burstWhen === "contact" ||
-      trigger === "contact" ||
-      (bounceCount > 0 && shot.bounceMod) ||
-      (pierceCount > 0 && shot.pierceMod);
-    if (wantContactBurst) {
-      matchEntries.push({
-        kind: "emit",
-        weight: trigger === "contact" && triggerPayloads.length > 0 ? 0.25 : 0.65,
-        effects: card.burst,
-        radius: burstRadius,
-      });
-    }
-    for (const ex of shot.extraEmits) {
-      if (ex.exit === "match") {
-        matchEntries.push({
-          kind: "emit",
-          weight: ex.weight,
-          effects: ex.effects,
-          radius: ex.radius,
-          falloff: ex.falloff,
-          dirMode: ex.dirMode,
-        });
-      }
-    }
-    for (const eu of shot.extraUnits) {
-      if (eu.exit === "match") {
-        matchEntries.push({ kind: "unit", weight: eu.weight, target: eu.makeUnit() });
-      }
-    }
-    if (trigger === "contact" && triggerPayloads.length > 0) {
-      const share = 0.75 / triggerPayloads.length;
-      for (const p of triggerPayloads) {
-        matchEntries.push({ kind: "unit", weight: share, target: p });
-      }
-    }
-
-    const hasMidFlightContact = matchEntries.length > 0 && isMidFlight;
-    const hasImpactContact = matchEntries.length > 0 && !isMidFlight;
-    const hasExpireContact = isExpire && !hasImpactContact;
-
-    const nodes: V1NodeDoc[] = [
-      makeEntryNode("mana", { name: "in" }),
-      makeConceptNode(
-        "proj",
-        carrierMeasure,
-        "projectile",
-        projectileParams({
-          speed,
-          upkeepRate:
-            card.base.upkeepRate ??
-            (card.trail ||
-            hasMidFlightContact ||
-            shot.extraEmits.some((e) => e.exit === "flow") ||
-            shot.orbitSatellite
-              ? 14
-              : 6),
-          duration: carrierDur,
-          gravity: physics.gravity ?? 0.1,
-          radius: card.base.radius ?? 0.1,
-          pierce: pierceCount,
-          bounce: bounceCount,
-          homing: physics.homing ?? 0,
-          yaw: card.base.yaw ?? 0,
-          pitch: card.base.pitch ?? 0,
-          pathMode: physics.pathMode ?? PATH_MODE.BALLISTIC,
-          count,
-          spread,
-        }),
-      ),
-    ];
-    const channels: V1ChannelDoc[] = [{ from: "in", to: "proj", weight: 1 }];
+    const nodes: V1NodeDoc[] = [makeEntryNode("in", "mana")];
+    const channels: V1ChannelDoc[] = [];
     const links: CompiledLink[] = [];
 
-    // ---- 1. FLOW exit allocation (trails + orbit + throwers + mid-flight contact(PIERCE|BOUNCE)) ----
-    type FlowEntry =
-      | { kind: "emit"; weight: number; effects: readonly EmitEffect[]; radius: number; falloff?: number }
-      | { kind: "orbit"; weight: number }
-      | { kind: "contact"; weight: number }
-      | { kind: "unit"; weight: number; target: CompiledUnit };
-    const flowEntries: FlowEntry[] = [];
-    if (card.trail && card.trail.length > 0) {
-      flowEntries.push({
-        kind: "emit",
-        weight: 0.25,
-        effects: card.trail,
-        radius: card.trailRadius ?? 0.85,
-      });
-    }
-    for (const ex of shot.extraEmits) {
-      if (ex.exit === "flow") {
-        flowEntries.push({
-          kind: "emit",
-          weight: ex.weight,
-          effects: ex.effects,
-          radius: ex.radius,
-          falloff: ex.falloff,
-        });
-      }
-    }
-    if (shot.orbitSatellite) {
-      flowEntries.push({ kind: "orbit", weight: 0.35 });
-    }
-    for (const eu of shot.extraUnits) {
-      if (eu.exit === "flow") {
-        flowEntries.push({ kind: "unit", weight: eu.weight, target: eu.makeUnit() });
-      }
-    }
-    if (hasMidFlightContact) {
-      flowEntries.push({ kind: "contact", weight: 0.55 });
+    let entryToCarrier = "in";
+    let carrierIsPulsed = isPulsed || card.carrier === "chain";
+    if (card.flowKind === "pulse" && !isPulsed) {
+      const baseThreshold = card.lifThreshold ?? 50;
+      const threshold = isSplit ? Math.min(25, baseThreshold) : Math.max(50, baseThreshold);
+      nodes.push(makeLifNode("lif", "mana", threshold, 6.0));
+      channels.push(makeChannel("in", "lif", { weight: 1 }));
+      entryToCarrier = "lif";
+      carrierIsPulsed = true;
     }
 
-    if (flowEntries.length > 0) {
-      const flowBudget = Math.min(0.85, flowEntries.reduce((a, e) => a + e.weight, 0));
+    // Build carrier node params applying active ShotState modifiers.
+    let carrierParams: Record<string, number>;
+    if (card.carrier === "projectile") {
+      carrierParams = projectileParams({
+        speed: (card.carrierParams.speed ?? 24) * shot.speedScale,
+        gravity: (card.carrierParams.gravity ?? 0) + shot.gravityDelta,
+        bounce: (card.carrierParams.bounce ?? 0) + shot.bounceAdd,
+        pierce: (card.carrierParams.pierce ?? 0) + shot.pierceAdd,
+        homing: (card.carrierParams.homing ?? 0) + shot.homingAdd,
+        radius: (card.carrierParams.radius ?? 0.16) * shot.radiusScale,
+      });
+    } else if (card.carrier === "boomerang") {
+      carrierParams = {
+        speed: (card.carrierParams.speed ?? 20) * shot.speedScale,
+        returnDist: (card.carrierParams.returnDist ?? 7.5) * Math.sqrt(shot.speedScale),
+        radius: (card.carrierParams.radius ?? 0.32) * shot.radiusScale,
+      };
+    } else if (card.carrier === "chain") {
+      carrierParams = {
+        maxHops: (card.carrierParams.maxHops ?? 4) + Math.floor(shot.pierceAdd / 2),
+        jumpRange: (card.carrierParams.jumpRange ?? 6) * Math.max(0.8, Math.sqrt(shot.speedScale)),
+      };
+    } else if (card.carrier === "wave") {
+      carrierParams = {
+        expandSpeed: (card.carrierParams.expandSpeed ?? 12) * shot.speedScale,
+        maxRadius: (card.carrierParams.maxRadius ?? 8) * shot.radiusScale,
+      };
+    } else {
+      // area_cone (e.g., chainsaw)
+      carrierParams = {
+        angle: card.carrierParams.angle ?? 0.75,
+        range: (card.carrierParams.range ?? 2.6) * shot.radiusScale,
+      };
+    }
+
+    nodes.push(makeConceptNode("carrier", card.carrier, carrierParams, "mana"));
+    channels.push(makeChannel(entryToCarrier, "carrier", { weight: 1 }));
+
+    const trigger = card.trigger ?? shot.addTrigger;
+    const triggerPayloads: CompiledUnit[] = [];
+    if (trigger) {
+      const drawCount = card.payloadDraws ?? 1;
+      const payloadPulsed = carrierIsPulsed;
+      const payloadSplit = isSplit || drawCount > 1;
+      for (let i = 0; i < drawCount; i++) {
+        const drawn = drawUnit(freshShot(), depth + 1, payloadPulsed, payloadSplit);
+        if (drawn.length > 0) {
+          triggerPayloads.push(...drawn);
+        }
+      }
+      if (triggerPayloads.length === 0) {
+        triggerPayloads.push(
+          makeWrapperUnit(
+            [
+              makeEntryNode("in", "mana"),
+              makeConceptNode("area", "area_polygon", { sides: 0, radius: 1.9 }, "mana"),
+              makeConceptNode("burst", "manifest", undefined, "heat"),
+            ],
+            [
+              makeChannel("in", "area", { weight: 1 }),
+              makeChannel("area", "burst", { exit: "flow", weight: 1 }),
+            ],
+            [],
+            10,
+          ),
+        );
+      }
+    }
+
+    // Cone cutter routes all effects down its FLOW exit.
+    if (card.carrier === "area_cone") {
+      const coneEffects: SubEffectSpec[] = [
+        ...card.impact,
+        ...shot.extraFlow,
+        ...shot.extraMatch,
+      ];
+      const weights = dyadicWeights(
+        coneEffects.map((e) => e.weight),
+        1,
+      );
+      for (let i = 0; i < coneEffects.length; i++) {
+        appendSubEffect(
+          nodes,
+          channels,
+          "carrier",
+          "flow",
+          coneEffects[i]!,
+          weights[i]!,
+          `cut_${i}`,
+          shot.radiusScale,
+        );
+      }
+      return {
+        subgraph: makeSubgraph(nodes, channels),
+        entryNode: "in",
+        mana: card.mana * shot.damageScale + shot.mana,
+        links,
+      };
+    }
+
+    // 1. FLOW exit: trails, orbits, slipstreams, singularity aura (capped <= 0.25).
+    const flowEffects: SubEffectSpec[] = [...(card.trail ?? []), ...shot.extraFlow];
+    if (flowEffects.length > 0) {
+      const rawSum = flowEffects.reduce((acc, e) => acc + e.weight, 0);
+      const flowBudget = Math.min(0.25, Math.max(0.05, rawSum));
       const fWeights = dyadicWeights(
-        flowEntries.map((e) => e.weight),
+        flowEffects.map((e) => e.weight),
         flowBudget,
       );
-      for (let i = 0; i < flowEntries.length; i++) {
-        const fe = flowEntries[i]!;
-        const fw = fWeights[i]!;
-        if (fw <= 0) continue;
-        if (fe.kind === "emit") {
-          appendEmitGroup(nodes, channels, "proj", "flow", fe.effects, fw, `trail_${i}`, {
-            radius: fe.radius,
-            falloff: fe.falloff ?? 1,
-          });
-        } else if (fe.kind === "orbit") {
-          nodes.push(
-            makeConceptNode(
-              `orbit_${i}`,
-              "mana",
-              "periodic",
-              periodicParams({ rate: 28, cooldown: 0.25, radius: 1.8, sweepRate: 4.0, orbitMode: 1 }),
-            ),
+      for (let i = 0; i < flowEffects.length; i++) {
+        appendSubEffect(
+          nodes,
+          channels,
+          "carrier",
+          "flow",
+          flowEffects[i]!,
+          fWeights[i]!,
+          `trail_${i}`,
+          shot.radiusScale,
+        );
+      }
+    }
+
+    // 2. MATCH exit: card impact + modifier MATCH effects + MATCH trigger payloads (or REST timer fuse).
+    type ExitItem =
+      | { kind: "sub"; spec: SubEffectSpec; weight: number }
+      | { kind: "link"; target: CompiledUnit; weight: number }
+      | { kind: "timer_fuse"; weight: number };
+
+    const matchItems: ExitItem[] = [];
+    const hasMatchTrigger = trigger === "match" && triggerPayloads.length > 0;
+    const hasRestTrigger = trigger === "rest" && triggerPayloads.length > 0;
+    const impactScale = hasMatchTrigger || hasRestTrigger ? 0.3 : 1.0;
+    for (const imp of card.impact) {
+      matchItems.push({ kind: "sub", spec: imp, weight: imp.weight * impactScale });
+    }
+    for (const ex of shot.extraMatch) {
+      matchItems.push({ kind: "sub", spec: ex, weight: ex.weight });
+    }
+    if (hasMatchTrigger) {
+      const perPayload = 0.7 / triggerPayloads.length;
+      for (const p of triggerPayloads) {
+        matchItems.push({ kind: "link", target: p, weight: perPayload });
+      }
+    } else if (hasRestTrigger) {
+      // Wire a real short-fuse hold(0.35s) on MATCH so timer payloads fire cleanly on impact too.
+      matchItems.push({ kind: "timer_fuse", weight: 0.7 });
+    }
+
+    if (matchItems.length > 0) {
+      const mWeights = dyadicWeights(
+        matchItems.map((m) => m.weight),
+        1,
+      );
+      let subIdx = 0;
+      for (let i = 0; i < matchItems.length; i++) {
+        const item = matchItems[i]!;
+        const w = mWeights[i]!;
+        if (w <= 0) continue;
+        if (item.kind === "sub") {
+          appendSubEffect(
+            nodes,
+            channels,
+            "carrier",
+            "match",
+            item.spec,
+            w,
+            `hit_${subIdx++}`,
+            shot.radiusScale,
           );
-          channels.push({ from: "proj", to: `orbit_${i}`, exit: "flow", weight: fw });
-          appendEmitGroup(nodes, channels, `orbit_${i}`, "match", card.burst, 1, `orbit_m_${i}`, {
-            radius: Math.max(0.7, burstRadius * 0.8),
-          });
-          appendEmitGroup(nodes, channels, `orbit_${i}`, "rest", card.burst, 1, `orbit_r_${i}`, {
-            radius: Math.max(0.7, burstRadius * 0.8),
-          });
-        } else if (fe.kind === "contact") {
-          const contactMode = pierceCount > 0 ? CONTACT_MODE.PIERCE : CONTACT_MODE.BOUNCE;
-          nodes.push(
-            makeConceptNode(
-              "contact",
-              carrierMeasure,
-              "contact",
-              contactParams({ mode: contactMode, gain: 1 }),
-            ),
-          );
-          channels.push({ from: "proj", to: "contact", exit: "flow", weight: fw });
+        } else if (item.kind === "timer_fuse") {
+          nodes.push(makeConceptNode("timer_fuse", "hold", { duration: 0.35 }, "mana"));
+          channels.push(makeChannel("carrier", "timer_fuse", { exit: "match", weight: w }));
+          const fuseShare = dyadicShare(1, triggerPayloads.length);
+          for (const p of triggerPayloads) {
+            links.push({ srcNode: "timer_fuse", exit: "rest", weight: fuseShare, target: p });
+          }
         } else {
-          links.push({ srcNode: "proj", exit: "flow", weight: fw, target: fe.target });
+          links.push({ srcNode: "carrier", exit: "match", weight: w, target: item.target });
         }
       }
     }
 
-    // Wire mid-flight contact MATCH exits (`contact(PIERCE|BOUNCE) --MATCH--> ...`)
-    if (hasMidFlightContact) {
-      const mWeights = dyadicWeights(
-        matchEntries.map((e) => e.weight),
-        1,
-      );
-      for (let i = 0; i < matchEntries.length; i++) {
-        const me = matchEntries[i]!;
-        const mw = mWeights[i]!;
-        if (mw <= 0) continue;
-        if (me.kind === "emit") {
-          appendEmitGroup(nodes, channels, "contact", "match", me.effects, mw, `hit_${i}`, {
-            radius: me.radius,
-            falloff: me.falloff ?? 1,
-            dirMode: me.dirMode ?? DIR_MODE.RADIAL,
-          });
-        } else {
-          links.push({ srcNode: "contact", exit: "match", weight: mw, target: me.target });
-        }
+    // 3. REST exit: expiry bursts + REST timer trigger payloads.
+    const restItems: ExitItem[] = [];
+    for (const exp of card.onExpire ?? []) {
+      restItems.push({
+        kind: "sub",
+        spec: exp,
+        weight: hasRestTrigger ? exp.weight * 0.25 : exp.weight,
+      });
+    }
+    if (hasRestTrigger) {
+      const perPayload = 0.75 / triggerPayloads.length;
+      for (const p of triggerPayloads) {
+        restItems.push({ kind: "link", target: p, weight: perPayload });
       }
     }
 
-    // ---- 2. REST exit allocation (decoupled contact(IMPACT|EXPIRE) or direct plain REST) ----
-    type RestEntry = ExitEntry | { kind: "self-loop"; weight: number };
-
-    if (hasImpactContact) {
-      // Terminal impact trigger: `proj --REST(1)--> contact(IMPACT, gain=1) --MATCH/REST--> ...`
-      nodes.push(
-        makeConceptNode(
-          "contact",
-          carrierMeasure,
-          "contact",
-          contactParams({ mode: CONTACT_MODE.IMPACT, gain: 1 }),
-        ),
-      );
-      channels.push({ from: "proj", to: "contact", exit: "rest", weight: 1 });
-
-      const mWeights = dyadicWeights(
-        matchEntries.map((e) => e.weight),
-        1,
-      );
-      for (let i = 0; i < matchEntries.length; i++) {
-        const me = matchEntries[i]!;
-        const mw = mWeights[i]!;
-        if (mw <= 0) continue;
-        if (me.kind === "emit") {
-          appendEmitGroup(nodes, channels, "contact", "match", me.effects, mw, `hit_${i}`, {
-            radius: me.radius,
-            falloff: me.falloff ?? 1,
-            dirMode: me.dirMode ?? DIR_MODE.RADIAL,
-          });
-        } else {
-          links.push({ srcNode: "contact", exit: "match", weight: mw, target: me.target });
-        }
-      }
-
-      const restEntries: ExitEntry[] = [];
-      const restPayloads =
-        (isExpire || isTimer) && triggerPayloads.length > 0 ? triggerPayloads : [];
-      restEntries.push({
-        kind: "emit",
-        weight: restPayloads.length > 0 ? 0.2 : 0.65,
-        effects: card.burst,
-        radius: burstRadius,
-      });
-      for (const ex of shot.extraEmits) {
-        if (ex.exit === "rest") {
-          restEntries.push({
-            kind: "emit",
-            weight: ex.weight,
-            effects: ex.effects,
-            radius: ex.radius,
-            falloff: ex.falloff,
-            dirMode: ex.dirMode,
-          });
-        }
-      }
-      for (const eu of shot.extraUnits) {
-        if (eu.exit === "rest") {
-          restEntries.push({ kind: "unit", weight: eu.weight, target: eu.makeUnit() });
-        }
-      }
-      if (restPayloads.length > 0) {
-        const share = (isTimer ? 0.6 : 0.8) / restPayloads.length;
-        for (const p of restPayloads) {
-          restEntries.push({ kind: "unit", weight: share, target: p });
-        }
-      }
-      if (isTimer && fullDur > carrierDur + 0.05) {
-        const contSub = makeBoltSubgraph({
-          carrierMeasure,
-          speed,
-          duration: Math.max(0.1, fullDur - carrierDur),
-          gravity: physics.gravity ?? 0.1,
-          radius: card.base.radius ?? 0.1,
-          pierce: pierceCount,
-          bounce: bounceCount,
-          homing: physics.homing ?? 0,
-          yaw: card.base.yaw ?? 0,
-          pitch: card.base.pitch ?? 0,
-          pathMode: physics.pathMode ?? PATH_MODE.BALLISTIC,
-          endBurst: { effects: card.burst, radius: burstRadius },
-        });
-        restEntries.push({
-          kind: "unit",
-          weight: 0.2,
-          target: {
-            subgraph: contSub,
-            entryNode: "in",
-            exitNode: "proj",
-            mana: card.mana * 0.3,
-            copies: 1,
-            links: [],
-          },
-        });
-      }
-
+    if (restItems.length > 0) {
       const rWeights = dyadicWeights(
-        restEntries.map((e) => e.weight),
+        restItems.map((r) => r.weight),
         1,
       );
-      for (let i = 0; i < restEntries.length; i++) {
-        const re = restEntries[i]!;
-        const rw = rWeights[i]!;
-        if (rw <= 0) continue;
-        if (re.kind === "emit") {
-          appendEmitGroup(nodes, channels, "contact", "rest", re.effects, rw, `burst_${i}`, {
-            radius: re.radius,
-            falloff: re.falloff ?? 1,
-            dirMode: re.dirMode ?? DIR_MODE.RADIAL,
-          });
-        } else {
-          links.push({ srcNode: "contact", exit: "rest", weight: rw, target: re.target });
-        }
-      }
-    } else if (hasExpireContact) {
-      // Expiry trigger: `proj --REST(1)--> contact(EXPIRE, gain=1) --MATCH--> payload(s)`
-      const expireNode = hasMidFlightContact ? "contact_expire" : "contact";
-      nodes.push(
-        makeConceptNode(
-          expireNode,
-          carrierMeasure,
-          "contact",
-          contactParams({ mode: CONTACT_MODE.EXPIRE, gain: 1 }),
-        ),
-      );
-      channels.push({ from: "proj", to: expireNode, exit: "rest", weight: 1 });
-
-      const expireMatchEntries: ExitEntry[] = [];
-      if (triggerPayloads.length > 0) {
-        expireMatchEntries.push({
-          kind: "emit",
-          weight: 0.2,
-          effects: card.burst,
-          radius: burstRadius,
-        });
-        const share = 0.8 / triggerPayloads.length;
-        for (const p of triggerPayloads) {
-          expireMatchEntries.push({ kind: "unit", weight: share, target: p });
-        }
-      } else {
-        expireMatchEntries.push({
-          kind: "emit",
-          weight: 0.65,
-          effects: card.burst,
-          radius: burstRadius,
-        });
-      }
-      for (const ex of shot.extraEmits) {
-        if (ex.exit === "rest") {
-          expireMatchEntries.push({
-            kind: "emit",
-            weight: ex.weight,
-            effects: ex.effects,
-            radius: ex.radius,
-            falloff: ex.falloff,
-            dirMode: ex.dirMode,
-          });
-        }
-      }
-      for (const eu of shot.extraUnits) {
-        if (eu.exit === "rest") {
-          expireMatchEntries.push({ kind: "unit", weight: eu.weight, target: eu.makeUnit() });
-        }
-      }
-
-      const emWeights = dyadicWeights(
-        expireMatchEntries.map((e) => e.weight),
-        1,
-      );
-      for (let i = 0; i < expireMatchEntries.length; i++) {
-        const ee = expireMatchEntries[i]!;
-        const ew = emWeights[i]!;
-        if (ew <= 0) continue;
-        if (ee.kind === "emit") {
-          appendEmitGroup(nodes, channels, expireNode, "match", ee.effects, ew, `exp_m_${i}`, {
-            radius: ee.radius,
-            falloff: ee.falloff ?? 1,
-            dirMode: ee.dirMode ?? DIR_MODE.RADIAL,
-          });
-        } else {
-          links.push({ srcNode: expireNode, exit: "match", weight: ew, target: ee.target });
-        }
-      }
-
-      // Fallback burst on early non-expiry impact (`contact(EXPIRE) --REST--> burst`)
-      appendEmitGroup(nodes, channels, expireNode, "rest", card.burst, 1, "exp_r", {
-        radius: burstRadius,
-        falloff: 1,
-        dirMode: DIR_MODE.RADIAL,
-      });
-    } else {
-      // Plain bolt or mid-flight piercing/bouncing bolt: `proj --REST-->` directly (0% MatchSpill)
-      const restEntries: RestEntry[] = [];
-      const enablePierceLoop = pierceCount > 0 && !isTimer;
-      if (enablePierceLoop) {
-        restEntries.push({ kind: "self-loop", weight: 0.75 });
-      }
-      const timerPayloads = isTimer && triggerPayloads.length > 0 ? triggerPayloads : [];
-      restEntries.push({
-        kind: "emit",
-        weight: timerPayloads.length > 0 ? 0.2 : 0.65,
-        effects: card.burst,
-        radius: burstRadius,
-      });
-      for (const ex of shot.extraEmits) {
-        if (ex.exit === "rest") {
-          restEntries.push({
-            kind: "emit",
-            weight: ex.weight,
-            effects: ex.effects,
-            radius: ex.radius,
-            falloff: ex.falloff,
-            dirMode: ex.dirMode,
-          });
-        }
-      }
-      for (const eu of shot.extraUnits) {
-        if (eu.exit === "rest") {
-          restEntries.push({ kind: "unit", weight: eu.weight, target: eu.makeUnit() });
-        }
-      }
-      if (timerPayloads.length > 0) {
-        const share = 0.6 / timerPayloads.length;
-        for (const p of timerPayloads) {
-          restEntries.push({ kind: "unit", weight: share, target: p });
-        }
-      }
-      if (isTimer && fullDur > carrierDur + 0.05) {
-        const contSub = makeBoltSubgraph({
-          carrierMeasure,
-          speed,
-          duration: Math.max(0.1, fullDur - carrierDur),
-          gravity: physics.gravity ?? 0.1,
-          radius: card.base.radius ?? 0.1,
-          pierce: pierceCount,
-          bounce: bounceCount,
-          homing: physics.homing ?? 0,
-          yaw: card.base.yaw ?? 0,
-          pitch: card.base.pitch ?? 0,
-          pathMode: physics.pathMode ?? PATH_MODE.BALLISTIC,
-          endBurst: { effects: card.burst, radius: burstRadius },
-        });
-        restEntries.push({
-          kind: "unit",
-          weight: 0.2,
-          target: {
-            subgraph: contSub,
-            entryNode: "in",
-            exitNode: "proj",
-            mana: card.mana * 0.3,
-            copies: 1,
-            links: [],
-          },
-        });
-      }
-
-      const rWeights = dyadicWeights(
-        restEntries.map((e) => e.weight),
-        1,
-      );
-      for (let i = 0; i < restEntries.length; i++) {
-        const re = restEntries[i]!;
-        const rw = rWeights[i]!;
-        if (rw <= 0) continue;
-        if (re.kind === "self-loop") {
-          channels.push({ from: "proj", to: "proj", exit: "rest", weight: rw });
-        } else if (re.kind === "emit") {
-          appendEmitGroup(nodes, channels, "proj", "rest", re.effects, rw, `burst_${i}`, {
-            radius: re.radius,
-            falloff: re.falloff ?? 1,
-            dirMode: re.dirMode ?? DIR_MODE.RADIAL,
-          });
-        } else {
-          links.push({ srcNode: "proj", exit: "rest", weight: rw, target: re.target });
+      let expIdx = 0;
+      for (let i = 0; i < restItems.length; i++) {
+        const item = restItems[i]!;
+        const w = rWeights[i]!;
+        if (w <= 0) continue;
+        if (item.kind === "sub") {
+          appendSubEffect(
+            nodes,
+            channels,
+            "carrier",
+            "rest",
+            item.spec,
+            w,
+            `exp_${expIdx++}`,
+            shot.radiusScale,
+          );
+        } else if (item.kind === "link") {
+          links.push({ srcNode: "carrier", exit: "rest", weight: w, target: item.target });
         }
       }
     }
@@ -1924,135 +2204,646 @@ export function compileWand(
     return {
       subgraph: makeSubgraph(nodes, channels),
       entryNode: "in",
-      exitNode: "proj",
       mana: card.mana * shot.damageScale + shot.mana,
-      copies,
       links,
     };
   };
 
-  const resolveCard = (card: Card, shot: ShotState, depth: number): CompiledUnit[] => {
-    switch (card.kind) {
-      case "modifier":
-        card.apply(shot);
-        shot.mana += card.mana;
-        return drawUnit(shot, depth + 1);
-      case "add-trigger":
-        shot.addTrigger = card.trigger;
-        shot.mana += card.mana;
-        return drawUnit(shot, depth + 1);
-      case "divide":
-        shot.copies = Math.min(64, shot.copies * card.copies);
-        shot.mana += card.mana;
-        return drawUnit(shot, depth + 1);
-      case "multicast": {
-        const out: CompiledUnit[] = [];
-        const yaws = card.yaws ?? [];
-        const draws = yaws.length > 0 && card.draws === 1 ? 1 : card.draws;
-        for (let k = 0; k < draws; k++) {
-          out.push(...drawUnit(cloneShot(shot), depth + 1));
-        }
-        if (yaws.length > 0 && card.draws === 1 && out[0]) {
-          const first = out[0];
-          const formed = yaws.map((yaw, k) =>
-            cloneUnitWithYaw(
-              first,
-              card.radialRing ? wrapAngle((2 * Math.PI * k) / yaws.length) : yaw,
-            ),
+  const compileStatic = (card: StaticCard, shot: ShotState): CompiledUnit => {
+    const baseSub = card.makeSubgraph();
+    const extraMods: SubEffectSpec[] = [...shot.extraFlow, ...shot.extraMatch];
+    if (extraMods.length === 0) {
+      return {
+        subgraph: baseSub,
+        entryNode: "in",
+        mana: card.mana + shot.mana,
+        links: [],
+      };
+    }
+
+    // Combine static area subgraph with attached modifier effects from a clean root split.
+    const baseUnit: CompiledUnit = {
+      subgraph: baseSub,
+      entryNode: "in",
+      mana: card.mana,
+      links: [],
+    };
+    const [wBase, wMods] = dyadicBudgetPair(0.65, 1);
+    const nodes: V1NodeDoc[] = [makeEntryNode("in", "mana")];
+    const channels: V1ChannelDoc[] = [];
+    const mWeights = dyadicWeights(
+      extraMods.map((m) => m.weight),
+      wMods,
+    );
+    for (let i = 0; i < extraMods.length; i++) {
+      appendSubEffect(
+        nodes,
+        channels,
+        "in",
+        "none",
+        extraMods[i]!,
+        mWeights[i]!,
+        `mod_${i}`,
+        shot.radiusScale,
+      );
+    }
+    return makeWrapperUnit(
+      nodes,
+      channels,
+      [{ srcNode: "in", exit: "none", weight: wBase, target: baseUnit }],
+      shot.mana,
+    );
+  };
+
+  const compileUtility = (
+    card: UtilityCard,
+    shot: ShotState,
+    depth: number,
+    isPulsed: boolean,
+    isSplit: boolean,
+  ): CompiledUnit => {
+    // Only `delay` (hold) pulses downstream flow; raycast, bind_*, and sensors keep isPulsed unchanged.
+    const nextPulsed = card.mode === "delay" ? true : isPulsed;
+    const nextSplit = card.mode === "wet" ? true : isSplit;
+    const drawn = drawUnit(cloneShot(shot), depth + 1, nextPulsed, nextSplit);
+    const makeDefaultPayload = (): CompiledUnit => {
+      switch (card.mode) {
+        case "caster":
+          return compileStatic(CARDS["circle-of-vigour"] as StaticCard, freshShot());
+        case "surface":
+          return compileStatic(CARDS["wall-of-stone"] as StaticCard, freshShot());
+        case "motion":
+          return compileStatic(CARDS["anchor-trap"] as StaticCard, freshShot());
+        case "delay":
+          return compileProjectile(
+            CARDS["shockwave-nova"] as ProjectileCard,
+            freshShot(),
+            depth + 1,
+            true,
+            isSplit,
           );
-          const perMana = (first.mana + card.mana) / formed.length;
-          return formed.map((u) => ({ ...u, mana: perMana }));
-        }
-        if (yaws.length > 0) {
-          for (let k = 0; k < out.length; k++) {
-            out[k] = cloneUnitWithYaw(out[k]!, yaws[k] ?? 0);
-          }
-        }
-        const addMana = card.mana / Math.max(1, out.length);
-        for (const u of out) u.mana += addMana;
-        return out;
+        case "raycast":
+          return makeWrapperUnit(
+            [
+              makeEntryNode("in", "mana"),
+              makeConceptNode("ping_rad", "manifest", undefined, "radiance"),
+              makeConceptNode("ping_dmg", "manifest", undefined, "damage"),
+            ],
+            [
+              makeChannel("in", "ping_rad", { weight: dyadicShare(1, 2) }),
+              makeChannel("in", "ping_dmg", { weight: dyadicShare(1, 2) }),
+            ],
+            [],
+            14,
+          );
+        case "wet":
+          return makeWrapperUnit(
+            [
+              makeEntryNode("in", "mana"),
+              makeConceptNode("wet_hit", "manifest", undefined, "damage"),
+            ],
+            [makeChannel("in", "wet_hit", { weight: 1 })],
+            [],
+            14,
+          );
+        case "proximity":
+        default:
+          return makeWrapperUnit(
+            [
+              makeEntryNode("in", "mana"),
+              makeConceptNode("mine_area", "area_polygon", { sides: 0, radius: 3.0 }, "mana"),
+              makeConceptNode("mine_dmg", "manifest", undefined, "damage"),
+              makeConceptNode("mine_kin", "manifest", undefined, "kinetic"),
+            ],
+            [
+              makeChannel("in", "mine_area", { weight: 1 }),
+              makeChannel("mine_area", "mine_dmg", { exit: "flow", weight: dyadicShare(3, 5) }),
+              makeChannel("mine_area", "mine_kin", { exit: "flow", weight: dyadicShare(2, 5) }),
+            ],
+            [],
+            18,
+          );
       }
-      case "static": {
-        const sub = card.makeSubgraph();
-        const exitNode =
-          sub.nodes?.find((n) => typeof n.concept === "string")?.name ?? "in";
-        return [
-          {
-            subgraph: sub,
-            entryNode: "in",
-            exitNode,
-            mana: card.mana + shot.mana,
-            copies: Math.min(16, Math.max(1, shot.copies)),
-            links: [],
-          },
+    };
+
+    const targets = drawn.length > 0 ? drawn : [makeDefaultPayload()];
+
+    switch (card.mode) {
+      case "proximity": {
+        const nodes: V1NodeDoc[] = [
+          makeEntryNode("in", "mana"),
+          makeConceptNode("zone", "area_polygon", { sides: 0, radius: 3.5 }, "mana"),
+          makeConceptNode("sense", "sense_hostile", { minCount: 1, timeout: 6 }, "mana"),
+          makeConceptNode("expire_glow", "manifest", undefined, "radiance"),
         ];
+        const channels: V1ChannelDoc[] = [
+          makeChannel("in", "zone", { weight: 1 }),
+          makeChannel("zone", "sense", { exit: "flow", weight: 1 }),
+          makeChannel("sense", "expire_glow", { exit: "rest", weight: 1 }),
+        ];
+        const share = dyadicShare(1, targets.length);
+        const links: CompiledLink[] = targets.map((t) => ({
+          srcNode: "sense",
+          exit: "match",
+          weight: share,
+          target: t,
+        }));
+        return makeWrapperUnit(nodes, channels, links, card.mana);
       }
-      case "projectile":
-        return [compileProjectile(card, shot, depth)];
-      case "copy":
-        return [];
+
+      case "wet": {
+        // Direct water-gated sensor when all downstream measures are reachable from water.
+        if (targets.every(isUnitWaterCompatible)) {
+          const waterTargets = targets.map(retagUnitManaToWater);
+          const nodes: V1NodeDoc[] = [
+            makeEntryNode("in", "mana"),
+            makeConceptNode("zone", "area_polygon", { sides: 0, radius: 3.2 }, "mana"),
+            makeConceptNode("sense", "sense_substance", { threshold: 0.5, timeout: 4 }, "water"),
+            makeConceptNode("soak", "manifest", undefined, "water"),
+          ];
+          const channels: V1ChannelDoc[] = [
+            makeChannel("in", "zone", { weight: 1 }),
+            makeChannel("zone", "sense", { exit: "flow", weight: 1 }),
+            makeChannel("sense", "soak", { exit: "rest", weight: 1 }),
+          ];
+          const share = dyadicShare(1, waterTargets.length);
+          const links: CompiledLink[] = waterTargets.map((t) => ({
+            srcNode: "sense",
+            exit: "match",
+            weight: share,
+            target: t,
+          }));
+          return makeWrapperUnit(nodes, channels, links, card.mana);
+        }
+
+        // For non-water targets (e.g. lightning-bolt), pair wet sense+soak with the payload in parallel.
+        const [wSensor, wPayload] = dyadicBudgetPair(0.35, 1);
+        const nodes: V1NodeDoc[] = [
+          makeEntryNode("in", "mana"),
+          makeConceptNode("zone", "area_polygon", { sides: 0, radius: 3.2 }, "mana"),
+          makeConceptNode("sense", "sense_substance", { threshold: 0.5, timeout: 3 }, "water"),
+          makeConceptNode("wet_crit", "manifest", undefined, "damage"),
+          makeConceptNode("soak", "manifest", undefined, "water"),
+        ];
+        const channels: V1ChannelDoc[] = [
+          makeChannel("in", "zone", { weight: wSensor }),
+          makeChannel("zone", "sense", { exit: "flow", weight: 1 }),
+          makeChannel("sense", "wet_crit", { exit: "match", weight: 1 }),
+          makeChannel("sense", "soak", { exit: "rest", weight: 1 }),
+        ];
+        const perTarget = dyadicShare(wPayload, targets.length);
+        const links: CompiledLink[] = targets.map((t) => ({
+          srcNode: "in",
+          exit: "none",
+          weight: perTarget,
+          target: t,
+        }));
+        return makeWrapperUnit(nodes, channels, links, card.mana);
+      }
+
+      case "raycast": {
+        const nodes: V1NodeDoc[] = [
+          makeEntryNode("in", "mana"),
+          makeConceptNode("ray", "raycast", { maxRange: 28 }, "mana"),
+          makeConceptNode("miss_flash", "manifest", undefined, "radiance"),
+        ];
+        const channels: V1ChannelDoc[] = [
+          makeChannel("in", "ray", { weight: 1 }),
+          makeChannel("ray", "miss_flash", { exit: "rest", weight: 1 }),
+        ];
+        const share = dyadicShare(1, targets.length);
+        const links: CompiledLink[] = targets.map((t) => ({
+          srcNode: "ray",
+          exit: "match",
+          weight: share,
+          target: t,
+        }));
+        return makeWrapperUnit(nodes, channels, links, card.mana);
+      }
+
+      case "delay": {
+        const nodes: V1NodeDoc[] = [
+          makeEntryNode("in", "mana"),
+          makeConceptNode("fuse", "hold", { duration: 1.2 }, "mana"),
+        ];
+        const channels: V1ChannelDoc[] = [makeChannel("in", "fuse", { weight: 1 })];
+        const share = dyadicShare(1, targets.length);
+        const links: CompiledLink[] = targets.map((t) => ({
+          srcNode: "fuse",
+          exit: "rest",
+          weight: share,
+          target: t,
+        }));
+        return makeWrapperUnit(nodes, channels, links, card.mana);
+      }
+
+      case "caster": {
+        const nodes: V1NodeDoc[] = [
+          makeEntryNode("in", "mana"),
+          makeConceptNode("caster", "bind_caster", undefined, "mana"),
+        ];
+        const channels: V1ChannelDoc[] = [makeChannel("in", "caster", { weight: 1 })];
+        const share = dyadicShare(1, targets.length);
+        const links: CompiledLink[] = targets.map((t) => ({
+          srcNode: "caster",
+          exit: "flow",
+          weight: share,
+          target: t,
+        }));
+        return makeWrapperUnit(nodes, channels, links, card.mana);
+      }
+
+      case "surface": {
+        const nodes: V1NodeDoc[] = [
+          makeEntryNode("in", "mana"),
+          makeConceptNode("ground", "bind_surface", { maxDrop: 14 }, "mana"),
+        ];
+        const channels: V1ChannelDoc[] = [makeChannel("in", "ground", { weight: 1 })];
+        const share = dyadicShare(1, targets.length);
+        const links: CompiledLink[] = targets.map((t) => ({
+          srcNode: "ground",
+          exit: "flow",
+          weight: share,
+          target: t,
+        }));
+        return makeWrapperUnit(nodes, channels, links, card.mana);
+      }
+
+      case "motion": {
+        const nodes: V1NodeDoc[] = [
+          makeEntryNode("in", "mana"),
+          makeConceptNode("ring", "area_ring", { innerRadius: 1.2, outerRadius: 4.0 }, "mana"),
+          makeConceptNode("trip", "sense_motion", { minSpeed: 1.0, timeout: 6 }, "mana"),
+          makeConceptNode("expire_glow", "manifest", undefined, "radiance"),
+        ];
+        const channels: V1ChannelDoc[] = [
+          makeChannel("in", "ring", { weight: 1 }),
+          makeChannel("ring", "trip", { exit: "flow", weight: 1 }),
+          makeChannel("trip", "expire_glow", { exit: "rest", weight: 1 }),
+        ];
+        const share = dyadicShare(1, targets.length);
+        const links: CompiledLink[] = targets.map((t) => ({
+          srcNode: "trip",
+          exit: "match",
+          weight: share,
+          target: t,
+        }));
+        return makeWrapperUnit(nodes, channels, links, card.mana);
+      }
     }
   };
 
-  const drawUnit = (shot: ShotState, depth = 0): CompiledUnit[] => {
-    if (depth > 14) return [];
+  const wrapScatter = (
+    count: number,
+    spreadAngle: number,
+    forwardDist: number,
+    targets: readonly CompiledUnit[],
+    mana: number,
+  ): CompiledUnit => {
+    const nodes: V1NodeDoc[] = [
+      makeEntryNode("in", "mana"),
+      makeConceptNode("fan", "scatter", { count, spreadAngle, forwardDist }, "mana"),
+    ];
+    const channels: V1ChannelDoc[] = [makeChannel("in", "fan", { weight: 1 })];
+    const share = dyadicShare(1, targets.length);
+    const links: CompiledLink[] = targets.map((t) => ({
+      srcNode: "fan",
+      exit: "match",
+      weight: share,
+      target: t,
+    }));
+    return makeWrapperUnit(nodes, channels, links, mana);
+  };
+
+  const wrapFormation = (
+    sides: number,
+    radius: number,
+    count: number,
+    spreadAngle: number,
+    targets: readonly CompiledUnit[],
+    mana: number,
+  ): CompiledUnit => {
+    const nodes: V1NodeDoc[] = [
+      makeEntryNode("in", "mana"),
+      makeConceptNode("poly", "area_polygon", { sides, radius }, "mana"),
+      makeConceptNode("fan", "scatter", { count, spreadAngle, forwardDist: 0 }, "mana"),
+    ];
+    const channels: V1ChannelDoc[] = [
+      makeChannel("in", "poly", { weight: 1 }),
+      makeChannel("poly", "fan", { exit: "flow", weight: 1 }),
+    ];
+    const share = dyadicShare(1, targets.length);
+    const links: CompiledLink[] = targets.map((t) => ({
+      srcNode: "fan",
+      exit: "match",
+      weight: share,
+      target: t,
+    }));
+    return makeWrapperUnit(nodes, channels, links, mana);
+  };
+
+  const wrapSplitEcho = (
+    count: number,
+    decay: number,
+    targets: readonly CompiledUnit[],
+    mana: number,
+  ): CompiledUnit => {
+    const nodes: V1NodeDoc[] = [
+      makeEntryNode("in", "mana"),
+      makeConceptNode("echo", "split_echo", { count, decay }, "mana"),
+    ];
+    const channels: V1ChannelDoc[] = [makeChannel("in", "echo", { weight: 1 })];
+    const share = dyadicShare(1, targets.length);
+    const links: CompiledLink[] = [];
+    for (const t of targets) {
+      links.push({ srcNode: "echo", exit: "match", weight: share, target: t });
+    }
+    return makeWrapperUnit(nodes, channels, links, mana);
+  };
+
+  const wrapPulseRepeat = (
+    count: number,
+    interval: number,
+    targets: readonly CompiledUnit[],
+    mana: number,
+  ): CompiledUnit => {
+    const nodes: V1NodeDoc[] = [
+      makeEntryNode("in", "mana"),
+      makeConceptNode("rep", "pulse_repeat", { count, interval }, "mana"),
+    ];
+    const channels: V1ChannelDoc[] = [makeChannel("in", "rep", { weight: 1 })];
+    const share = dyadicShare(1, targets.length);
+    const links: CompiledLink[] = targets.map((t) => ({
+      srcNode: "rep",
+      exit: "match",
+      weight: share,
+      target: t,
+    }));
+    return makeWrapperUnit(nodes, channels, links, mana);
+  };
+
+  const isNonGreekCard = (name: string): boolean => {
+    const c = CARDS[name];
+    if (!c) return false;
+    if (
+      c.kind === "multicast" &&
+      (c.mode === "alpha" || c.mode === "gamma" || c.mode === "tau" || c.mode === "omega")
+    ) {
+      return false;
+    }
+    return true;
+  };
+
+  const isConcreteSpellCard = (name: string): boolean => {
+    const c = CARDS[name];
+    return c !== undefined && (c.kind === "projectile" || c.kind === "static");
+  };
+
+  const compileFromIndex = (
+    idx: number,
+    shot: ShotState,
+    depth: number,
+    isPulsed: boolean,
+    isSplit: boolean,
+  ): CompiledUnit[] => {
+    if (idx < 0 || idx >= deck.length || depth > 10) return [];
+    const savedPos = pos;
+    pos = idx;
+    try {
+      return drawUnit(shot, depth + 1, isPulsed, isSplit);
+    } finally {
+      pos = savedPos;
+    }
+  };
+
+  const findCopyTargetIndex = (fromEnd: boolean): number => {
+    const indices = fromEnd
+      ? Array.from({ length: deck.length }, (_, i) => deck.length - 1 - i)
+      : Array.from({ length: deck.length }, (_, i) => i);
+    for (const i of indices) {
+      if (isConcreteSpellCard(deck[i]!)) return i;
+    }
+    for (const i of indices) {
+      if (isNonGreekCard(deck[i]!)) return i;
+    }
+    return -1;
+  };
+
+  const compileMulticast = (
+    card: MulticastCard,
+    shot: ShotState,
+    depth: number,
+    isPulsed: boolean,
+    isSplit: boolean,
+  ): CompiledUnit[] => {
+    switch (card.mode) {
+      case "draw": {
+        const splitNext = isSplit || card.count > 1;
+        const drawn: CompiledUnit[] = [];
+        for (let k = 0; k < card.count; k++) {
+          drawn.push(...drawUnit(cloneShot(shot), depth + 1, isPulsed, splitNext));
+        }
+        if (drawn.length === 0) {
+          return [
+            wrapScatter(
+              card.count,
+              card.spreadAngle ?? 0.28,
+              0,
+              [defaultSpark(shot, depth + 1, isPulsed, true)],
+              card.mana,
+            ),
+          ];
+        }
+        if (drawn.length === 1) {
+          return [
+            wrapScatter(card.count, card.spreadAngle ?? 0.28, 0, drawn, card.mana),
+          ];
+        }
+        // Multiple distinct spells cast together share mana across sibling instances.
+        const extraPer = card.mana / drawn.length;
+        for (const u of drawn) u.mana += extraPer;
+        return drawn;
+      }
+
+      case "scatter": {
+        const drawn = drawUnit(cloneShot(shot), depth + 1, isPulsed, true);
+        const targets = drawn.length > 0 ? drawn : [defaultSpark(shot, depth + 1, isPulsed, true)];
+        return [
+          wrapScatter(
+            card.count,
+            card.spreadAngle ?? 0.65,
+            card.forwardDist ?? 0,
+            targets,
+            card.mana,
+          ),
+        ];
+      }
+
+      case "formation": {
+        const drawn = drawUnit(cloneShot(shot), depth + 1, isPulsed, true);
+        const targets = drawn.length > 0 ? drawn : [defaultSpark(shot, depth + 1, isPulsed, true)];
+        return [
+          wrapFormation(
+            card.sides ?? card.count,
+            card.radius ?? 3.0,
+            card.count,
+            card.spreadAngle ?? 6.28318,
+            targets,
+            card.mana,
+          ),
+        ];
+      }
+
+      case "divide": {
+        const drawn = drawUnit(cloneShot(shot), depth + 1, isPulsed, true);
+        const targets = drawn.length > 0 ? drawn : [defaultSpark(shot, depth + 1, isPulsed, true)];
+        return [wrapSplitEcho(card.count, card.decay ?? 0.58, targets, card.mana)];
+      }
+
+      case "alpha": {
+        const idx = findCopyTargetIndex(false);
+        const targets = idx >= 0 ? compileFromIndex(idx, cloneShot(shot), depth, isPulsed, true) : [];
+        const resolved = targets.length > 0 ? targets : [defaultSpark(shot, depth + 1, isPulsed, true)];
+        return [wrapSplitEcho(card.count, card.decay ?? 0.5, resolved, card.mana)];
+      }
+
+      case "gamma": {
+        // pulse_repeat sets isPulsed = true for its repeated MATCH bursts.
+        const idx = findCopyTargetIndex(true);
+        const targets = idx >= 0 ? compileFromIndex(idx, cloneShot(shot), depth, true, true) : [];
+        const resolved = targets.length > 0 ? targets : [defaultSpark(shot, depth + 1, true, true)];
+        return [wrapPulseRepeat(card.count, card.interval ?? 0.22, resolved, card.mana)];
+      }
+
+      case "tau": {
+        const out: CompiledUnit[] = [];
+        const savedPos = pos;
+        try {
+          for (let k = 0; k < 2 && pos < deck.length; k++) {
+            const nextName = deck[pos]!;
+            if (!isNonGreekCard(nextName)) {
+              pos++;
+              continue;
+            }
+            out.push(...drawUnit(cloneShot(shot), depth + 1, isPulsed, true));
+          }
+        } finally {
+          pos = savedPos;
+        }
+        if (out.length >= 2) {
+          const share = card.mana / out.length;
+          for (const u of out) u.mana += share;
+          return out;
+        }
+        // Fallback pulse_repeat sets isPulsed = true for single/empty target.
+        const pulseFallback: CompiledUnit[] = [];
+        if (out.length === 1) {
+          const saved2 = pos;
+          try {
+            while (pos < deck.length && !isNonGreekCard(deck[pos]!)) pos++;
+            if (pos < deck.length) {
+              pulseFallback.push(...drawUnit(cloneShot(shot), depth + 1, true, true));
+            }
+          } finally {
+            pos = saved2;
+          }
+        }
+        const fallback =
+          pulseFallback.length > 0 ? pulseFallback : [defaultSpark(shot, depth + 1, true, true)];
+        return [wrapPulseRepeat(card.count, card.interval ?? 0.14, fallback, card.mana)];
+      }
+
+      case "omega": {
+        // Top-level pulse_repeat sets isPulsed = true; scatter preserves isPulsed = true.
+        const drawn = drawUnit(cloneShot(shot), depth + 1, true, true);
+        const idx = drawn.length === 0 ? findCopyTargetIndex(false) : -1;
+        const targets =
+          drawn.length > 0
+            ? drawn
+            : idx >= 0
+              ? compileFromIndex(idx, cloneShot(shot), depth, true, true)
+              : [defaultSpark(shot, depth + 1, true, true)];
+        const fanned = wrapScatter(
+          card.count,
+          card.spreadAngle ?? 1.57,
+          0,
+          targets,
+          0,
+        );
+        return [wrapPulseRepeat(card.count, card.interval ?? 0.16, [fanned], card.mana)];
+      }
+    }
+  };
+
+  const resolveCard = (
+    card: Card,
+    shot: ShotState,
+    depth: number,
+    isPulsed: boolean,
+    isSplit: boolean,
+  ): CompiledUnit[] => {
+    switch (card.kind) {
+      case "modifier": {
+        card.apply(shot);
+        shot.mana += card.mana;
+        // Modifiers preserve isPulsed and isSplit unchanged.
+        const next = drawUnit(shot, depth + 1, isPulsed, isSplit);
+        return next.length > 0 ? next : [defaultSpark(shot, depth + 1, isPulsed, isSplit)];
+      }
+      case "multicast":
+        return compileMulticast(card, shot, depth, isPulsed, isSplit);
+      case "projectile":
+        return [compileProjectile(card, shot, depth, isPulsed, isSplit)];
+      case "static":
+        return [compileStatic(card, shot)];
+      case "utility":
+        return [compileUtility(card, shot, depth, isPulsed, isSplit)];
+    }
+  };
+
+  const drawUnit = (
+    shot: ShotState,
+    depth = 0,
+    isPulsed = false,
+    isSplit = false,
+  ): CompiledUnit[] => {
+    if (depth > 12) return [];
     const name = draw();
     if (!name) return [];
     const card = CARDS[name]!;
-    if (card.kind === "copy") {
-      if (card.which === "next2") {
-        const out: CompiledUnit[] = [];
-        for (let k = 0; k < 2 && pos + k < deck.length; k++) {
-          const targetName = deck[pos + k]!;
-          const tc = CARDS[targetName];
-          if (tc && tc.kind !== "copy") {
-            out.push(...resolveCard(tc, cloneShot(shot), depth + 1));
-          }
-        }
-        const share = card.mana / Math.max(1, out.length);
-        for (const u of out) u.mana += share;
-        return out;
-      }
-      const targetName =
-        card.which === "first"
-          ? deck.find((c) => CARDS[c]?.kind !== "copy")
-          : [...deck].reverse().find((c) => CARDS[c]?.kind !== "copy");
-      if (!targetName) return [];
-      shot.mana += card.mana;
-      return resolveCard(CARDS[targetName]!, shot, depth + 1);
-    }
-    return resolveCard(card, shot, depth);
+    return resolveCard(card, shot, depth, isPulsed, isSplit);
   };
 
   const roots: CompiledUnit[] = [];
-  const casts = Math.max(1, Math.floor(spellsPerCast));
-  for (let c = 0; c < casts; c++) {
-    roots.push(...drawUnit(freshShot(), 0));
+  const rootSplit = spellsPerCast > 1;
+  for (let c = 0; c < spellsPerCast; c++) {
+    roots.push(...drawUnit(freshShot(), 0, false, rootSplit));
   }
-
-  // Graceful fallback if only modifiers or unknown cards were passed.
   if (roots.length === 0) {
-    roots.push(compileProjectile(CARDS.spark as ProjectileCard, freshShot(), 0));
+    roots.push(defaultSpark(freshShot(), 0, false, false));
   }
 
   const subtreeMana = (u: CompiledUnit): number =>
-    u.mana * u.copies + u.links.reduce((acc, l) => acc + subtreeMana(l.target), 0);
+    u.mana + u.links.reduce((acc, l) => acc + subtreeMana(l.target), 0);
   const totalMana = Math.round(roots.reduce((acc, u) => acc + subtreeMana(u), 0));
-  const wandId = `wand:${deck.join("+") || "default"}`;
+  const wandId = options.id ?? `wand:${deck.join("+") || "default"}`;
+  const titlePrefix = options.title ? `${options.title}: ` : "";
 
-  // Fast path: a single unlinked single-copy spell emits a clean direct `ogmr-graph/1.0.0`
-  // with top-level `nodes` and `channels` (no fake wrapper subgraph/instance).
-  if (roots.length === 1 && roots[0]!.copies === 1 && roots[0]!.links.length === 0) {
+  // Direct fast-path when there is a single unlinked unit (clean flat root graph).
+  if (roots.length === 1 && roots[0]!.links.length === 0) {
     const sole = roots[0]!;
-    const nodeCount = sole.subgraph.nodes?.length ?? 0;
-    const graph = singleSubgraphToGraph(sole.subgraph, {
-      id: wandId,
-      doc: `Noita wand deck [${cards.join(", ")}] (direct graph, ${nodeCount} nodes, ${totalMana} mana)`,
-    });
+    const nodes = sole.subgraph.nodes ?? [makeEntryNode("in", "mana")];
+    const channels = sole.subgraph.channels;
+    const graph = directGraph(
+      lexicon,
+      nodes,
+      channels,
+      wandId,
+      `${titlePrefix}Noita wand [${deck.join(", ")}] (direct graph, ${nodes.length} nodes, ${totalMana} mana)`,
+    );
     const summary =
       `${deck.length} card${deck.length === 1 ? "" : "s"} -> ` +
-      `direct graph (${nodeCount} nodes), ` +
-      `${totalMana} mana` +
+      `direct graph (${nodes.length} nodes), ${totalMana} mana` +
       (dropped.length > 0 ? ` (dropped: ${dropped.join(", ")})` : "");
     return {
       graph,
@@ -2064,7 +2855,7 @@ export function compileWand(
     };
   }
 
-  // ---- Flatten CompiledUnit tree into deduplicated `subgraphs`, optional glue `nodes`, `instances`, `channels` ----
+  // Flatten multi-unit / linked tree into deduplicated inline subgraphs & instances.
   const subgraphs: Record<string, V1SubgraphDoc> = {};
   const sigToSubKey = new Map<string, string>();
   const instances: V1InstanceDoc[] = [];
@@ -2090,97 +2881,54 @@ export function compileWand(
   const emitUnit = (
     unit: CompiledUnit,
     hint: string,
-  ): { instNames: string[]; entryNode: string } => {
+  ): { instName: string; entryNode: string } => {
     const subKey = internSubgraph(unit.subgraph, hint);
-    const instNames: string[] = [];
-    for (let c = 0; c < unit.copies; c++) {
-      const name = `u_${nextInstIdx++}`;
-      instances.push({ graph: subKey, name });
-      instNames.push(name);
+    const instName = `u_${nextInstIdx++}`;
+    instances.push({ graph: subKey, name: instName });
+
+    for (const link of unit.links) {
+      const child = emitUnit(link.target, `${hint}_${link.exit}`);
+      graphChannels.push(
+        makeChannel(
+          instEnd(instName, link.srcNode),
+          instEnd(child.instName, child.entryNode),
+          { exit: link.exit, weight: link.weight },
+        ),
+      );
     }
 
-    // Group outgoing links by (srcNode, exit) so weights across multi-copy targets stay strictly <= link.weight
-    const bySlot = new Map<string, { srcNode: string; exit: "flow" | "match" | "rest"; links: CompiledLink[] }>();
-    for (const l of unit.links) {
-      const slotKey = `${l.srcNode}|${l.exit}`;
-      let slot = bySlot.get(slotKey);
-      if (!slot) {
-        slot = { srcNode: l.srcNode, exit: l.exit, links: [] };
-        bySlot.set(slotKey, slot);
-      }
-      slot.links.push(l);
-    }
-
-    for (const { srcNode, exit, links: exitLinks } of bySlot.values()) {
-      // Emit each target subtree once and share across this unit's carrier copies.
-      const resolvedTargets: Array<{
-        instNames: string[];
-        entryNode: string;
-        weight: number;
-      }> = [];
-      for (let i = 0; i < exitLinks.length; i++) {
-        const l = exitLinks[i]!;
-        const child = emitUnit(l.target, `${hint}_${exit}`);
-        resolvedTargets.push({ ...child, weight: l.weight });
-      }
-
-      for (const srcInst of instNames) {
-        for (const rt of resolvedTargets) {
-          const perTargetInstW = dyadicShare(rt.weight, rt.instNames.length);
-          if (perTargetInstW <= 0) continue;
-          for (const dstInst of rt.instNames) {
-            graphChannels.push({
-              from: instEnd(srcInst, srcNode),
-              to: instEnd(dstInst, rt.entryNode),
-              exit,
-              weight: perTargetInstW,
-            });
-          }
-        }
-      }
-    }
-
-    return { instNames, entryNode: unit.entryNode };
+    return { instName, entryNode: unit.entryNode };
   };
 
-  const topEntries: Array<{ instName: string; entryNode: string }> = [];
-  for (let i = 0; i < roots.length; i++) {
-    const emitted = emitUnit(roots[i]!, "spell");
-    for (const instName of emitted.instNames) {
-      topEntries.push({ instName, entryNode: emitted.entryNode });
-    }
-  }
+  const topEntries = roots.map((r) => emitUnit(r, "spell"));
 
-  // Fan out multiple top-level shots from a direct local glue `in` node using exact dyadic shares.
   let rootNodes: V1NodeDoc[] | undefined;
   if (topEntries.length > 1) {
-    rootNodes = [makeEntryNode("mana", { name: "in" })];
+    rootNodes = [makeEntryNode("in", "mana")];
     const share = dyadicShare(1, topEntries.length);
-    const fanoutChannels: V1ChannelDoc[] = topEntries.map((te) => ({
-      from: "in",
-      to: instEnd(te.instName, te.entryNode),
-      weight: share,
-    }));
-    graphChannels.unshift(...fanoutChannels);
+    const fanout: V1ChannelDoc[] = topEntries.map((te) =>
+      makeChannel("in", instEnd(te.instName, te.entryNode), { weight: share }),
+    );
+    graphChannels.unshift(...fanout);
   }
 
   const subgraphCount = Object.keys(subgraphs).length;
   const instanceCount = instances.length;
 
-  const graph = multiInstanceGraph({
+  const graph = composedGraph(
+    lexicon,
     subgraphs,
-    nodes: rootNodes,
+    rootNodes,
     instances,
-    channels: graphChannels,
-    id: wandId,
-    doc: `Noita wand deck [${cards.join(", ")}] (${subgraphCount} subgraphs, ${instanceCount} instances, ${totalMana} mana)`,
-  });
+    graphChannels,
+    wandId,
+    `${titlePrefix}Noita wand [${deck.join(", ")}] (${subgraphCount} subgraphs, ${instanceCount} instances, ${totalMana} mana)`,
+  );
 
   const summary =
     `${deck.length} card${deck.length === 1 ? "" : "s"} -> ` +
     `${subgraphCount} subgraph${subgraphCount === 1 ? "" : "s"}, ` +
-    `${instanceCount} instance${instanceCount === 1 ? "" : "s"}, ` +
-    `${totalMana} mana` +
+    `${instanceCount} instance${instanceCount === 1 ? "" : "s"}, ${totalMana} mana` +
     (dropped.length > 0 ? ` (dropped: ${dropped.join(", ")})` : "");
 
   return {

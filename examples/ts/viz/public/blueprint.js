@@ -28,58 +28,86 @@ const EXIT_SHORT = {
 };
 const EXIT_INDEX_TO_NAME = ['none', 'flow', 'match', 'rest'];
 
-/** Helpful enum labels for known `ogmr.sandbox.v1` integer-coded parameters. */
-const PARAM_ENUMS = {
-  'emit:shape': ['SPHERE', 'CONE', 'LINE', 'WALL', 'SHELL', 'POINT'],
-  'emit:dirMode': ['RADIAL', 'FORWARD', 'UPWARD'],
-  'modulate:kind': ['GRAVITY', 'HASTE', 'FRICTION', 'SHIELD', 'SILENCE', 'AMPLIFY', 'WARD_SEAL', 'CONCEAL', 'SYMPATHY'],
-  'sensor:kind': ['PROXIMITY', 'WET', 'BURNING', 'FROZEN', 'BLOODY', 'OILED', 'POISONED', 'SLIMED', 'LOW_HP', 'RUMOR', 'OMEN'],
-  'sensor:holdMode': ['PASS', 'HOLD'],
-  'projectile:pathMode': ['BALLISTIC', 'BOOMERANG', 'SPIRAL', 'ORBIT', 'PING_PONG', 'CHAOTIC', 'FLOATING'],
-  'periodic:orbitMode': ['SWEEP', 'ORBIT'],
-  'thread:scopeMode': ['DIRECT', 'HOPS', 'FACTION', 'BLOODLINE', 'BROADCAST'],
-  'contact:mode': ['IMPACT', 'PIERCE', 'BOUNCE', 'EXPIRE'],
+const DEFAULT_LEXICON_ID = 'ogmr.alchemy.v1';
+const LEXICON_ORDER = [
+  'ogmr.physical.v1',
+  'ogmr.alchemy.v1',
+  'ogmr.social.v1',
+  'ogmr.occult.v1',
+  'ogmr.core.v1',
+];
+
+/**
+ * Fallback set of mathematical `Math.floor(param)` count parameters when a lexicon
+ * payload omits `discreteFloor` on param descriptors. Pure counts only (zero enum switches).
+ */
+const DISCRETE_FLOOR_FALLBACK = {
+  pulse_repeat: ['count'],
+  split_echo: ['count'],
+  projectile: ['bounce', 'pierce'],
+  chain: ['maxHops'],
+  area_polygon: ['sides'],
+  scatter: ['count'],
+  sense_entity: ['minCount'],
+  sense_hostile: ['minCount'],
+  sense_ally: ['minCount'],
+  propagate: ['maxHops'],
+  scope_neighbors: ['depth'],
+  walk_bloodline: ['maxHops'],
+  walk_covenant: ['maxHops'],
+  walk_resonance: ['maxHops'],
+  walk_curse: ['maxHops'],
 };
 
-/** Fallback defaults for `ogmr.sandbox.v1` concepts when `/api/lexicons` omits defaultValue. */
-const DEFAULT_PARAM_VALUES = {
-  projectile: {
-    speed: 28, upkeepRate: 6, duration: 1.2, gravity: 0.1, radius: 0.08,
-    pierce: 0, bounce: 0, homing: 0, yaw: 0, pitch: 0, pathMode: 0, count: 1, spread: 0,
-  },
-  contact: {
-    mode: 0, gain: 1,
-  },
-  emit: {
-    radius: 1.5, shape: 0, upkeepRate: 0, falloff: 1, sign: 1, length: 0, growth: 0, dirMode: 0,
-  },
-  modulate: {
-    kind: 0, radius: 3.5, strength: 1, upkeepRate: 20, shatterRatio: 0,
-  },
-  sensor: {
-    kind: 0, radius: 3.0, threshold: 1, holdMode: 0, gain: 1,
-  },
-  periodic: {
-    rate: 30, cooldown: 0.35, radius: 2.5, sweepRate: 0, orbitMode: 0,
-  },
-  delay: {
-    duration: 1.0, radius: 1.0,
-  },
-  thread: {
-    hops: 4, hopDelay: 0.4, minWeight: 0.2, stealth: 0, bias: 0, echo: 0, scopeMode: 1,
-  },
+/** Pure mathematical geometry hint for regular polygon vertex count (`area_polygon:sides`). */
+const PARAM_GEOMETRY_HINTS = {
+  'area_polygon:sides': '0=disk, 3=tri, 4=sq, 5=pent, 6=hex',
 };
 
-const CONCEPT_ACCENT = {
-  projectile: '#38bdf8',
-  contact: '#22d3ee',
-  emit: '#f59e0b',
-  modulate: '#a855f7',
-  sensor: '#10b981',
-  periodic: '#ec4899',
-  delay: '#eab308',
-  thread: '#c084fc',
+/** Domain-faithful concept categories for intuitive grouping across all 5 lexicons. */
+const CONCEPT_CATEGORIES = [
+  { label: 'Core', names: ['hold', 'pulse_repeat', 'split_echo'] },
+  // Physical & Alchemy
+  { label: 'Action & Matter', names: ['manifest', 'transmute', 'excavate', 'dispel'] },
+  { label: 'Alchemy', names: ['imbue', 'catalyze', 'distill', 'alloy'] },
+  { label: 'Kinematics', names: ['teleport', 'swap', 'tether', 'launch'] },
+  { label: 'Carriers', names: ['projectile', 'boomerang', 'orbit', 'chain', 'wave'] },
+  { label: 'Fields', names: ['barrier', 'attract', 'repel', 'vortex', 'levitate', 'accelerate', 'damp', 'weaken', 'anchor', 'cloak'] },
+  { label: 'Locus Shapers', names: ['area_polygon', 'area_cone', 'area_wall', 'area_ring', 'scatter', 'raycast', 'bind_caster', 'bind_surface'] },
+  { label: 'Sensors', names: ['sense_entity', 'sense_hostile', 'sense_ally', 'sense_substance', 'sense_vitality', 'sense_motion'] },
+  // Social (0D)
+  { label: 'Speech', names: ['express', 'propagate', 'debate', 'leak', 'mobilize'] },
+  { label: 'Institutions', names: ['censor', 'amplify', 'forge_pact', 'ostracize', 'polarize'] },
+  { label: 'Scopers', names: ['scope_neighbors', 'scope_faction', 'scope_rivals', 'scope_city', 'scope_bridge', 'bind_speaker'] },
+  { label: 'Social Sensors', names: ['sense_measure', 'sense_leader', 'sense_swing'] },
+  // Occult (0D)
+  { label: 'Rites', names: ['channel', 'purge', 'mark_true_name', 'transfuse', 'sever_tie'] },
+  { label: 'Conduits', names: ['walk_bloodline', 'walk_covenant', 'walk_resonance', 'walk_curse'] },
+  { label: 'Bindings', names: ['ward', 'veil', 'summon', 'bind_vow', 'consecrate'] },
+  { label: 'Occult Scopers', names: ['scope_sanctum', 'scope_bloodline', 'scope_covenant', 'scope_relic', 'bind_ritualist'] },
+  { label: 'Divination', names: ['divine_entity', 'divine_measure', 'divine_tie'] },
+];
+
+const QUICK_CONCEPTS_BY_LEXICON = {
+  'ogmr.core.v1': ['hold', 'pulse_repeat', 'split_echo'],
+  'ogmr.physical.v1': ['manifest', 'projectile', 'area_polygon', 'barrier', 'scatter'],
+  'ogmr.alchemy.v1': ['manifest', 'projectile', 'area_polygon', 'imbue', 'catalyze'],
+  'ogmr.social.v1': ['express', 'propagate', 'scope_faction', 'forge_pact', 'sense_measure'],
+  'ogmr.occult.v1': ['channel', 'walk_bloodline', 'ward', 'scope_sanctum', 'divine_entity'],
 };
+
+function defaultMeasureForLexiconId(lexId) {
+  if (lexId === 'ogmr.social.v1') return 'attention';
+  if (lexId === 'ogmr.occult.v1') return 'spirit';
+  if (lexId === 'ogmr.core.v1') return null;
+  return 'mana';
+}
+
+function shortLexName(lexId) {
+  if (!lexId) return 'core';
+  const m = /^ogmr\.([^.]+)\.v\d+$/i.exec(String(lexId));
+  return m ? m[1] : String(lexId);
+}
 
 const DYADIC_SCALE = 1048576; // 2^20 exact IEEE-754 dyadic grid for interactive sliders
 
@@ -306,7 +334,7 @@ function cleanEndpoint(ep) {
   return cleanLocalRef(ep);
 }
 
-function normalizeScopeInPlace(scope, depth = 0) {
+function normalizeScopeInPlace(scope, depth = 0, fallbackMeasure = 'mana') {
   if (!scope || typeof scope !== 'object') return;
   if (!scope.subgraphs || typeof scope.subgraphs !== 'object' || Array.isArray(scope.subgraphs)) {
     scope.subgraphs = makeDict();
@@ -348,14 +376,14 @@ function normalizeScopeInPlace(scope, depth = 0) {
       // Choice 2A: inline subgraphs omit redundant `format` and `lexicon`.
       delete child.format;
       delete child.lexicon;
-      normalizeScopeInPlace(child, depth + 1);
+      normalizeScopeInPlace(child, depth + 1, fallbackMeasure);
       setOwn(cleanSubs, k, child);
     }
     scope.subgraphs = cleanSubs;
   }
 
   if (scope.nodes.length === 0 && scope.instances.length === 0) {
-    scope.nodes.push({ name: 'in', measure: 'mana', concept: null, threshold: 0, leak: 0 });
+    scope.nodes.push({ name: 'in', measure: fallbackMeasure, concept: null, threshold: 0, leak: 0 });
   }
 
   for (const ch of scope.channels) {
@@ -465,7 +493,7 @@ function fixChannelExitsRecursive(scope, enclosingScopes, depth = 0) {
  * `instances`, and `channels` structures normalized for safe in-memory editing
  * while preserving all valid non-empty identifiers verbatim.
  */
-export function normalizeGraphDoc(raw, fallbackLexicon = 'ogmr.sandbox.v1') {
+export function normalizeGraphDoc(raw, fallbackLexicon = DEFAULT_LEXICON_ID) {
   const doc = clone(raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {});
   doc.format = 'ogmr-graph/1.0.0';
   if (typeof doc.lexicon === 'string' && doc.lexicon.length > 0) {
@@ -475,7 +503,7 @@ export function normalizeGraphDoc(raw, fallbackLexicon = 'ogmr.sandbox.v1') {
   } else if (typeof doc.lexicon !== 'string' || doc.lexicon.length === 0) {
     delete doc.lexicon;
   }
-  normalizeScopeInPlace(doc, 0);
+  normalizeScopeInPlace(doc, 0, defaultMeasureForLexiconId(doc.lexicon || fallbackLexicon));
   fixChannelExitsRecursive(doc, [], 0);
   return doc;
 }
@@ -528,7 +556,7 @@ function cleanChannelDoc(c) {
   return cOut;
 }
 
-function toSchemaCleanScope(scope, isRoot, depth = 0) {
+function toSchemaCleanScope(scope, isRoot, depth = 0, fallbackMeasure = 'mana') {
   const out = {};
   if (isRoot) out.format = 'ogmr-graph/1.0.0';
   if (typeof scope.id === 'string' && scope.id.length > 0) out.id = scope.id;
@@ -538,12 +566,16 @@ function toSchemaCleanScope(scope, isRoot, depth = 0) {
     out.lexicon = scope.lexicon;
   }
 
+  const nextFallbackMeasure = isRoot
+    ? defaultMeasureForLexiconId(scope.lexicon || DEFAULT_LEXICON_ID)
+    : fallbackMeasure;
+
   if (depth < MAX_SUBGRAPH_DEPTH && scope.subgraphs && typeof scope.subgraphs === 'object') {
     const subs = makeDict();
     for (const k of Object.keys(scope.subgraphs)) {
       const child = getOwn(scope.subgraphs, k);
       if (typeof k !== 'string' || k.length === 0 || !child || typeof child !== 'object') continue;
-      setOwn(subs, k, toSchemaCleanScope(child, false, depth + 1));
+      setOwn(subs, k, toSchemaCleanScope(child, false, depth + 1, nextFallbackMeasure));
     }
     if (Object.keys(subs).length > 0) out.subgraphs = subs;
   }
@@ -560,7 +592,7 @@ function toSchemaCleanScope(scope, isRoot, depth = 0) {
   if (nodes.length > 0) out.nodes = nodes;
   if (instances.length > 0) out.instances = instances;
   if (nodes.length === 0 && instances.length === 0) {
-    out.nodes = [{ name: 'in', measure: 'mana', concept: null, threshold: 0, leak: 0 }];
+    out.nodes = [{ name: 'in', measure: nextFallbackMeasure, concept: null, threshold: 0, leak: 0 }];
   }
 
   const channels = (scope.channels ?? []).map(cleanChannelDoc);
@@ -879,9 +911,13 @@ export class BlueprintEditor {
     this.ctxMenuEl = opts.ctxMenuEl;
     this.onChange = opts.onChange;
     this.onScopeChange = opts.onScopeChange ?? (() => {});
+    this.onLexiconChange = opts.onLexiconChange ?? (() => {});
     this.onNotify = opts.onNotify ?? (() => {});
     this.onOpenPresetPicker = opts.onOpenPresetPicker ?? (() => {});
 
+    this.lexiconRegistry = makeDict();
+    this.worldLexiconMap = makeDict();
+    this.activeLexiconId = DEFAULT_LEXICON_ID;
     this.lexicon = null;
     this.measureList = [];
     this.conceptList = [];
@@ -911,41 +947,212 @@ export class BlueprintEditor {
   /* Lexicon & Scope Lookup                                                    */
   /* ========================================================================= */
 
+  setLexiconRegistry(lexRegistryPayload, preferredLexiconId = null) {
+    if (!this.lexiconRegistry) this.lexiconRegistry = makeDict();
+    if (!this.worldLexiconMap) this.worldLexiconMap = makeDict();
+    const payload = lexRegistryPayload && typeof lexRegistryPayload === 'object' ? lexRegistryPayload : {};
+
+    if (payload.worldLexicon && typeof payload.worldLexicon === 'object') {
+      for (const wk of Object.keys(payload.worldLexicon)) {
+        setOwn(this.worldLexiconMap, wk, getOwn(payload.worldLexicon, wk));
+      }
+    }
+
+    if (payload.lexicons && typeof payload.lexicons === 'object') {
+      if (Array.isArray(payload.lexicons)) {
+        for (const item of payload.lexicons) {
+          if (item && typeof item === 'object') {
+            const id = item.id || DEFAULT_LEXICON_ID;
+            setOwn(this.lexiconRegistry, id, item);
+          }
+        }
+      } else {
+        for (const key of Object.keys(payload.lexicons)) {
+          const item = getOwn(payload.lexicons, key);
+          if (item && typeof item === 'object') {
+            const id = item.id || key;
+            setOwn(this.lexiconRegistry, id, item);
+          }
+        }
+      }
+    } else if (payload.measures || payload.concepts) {
+      const id = payload.id || DEFAULT_LEXICON_ID;
+      setOwn(this.lexiconRegistry, id, payload);
+    }
+
+    const keys = Object.keys(this.lexiconRegistry);
+    const chosenId =
+      (preferredLexiconId && hasOwn(this.lexiconRegistry, preferredLexiconId) && preferredLexiconId)
+      || (this.graph?.lexicon && hasOwn(this.lexiconRegistry, this.graph.lexicon) && this.graph.lexicon)
+      || (payload.default && hasOwn(this.lexiconRegistry, payload.default) && payload.default)
+      || (payload.id && hasOwn(this.lexiconRegistry, payload.id) && payload.id)
+      || keys[0]
+      || DEFAULT_LEXICON_ID;
+
+    const activeLex = getOwn(this.lexiconRegistry, chosenId) ?? payload;
+    this._activateLexicon(activeLex);
+    this._refreshLexiconDropdown();
+  }
+
   setLexicon(lexData) {
-    const lex = lexData?.measures ? lexData : (lexData?.lexicons?.[0] ?? lexData ?? {});
-    this.lexicon = lex;
-    this.measureList = (lex.measures ?? []).map((m) => (
+    if (!this.lexiconRegistry) this.lexiconRegistry = makeDict();
+    if (lexData?.lexicons && typeof lexData.lexicons === 'object') {
+      this.setLexiconRegistry(lexData);
+      return;
+    }
+    const lex = lexData && typeof lexData === 'object' ? lexData : {};
+    const lexId = lex.id || DEFAULT_LEXICON_ID;
+    setOwn(this.lexiconRegistry, lexId, lex);
+    this._activateLexicon(lex);
+    this._refreshLexiconDropdown();
+  }
+
+  selectLexicon(lexId, { updateGraph = false } = {}) {
+    if (!this.lexiconRegistry) this.lexiconRegistry = makeDict();
+    const target = lexId ? getOwn(this.lexiconRegistry, lexId) : null;
+    if (target) {
+      this._activateLexicon(target);
+      this._refreshLexiconDropdown();
+    }
+    if (updateGraph && this.graph) {
+      if (lexId) this.graph.lexicon = lexId;
+      else delete this.graph.lexicon;
+    }
+    if (this.graph) this.render();
+  }
+
+  _activateLexicon(lex) {
+    const src = lex && typeof lex === 'object' ? lex : {};
+    this.lexicon = src;
+    this.activeLexiconId = src.id || DEFAULT_LEXICON_ID;
+    this.measureList = (src.measures ?? []).map((m) => (
       typeof m === 'string'
         ? { id: m, name: m }
-        : { id: m.id ?? m.name, name: m.name ?? String(m.id), color: m.color }
+        : { id: m.id ?? m.name, name: m.name ?? String(m.id), color: m.color, doc: m.doc }
     ));
-    this.conceptList = (lex.concepts ?? []).map((c) => ({
-      id: c.id ?? c.name,
-      name: c.name ?? String(c.id),
-      allowedMeasures: c.allowedMeasures ?? [],
-      params: (c.params ?? []).map((p) => ({
-        name: p.name ?? 'p',
-        min: Number.isFinite(p.min) ? p.min : 0,
-        max: Number.isFinite(p.max) ? p.max : 100,
-        defaultValue: p.defaultValue ?? p.default,
-      })),
-    }));
+    this.conceptList = (src.concepts ?? []).map((c) => {
+      const cName = c.name ?? String(c.id);
+      const fallbackFloors = getOwn(DISCRETE_FLOOR_FALLBACK, cName) ?? [];
+      return {
+        id: c.id ?? cName,
+        name: cName,
+        allowedMeasures: c.allowedMeasures ?? [],
+        doc: c.doc ?? '',
+        params: (c.params ?? []).map((p) => {
+          const pName = p.name ?? 'p';
+          return {
+            name: pName,
+            min: Number.isFinite(p.min) ? p.min : 0,
+            max: Number.isFinite(p.max) ? p.max : 100,
+            defaultValue: p.defaultValue ?? p.default,
+            discreteFloor: typeof p.discreteFloor === 'boolean'
+              ? p.discreteFloor
+              : fallbackFloors.includes(pName),
+            doc: p.doc ?? '',
+          };
+        }),
+      };
+    });
     this.conceptMap.clear();
     for (const c of this.conceptList) this.conceptMap.set(c.name, c);
-    this.routes = lex.routes ?? {};
+    this.routes = src.routes ?? {};
+  }
 
-    const lexId = lex.id || 'ogmr.sandbox.v1';
-    this.lexSelectEl.innerHTML = `<option value="${esc(lexId)}">${esc(lexId)}</option><option value="">(omit lexicon)</option>`;
-    this.lexSelectEl.value = lexId;
+  _refreshLexiconDropdown() {
+    if (!this.lexSelectEl) return;
+    if (!this.lexiconRegistry) this.lexiconRegistry = makeDict();
+    const regKeys = Object.keys(this.lexiconRegistry);
+    const ordered = [];
+    for (const id of LEXICON_ORDER) {
+      if (hasOwn(this.lexiconRegistry, id)) ordered.push(id);
+    }
+    for (const id of regKeys) {
+      if (!ordered.includes(id)) ordered.push(id);
+    }
+    if (ordered.length === 0) {
+      ordered.push(this.activeLexiconId || DEFAULT_LEXICON_ID);
+    }
+    const graphLex = this.graph?.lexicon ?? '';
+    if (graphLex && !ordered.includes(graphLex)) {
+      ordered.push(graphLex);
+    }
+
+    this.lexSelectEl.innerHTML = ordered
+      .map((id) => `<option value="${esc(id)}">${esc(id)}</option>`)
+      .join('') + '<option value="">(omit lexicon)</option>';
+    this.lexSelectEl.value = this.graph ? graphLex : (this.activeLexiconId || ordered[0]);
     this.lexSelectEl.onchange = () => {
       if (!this.graph) return;
       this.pushUndo();
       const nextLex = this.lexSelectEl.value;
-      if (nextLex) this.graph.lexicon = nextLex;
-      else delete this.graph.lexicon;
+      if (nextLex) {
+        this.graph.lexicon = nextLex;
+        if (hasOwn(this.lexiconRegistry, nextLex)) {
+          this._activateLexicon(getOwn(this.lexiconRegistry, nextLex));
+        }
+      } else {
+        delete this.graph.lexicon;
+      }
+      this.onLexiconChange?.(nextLex);
       this.emitChange();
       this.render();
     };
+  }
+
+  groupConcepts(concepts = this.conceptList) {
+    const byName = new Map();
+    for (const c of concepts) byName.set(c.name, c);
+    const assigned = new Set();
+    const groups = [];
+    for (const cat of CONCEPT_CATEGORIES) {
+      const items = [];
+      for (const nm of cat.names) {
+        if (byName.has(nm) && !assigned.has(nm)) {
+          items.push(byName.get(nm));
+          assigned.add(nm);
+        }
+      }
+      if (items.length > 0) groups.push({ label: cat.label, items });
+    }
+    const extras = concepts.filter((c) => !assigned.has(c.name));
+    if (extras.length > 0) groups.push({ label: 'Other', items: extras });
+    return groups;
+  }
+
+  getDefaultEntryMeasure() {
+    const lexId = this.activeLexiconId || this.lexicon?.id || DEFAULT_LEXICON_ID;
+    const preferred = defaultMeasureForLexiconId(lexId);
+    if (preferred && this.measureList.some((m) => m.name === preferred)) return preferred;
+    return this.measureList[0]?.name ?? preferred;
+  }
+
+  getDefaultActionSpec() {
+    const entryMeasure = this.getDefaultEntryMeasure();
+    const hasMeasure = (m) => this.measureList.some((x) => x.name === m);
+    if (this.conceptMap.has('manifest')) {
+      return { concept: 'manifest', measure: hasMeasure('heat') ? 'heat' : entryMeasure };
+    }
+    if (this.conceptMap.has('express')) {
+      return { concept: 'express', measure: hasMeasure('rumor') ? 'rumor' : entryMeasure };
+    }
+    if (this.conceptMap.has('channel')) {
+      return { concept: 'channel', measure: hasMeasure('spirit') ? 'spirit' : entryMeasure };
+    }
+    if (this.conceptMap.has('hold')) {
+      return { concept: 'hold', measure: entryMeasure };
+    }
+    const first = this.conceptList[0];
+    if (first) {
+      const m = first.allowedMeasures?.length ? first.allowedMeasures[0] : (hasMeasure('heat') ? 'heat' : entryMeasure);
+      return { concept: first.name, measure: m };
+    }
+    return { concept: null, measure: entryMeasure };
+  }
+
+  isDiscreteFloorParam(conceptName, spec) {
+    if (spec && typeof spec.discreteFloor === 'boolean') return spec.discreteFloor;
+    const fallback = getOwn(DISCRETE_FLOOR_FALLBACK, conceptName);
+    return Array.isArray(fallback) && fallback.includes(spec?.name);
   }
 
   getScopeChain(path = this.scopePath) {
@@ -1228,11 +1435,10 @@ export class BlueprintEditor {
   }
 
   getDefaultParamValue(conceptName, spec) {
-    if (Number.isFinite(spec.defaultValue)) return clamp(spec.defaultValue, spec.min, spec.max);
-    const conceptDefaults = getOwn(DEFAULT_PARAM_VALUES, conceptName);
-    const known = getOwn(conceptDefaults, spec.name);
-    if (Number.isFinite(known)) return clamp(known, spec.min, spec.max);
-    return clamp(0, spec.min, spec.max);
+    const raw = Number.isFinite(spec.defaultValue)
+      ? clamp(spec.defaultValue, spec.min, spec.max)
+      : clamp(0, spec.min, spec.max);
+    return this.isDiscreteFloorParam(conceptName, spec) ? Math.floor(raw) : raw;
   }
 
   getParamValue(node, conceptDef, pIndex) {
@@ -1253,7 +1459,9 @@ export class BlueprintEditor {
   setParamValue(node, conceptDef, pIndex, value) {
     const spec = conceptDef?.params?.[pIndex];
     if (!spec) return;
-    const clamped = r4(clamp(value, spec.min, spec.max));
+    const isFloor = this.isDiscreteFloorParam(conceptDef.name, spec);
+    const bounded = clamp(value, spec.min, spec.max);
+    const clamped = isFloor ? Math.floor(bounded) : r4(bounded);
     if (Array.isArray(node.params)) {
       const arr = conceptDef.params.map((ps, idx) => {
         const cur = node.params[idx];
@@ -1281,13 +1489,7 @@ export class BlueprintEditor {
   defaultParamsForConcept(conceptName) {
     const def = this.conceptMap.get(conceptName);
     const out = makeDict();
-    if (!def) {
-      const known = getOwn(DEFAULT_PARAM_VALUES, conceptName);
-      if (known && typeof known === 'object') {
-        for (const pk of Object.keys(known)) setOwn(out, pk, getOwn(known, pk));
-      }
-      return out;
-    }
+    if (!def) return out;
     for (const spec of def.params) {
       setOwn(out, spec.name, this.getDefaultParamValue(conceptName, spec));
     }
@@ -1299,7 +1501,12 @@ export class BlueprintEditor {
   /* ========================================================================= */
 
   setGraph(graphDoc, { resetLayout = false, scopePath = null } = {}) {
-    this.graph = normalizeGraphDoc(graphDoc, this.lexicon?.id || 'ogmr.sandbox.v1');
+    if (!this.lexiconRegistry) this.lexiconRegistry = makeDict();
+    this.graph = normalizeGraphDoc(graphDoc, this.lexicon?.id || DEFAULT_LEXICON_ID);
+    if (this.graph.lexicon && hasOwn(this.lexiconRegistry, this.graph.lexicon) && this.activeLexiconId !== this.graph.lexicon) {
+      this._activateLexicon(getOwn(this.lexiconRegistry, this.graph.lexicon));
+      this._refreshLexiconDropdown();
+    }
     if (Array.isArray(scopePath)) {
       const chain = this.getScopeChain(scopePath);
       this.scopePath = chain.length > 0 ? chain[chain.length - 1].path : [];
@@ -2069,27 +2276,35 @@ export class BlueprintEditor {
       baseName,
       (cand) => !existing.has(cand) && !wouldDefinitionCaptureOuterRef(this.graph, targetPath, cand, resMap),
     );
-    const defaultMeasure = this.measureList.find((m) => m.name === 'mana')?.name
-      ?? this.measureList[0]?.name
-      ?? 'mana';
-    const heatMeasure = this.measureList.find((m) => m.name === 'heat')?.name ?? defaultMeasure;
+    const defaultMeasure = this.getDefaultEntryMeasure();
+    const actionSpec = this.getDefaultActionSpec();
+    const actionNodeName = actionSpec.concept ? `${actionSpec.concept}_0` : 'out';
+    const actionNode = actionSpec.concept
+      ? {
+          name: actionNodeName,
+          measure: actionSpec.measure,
+          concept: actionSpec.concept,
+          threshold: 0,
+          leak: 0,
+          params: this.defaultParamsForConcept(actionSpec.concept),
+        }
+      : {
+          name: actionNodeName,
+          measure: defaultMeasure,
+          concept: null,
+          threshold: 0,
+          leak: 0,
+        };
 
     setOwn(scope.subgraphs, key, {
       id: key,
       subgraphs: makeDict(),
       nodes: [
         { name: 'in', measure: defaultMeasure, concept: null, threshold: 0, leak: 0 },
-        {
-          name: 'emit_0',
-          measure: heatMeasure,
-          concept: 'emit',
-          threshold: 0,
-          leak: 0,
-          params: this.defaultParamsForConcept('emit'),
-        },
+        actionNode,
       ],
       instances: [],
-      channels: [{ from: 'in', to: 'emit_0', exit: 'none', weight: 1, bandwidth: null }],
+      channels: [{ from: 'in', to: actionNodeName, exit: 'none', weight: 1, bandwidth: null }],
     });
 
     const nextPath = [...targetPath, key];
@@ -2312,12 +2527,12 @@ export class BlueprintEditor {
     this.pushUndo();
 
     const existingNames = new Set(scope.nodes.map((n) => n.name).filter(Boolean));
-    const defaultMeasure = this.measureList.find((m) => m.name === 'mana')?.name
-      ?? this.measureList[0]?.name
-      ?? 'mana';
+    const defaultMeasure = this.getDefaultEntryMeasure();
+    const hasMeasure = (m) => this.measureList.some((x) => x.name === m);
+    const resolvedKind = kind === 'action' || !kind ? (this.getDefaultActionSpec().concept ?? 'router') : kind;
 
     let node;
-    if (kind === 'router') {
+    if (resolvedKind === 'router') {
       node = {
         name: uniqueKey(scope.nodes.length === 0 ? 'in' : 'router', existingNames),
         measure: defaultMeasure,
@@ -2325,7 +2540,7 @@ export class BlueprintEditor {
         threshold: 0,
         leak: 0,
       };
-    } else if (kind === 'lif') {
+    } else if (resolvedKind === 'lif') {
       node = {
         name: uniqueKey('lif', existingNames),
         measure: defaultMeasure,
@@ -2334,17 +2549,26 @@ export class BlueprintEditor {
         leak: 0.2,
       };
     } else {
-      const cDef = this.conceptMap.get(kind);
-      const measure = cDef?.allowedMeasures?.length
-        ? cDef.allowedMeasures[0]
-        : (kind === 'emit' ? (this.measureList.find((m) => m.name === 'heat')?.name ?? defaultMeasure) : defaultMeasure);
+      const cDef = this.conceptMap.get(resolvedKind);
+      let measure = defaultMeasure;
+      if (cDef?.allowedMeasures?.length) {
+        measure = cDef.allowedMeasures[0];
+      } else if ((resolvedKind === 'manifest' || resolvedKind === 'emit') && hasMeasure('heat')) {
+        measure = 'heat';
+      } else if (resolvedKind === 'express' && hasMeasure('rumor')) {
+        measure = 'rumor';
+      } else if (resolvedKind === 'channel' && hasMeasure('spirit')) {
+        measure = 'spirit';
+      } else if (resolvedKind === 'transmute' && hasMeasure('oil')) {
+        measure = 'oil';
+      }
       node = {
-        name: uniqueKey(kind, existingNames),
+        name: uniqueKey(resolvedKind, existingNames),
         measure,
-        concept: kind,
+        concept: resolvedKind,
         threshold: 0,
         leak: 0,
-        params: this.defaultParamsForConcept(kind),
+        params: this.defaultParamsForConcept(resolvedKind),
       };
     }
 
@@ -2667,7 +2891,7 @@ export class BlueprintEditor {
   insertPresetIntoGraph(incomingDoc, { title = 'Preset', atPos = null } = {}) {
     const scope = this.getActiveScope();
     if (!scope || !incomingDoc) return false;
-    const inc = normalizeGraphDoc(incomingDoc, this.graph.lexicon || 'ogmr.sandbox.v1');
+    const inc = normalizeGraphDoc(incomingDoc, this.graph.lexicon || this.activeLexiconId || DEFAULT_LEXICON_ID);
     this.pushUndo();
 
     const targetResMap = buildLexicalResolutionMap(this.graph);
@@ -2831,7 +3055,7 @@ export class BlueprintEditor {
 
   replaceActiveScopeWithPreset(incomingDoc, { title = 'Preset' } = {}) {
     if (!this.graph || !incomingDoc) return false;
-    const inc = normalizeGraphDoc(incomingDoc, this.graph.lexicon || 'ogmr.sandbox.v1');
+    const inc = normalizeGraphDoc(incomingDoc, this.graph.lexicon || this.activeLexiconId || DEFAULT_LEXICON_ID);
     this.pushUndo();
 
     if (this.scopePath.length === 0) {
@@ -2993,18 +3217,33 @@ export class BlueprintEditor {
     const newSubBtn = this.defPillsEl.querySelector('#bp-new-sub');
     if (newSubBtn) newSubBtn.onclick = () => this.addSubgraph('subgraph', { openAfter: true });
 
-    // 3. Lexicon selector (optional Choice 2A metadata on root)
+    // 3. Lexicon selector (Choice 2A metadata on root; populated across all 5 lexicons)
     const lexVal = this.graph.lexicon ?? '';
     if (lexVal && ![...this.lexSelectEl.options].some((o) => o.value === lexVal)) {
       this.lexSelectEl.innerHTML += `<option value="${esc(lexVal)}">${esc(lexVal)}</option>`;
     }
     this.lexSelectEl.value = lexVal;
 
-    // 4. Unified Add Bar (Direct Nodes + Subgraph Instances + Preset Composition)
-    const conceptBtns = this.conceptList.map((c) => {
-      const col = getOwn(CONCEPT_ACCENT, c.name) ?? conceptColor(c.name);
-      return `<button class="btn-sm" data-add="${esc(c.name)}" style="border-color:${col}88" title="Add direct ${esc(c.name)} concept node">+ ${esc(c.name)}</button>`;
+    // 4. Unified Add Bar (Direct Nodes + Grouped Lexicon Concepts + Subgraph Instances + Presets)
+    const activeLexId = this.activeLexiconId || this.lexicon?.id || DEFAULT_LEXICON_ID;
+    const quickOrder = getOwn(QUICK_CONCEPTS_BY_LEXICON, activeLexId) ?? [];
+    const quickConcepts = quickOrder
+      .map((nm) => this.conceptMap.get(nm))
+      .filter(Boolean);
+    const barConcepts = quickConcepts.length > 0 ? quickConcepts : this.conceptList.slice(0, 5);
+
+    const conceptBtns = barConcepts.map((c) => {
+      const col = conceptColor(c.name);
+      return `<button class="btn-sm" data-add="${esc(c.name)}" style="border-color:${col}88" title="${esc(c.doc || `Add direct ${c.name} concept node`)}">+ ${esc(c.name)}</button>`;
     }).join('');
+
+    const conceptGroups = this.groupConcepts(this.conceptList);
+    const conceptPickerHtml = conceptGroups.length > 0
+      ? `<select id="bp-add-concept-select" class="bp-concept-select" title="Add any concept from ${esc(activeLexId)} (${this.conceptList.length} concepts)">
+          <option value="">+ Concept (${this.conceptList.length})…</option>
+          ${conceptGroups.map((g) => `<optgroup label="${esc(g.label)}">${g.items.map((c) => `<option value="${esc(c.name)}">${esc(c.name)}</option>`).join('')}</optgroup>`).join('')}
+        </select>`
+      : '';
 
     const visibleSubs = this.listVisibleSubgraphs(this.scopePath, { excludeAncestors: true });
     const instSelectHtml = visibleSubs.length > 0
@@ -3015,12 +3254,14 @@ export class BlueprintEditor {
     if (scope.instances.length > 0) statParts.push(`${scope.instances.length}i`);
     if (childSubKeys.length > 0) statParts.push(`${childSubKeys.length}sub`);
     statParts.push(`${scope.channels.length}ch`);
+    const lexShort = shortLexName(activeLexId);
 
     this.addbarEl.innerHTML = `
-      <span style="color:var(--muted)">Add:</span>
+      <span class="lex-pill lex-${esc(lexShort)}" title="Active Blueprint lexicon: ${esc(activeLexId)}">${esc(lexShort)}</span>
       <button class="btn-sm" data-add="router" style="border-color:rgba(148,163,184,.55)" title="Add conceptless Router / AUTO IN node">+ Router</button>
       <button class="btn-sm" data-add="lif" style="border-color:rgba(250,204,21,.55)" title="Add Leaky Integrate-and-Fire accumulator (θ > 0)">+ LIF</button>
       ${conceptBtns}
+      ${conceptPickerHtml}
       <span style="width:1px;height:16px;background:var(--line);margin:0 2px"></span>
       ${instSelectHtml}
       <button class="btn-sm btn-accent" id="bp-add-new-subinst" title="Create a new inline Subgraph and instantiate it here">+ Sub+Inst</button>
@@ -3032,22 +3273,39 @@ export class BlueprintEditor {
     for (const b of this.addbarEl.querySelectorAll('[data-add]')) {
       b.onclick = () => this.addDirectNode(b.dataset.add);
     }
+    const conceptSel = this.addbarEl.querySelector('#bp-add-concept-select');
+    if (conceptSel) {
+      conceptSel.onchange = () => {
+        const picked = conceptSel.value;
+        conceptSel.value = '';
+        if (picked) this.addDirectNode(picked);
+      };
+    }
     const instReuseBtn = this.addbarEl.querySelector('#bp-add-inst-reuse');
     if (instReuseBtn) {
       instReuseBtn.onclick = () => {
-        const key = this.addbarEl.querySelector('#bp-reuse-sub').value;
-        this.addInstance(key);
+        const sel = this.addbarEl.querySelector('#bp-reuse-sub');
+        if (sel) this.addInstance(sel.value);
       };
     }
-    this.addbarEl.querySelector('#bp-add-new-subinst').onclick = () => {
-      this.addSubgraph('subgraph', { openAfter: false, instantiate: true });
-    };
-    this.addbarEl.querySelector('#bp-replace-scope').onclick = () => {
-      this.onOpenPresetPicker({ mode: 'replace-def' });
-    };
-    this.addbarEl.querySelector('#bp-append-preset').onclick = () => {
-      this.onOpenPresetPicker({ mode: 'append' });
-    };
+    const subInstBtn = this.addbarEl.querySelector('#bp-add-new-subinst');
+    if (subInstBtn) {
+      subInstBtn.onclick = () => {
+        this.addSubgraph('subgraph', { openAfter: false, instantiate: true });
+      };
+    }
+    const replaceScopeBtn = this.addbarEl.querySelector('#bp-replace-scope');
+    if (replaceScopeBtn) {
+      replaceScopeBtn.onclick = () => {
+        this.onOpenPresetPicker({ mode: 'replace-def' });
+      };
+    }
+    const appendPresetBtn = this.addbarEl.querySelector('#bp-append-preset');
+    if (appendPresetBtn) {
+      appendPresetBtn.onclick = () => {
+        this.onOpenPresetPicker({ mode: 'append' });
+      };
+    }
   }
 
   summarizeConceptParams(node) {
@@ -3059,8 +3317,16 @@ export class BlueprintEditor {
       const ps = cDef.params[i];
       const val = this.getParamValue(node, cDef, i);
       const defVal = this.getDefaultParamValue(cDef.name, ps);
-      const enumList = getOwn(PARAM_ENUMS, `${cDef.name}:${ps.name}`);
-      const fmtVal = enumList && enumList[Math.round(val)] ? enumList[Math.round(val)] : r3(val);
+      const isFloor = this.isDiscreteFloorParam(cDef.name, ps);
+      let fmtVal;
+      if (cDef.name === 'area_polygon' && ps.name === 'sides') {
+        const nSides = Math.floor(val);
+        fmtVal = nSides < 3 || nSides >= 16 ? 'disk' : `${nSides}-gon`;
+      } else if (isFloor) {
+        fmtVal = String(Math.floor(val));
+      } else {
+        fmtVal = String(r3(val));
+      }
       if (i < 3 || Math.abs(val - defVal) > 1e-6) {
         interesting.push(`${ps.name}=${fmtVal}`);
       }
@@ -3115,7 +3381,7 @@ export class BlueprintEditor {
       if (isLif) badges.push(`<span class="bp-badge-lif" title="LIF threshold θ=${r3(n.threshold)}, leak λ=${r3(n.leak ?? 0)}">LIF θ=${r3(n.threshold)} λ=${r3(n.leak ?? 0)}</span>`);
       badges.push(`<span class="bp-tag" style="border-color:${mCol}aa;color:${mCol}">${esc(mName)}</span>`);
       if (isAction) {
-        const cCol = getOwn(CONCEPT_ACCENT, n.concept) ?? conceptColor(n.concept);
+        const cCol = conceptColor(n.concept);
         badges.push(`<span class="bp-tag" style="border-color:${cCol}aa;color:${cCol}">${esc(n.concept)}</span>`);
       }
 
@@ -3560,17 +3826,21 @@ export class BlueprintEditor {
 
   openCtxMenu(cx, cy, worldPos) {
     const m = this.ctxMenuEl;
-    const conceptItems = this.conceptList.map((c) => {
-      const col = getOwn(CONCEPT_ACCENT, c.name) ?? conceptColor(c.name);
-      return `<button class="ctx-item" data-add="${esc(c.name)}"><span class="ctx-dot" style="background:${col}"></span>${esc(c.name)} (concept)</button>`;
-    }).join('');
+    const conceptGroups = this.groupConcepts(this.conceptList);
+    const conceptSections = conceptGroups.map((g) => `
+      <div class="ctx-head" style="margin-top:3px;border-top:1px solid var(--line);padding-top:4px">${esc(g.label)}</div>
+      ${g.items.map((c) => {
+        const col = conceptColor(c.name);
+        return `<button class="ctx-item" data-add="${esc(c.name)}" title="${esc(c.doc || '')}"><span class="ctx-dot" style="background:${col}"></span>${esc(c.name)}</button>`;
+      }).join('')}
+    `).join('');
     const visibleSubs = this.listVisibleSubgraphs(this.scopePath, { excludeAncestors: true });
 
     m.innerHTML = `
       <div class="ctx-head">Add Direct Node</div>
       <button class="ctx-item" data-add="router"><span class="ctx-dot" style="background:#94a3b8"></span>Router / AUTO IN</button>
       <button class="ctx-item" data-add="lif"><span class="ctx-dot" style="background:#facc15"></span>LIF Accumulator (θ &gt; 0)</button>
-      ${conceptItems}
+      ${conceptSections}
       <div class="ctx-head" style="margin-top:4px;border-top:1px solid var(--line);padding-top:5px">Subgraph Instances</div>
       <button class="ctx-item" data-a="new-subinst"><span class="ctx-dot" style="background:var(--role-inst)"></span>New Subgraph + Instance</button>
       ${visibleSubs.slice(0, 8).map((s) => `<button class="ctx-item" data-reuse="${esc(s.name)}"><span class="ctx-dot" style="background:#818cf8"></span>Instantiate "${esc(s.name)}"</button>`).join('')}
@@ -3598,8 +3868,8 @@ export class BlueprintEditor {
       this.onOpenPresetPicker({ mode: 'replace-def' });
     };
 
-    m.style.left = `${Math.min(window.innerWidth - 215, cx)}px`;
-    m.style.top = `${Math.min(window.innerHeight - 340, cy)}px`;
+    m.style.left = `${Math.min(window.innerWidth - 220, cx)}px`;
+    m.style.top = `${Math.min(window.innerHeight - 360, cy)}px`;
     m.classList.add('open');
   }
 
@@ -3611,28 +3881,40 @@ export class BlueprintEditor {
   /* Data-Driven Node, Instance, Channel & Scope Overview Inspectors           */
   /* ========================================================================= */
 
-  sliderHtml(id, label, val, min, max, step = null) {
+  sliderHtml(id, label, val, min, max, step = null, opts = {}) {
+    const isFloor = Boolean(opts.discreteFloor);
     const span = Math.max(1e-6, max - min);
-    const st = step ?? (span <= 2 ? 0.01 : span <= 20 ? 0.05 : span <= 100 ? 0.25 : 1);
+    const st = isFloor ? 1 : (step ?? (span <= 2 ? 0.01 : span <= 20 ? 0.05 : span <= 100 ? 0.25 : 1));
+    const displayVal = isFloor ? Math.floor(val) : r4(val);
+    const clampedSlider = isFloor ? Math.floor(clamp(val, min, max)) : clamp(val, min, max);
+    const titleAttr = opts.doc ? ` title="${esc(opts.doc)}"` : '';
+    const floorBadge = isFloor
+      ? ' <span class="bp-badge-floor" title="Discrete mathematical count evaluated via Math.floor(n)">floor(n)</span>'
+      : '';
+    const hintHtml = opts.hint
+      ? `<div class="field-hint">${esc(opts.hint)}</div>`
+      : '';
     return `
-      <div class="field">
+      <div class="field"${titleAttr}>
         <div class="field-row">
-          <span>${esc(label)}</span>
-          <input type="number" class="field-num" data-num-for="${esc(id)}" min="${min}" max="${max}" step="${st}" value="${r4(val)}">
+          <span>${esc(label)}${floorBadge}</span>
+          <input type="number" class="field-num" data-num-for="${esc(id)}" min="${min}" max="${max}" step="${st}" value="${displayVal}">
         </div>
-        <input type="range" data-bind="${esc(id)}" min="${min}" max="${max}" step="${st}" value="${clamp(val, min, max)}">
+        <input type="range" data-bind="${esc(id)}" min="${min}" max="${max}" step="${st}" value="${clampedSlider}">
+        ${hintHtml}
       </div>
     `;
   }
 
-  bindSlider(container, bindKey, onValue, { liveRender = true } = {}) {
+  bindSlider(container, bindKey, onValue, { liveRender = true, discreteFloor = false } = {}) {
     const el = container.querySelector(`[data-bind="${bindKey}"]`);
     if (!el) return;
     const numEl = container.querySelector(`[data-num-for="${bindKey}"]`);
     const mn = Number(el.min);
     const mx = Number(el.max);
     const apply = (raw) => {
-      const v = r4(clamp(raw, mn, mx));
+      const bounded = clamp(raw, mn, mx);
+      const v = discreteFloor ? Math.floor(bounded) : r4(bounded);
       onValue(v);
       this.emitChange();
       if (liveRender) {
@@ -3803,7 +4085,7 @@ export class BlueprintEditor {
           <span style="font-size:11px;color:var(--muted)">Graph ID (optional)</span>
           <input id="graph-id-in" type="text" value="${esc(this.graph.id ?? '')}" placeholder="custom:graph">
         </div>
-        <div class="field-row"><span>Lexicon</span><span class="field-val">${esc(this.graph.lexicon || '(inherited)')}</span></div>
+        <div class="field-row"><span>Lexicon</span><span class="lex-pill lex-${esc(shortLexName(this.graph.lexicon || this.activeLexiconId))}">${esc(this.graph.lexicon || '(inherited)')}</span></div>
       </div>
       <div class="insp-sec">
         <div class="insp-sec-head"><span>Topology</span></div>
@@ -3863,10 +4145,13 @@ export class BlueprintEditor {
       measureOpts.push(`<option value="${esc(node.measure)}" selected>${esc(node.measure)}</option>`);
     }
 
+    const conceptGroups = this.groupConcepts(this.conceptList);
     const conceptOpts = [
       `<option value="" ${!node.concept ? 'selected' : ''}>None (Router / LIF)</option>`,
-      ...this.conceptList.map((c) =>
-        `<option value="${esc(c.name)}" ${node.concept === c.name ? 'selected' : ''}>${esc(c.name)}</option>`,
+      ...conceptGroups.map((g) =>
+        `<optgroup label="${esc(g.label)}">${g.items.map((c) =>
+          `<option value="${esc(c.name)}" ${node.concept === c.name ? 'selected' : ''}>${esc(c.name)}</option>`,
+        ).join('')}</optgroup>`,
       ),
     ];
     if (node.concept && !this.conceptMap.has(node.concept)) {
@@ -3877,28 +4162,29 @@ export class BlueprintEditor {
     if (cDef?.params?.length) {
       const items = cDef.params.map((ps, pi) => {
         const val = this.getParamValue(node, cDef, pi);
-        const enumKey = `${cDef.name}:${ps.name}`;
-        const enumList = getOwn(PARAM_ENUMS, enumKey);
-        if (enumList) {
-          const curIdx = clamp(Math.round(val), 0, enumList.length - 1);
-          return `
-            <div class="field">
-              <div class="field-row">
-                <span>${esc(ps.name)}</span>
-                <span class="field-val">${curIdx}</span>
-              </div>
-              <select data-enum-param="${pi}">
-                ${enumList.map((lbl, ei) => `<option value="${ei}" ${ei === curIdx ? 'selected' : ''}>${ei}: ${esc(lbl)}</option>`).join('')}
-              </select>
-            </div>
-          `;
-        }
-        return this.sliderHtml(`cp_${pi}`, ps.name, val, ps.min, ps.max);
+        const isFloor = this.isDiscreteFloorParam(cDef.name, ps);
+        const hint = getOwn(PARAM_GEOMETRY_HINTS, `${cDef.name}:${ps.name}`) ?? null;
+        return this.sliderHtml(`cp_${pi}`, ps.name, val, ps.min, ps.max, isFloor ? 1 : null, {
+          discreteFloor: isFloor,
+          hint,
+          doc: ps.doc,
+        });
       }).join('');
+      const docHtml = cDef.doc
+        ? `<div class="field-hint" style="margin-bottom:2px">${esc(cDef.doc)}</div>`
+        : '';
       paramsHtml = `
         <div class="insp-sec">
           <div class="insp-sec-head"><span>${esc(cDef.name)} Parameters</span><span>${cDef.params.length}</span></div>
+          ${docHtml}
           ${items}
+        </div>
+      `;
+    } else if (cDef?.doc) {
+      paramsHtml = `
+        <div class="insp-sec">
+          <div class="insp-sec-head"><span>${esc(cDef.name)}</span><span>0 params</span></div>
+          <div class="field-hint">${esc(cDef.doc)}</div>
         </div>
       `;
     }
@@ -4008,17 +4294,13 @@ export class BlueprintEditor {
 
     if (cDef?.params?.length) {
       cDef.params.forEach((ps, pi) => {
-        const enumSel = el.querySelector(`[data-enum-param="${pi}"]`);
-        if (enumSel) {
-          enumSel.onchange = () => {
-            this.pushUndo();
-            this.setParamValue(node, cDef, pi, Number(enumSel.value));
-            this.emitChange();
-            this.render();
-          };
-        } else {
-          this.bindSlider(el, `cp_${pi}`, (v) => this.setParamValue(node, cDef, pi, v));
-        }
+        const isFloor = this.isDiscreteFloorParam(cDef.name, ps);
+        this.bindSlider(
+          el,
+          `cp_${pi}`,
+          (v) => this.setParamValue(node, cDef, pi, v),
+          { discreteFloor: isFloor },
+        );
       });
     }
 

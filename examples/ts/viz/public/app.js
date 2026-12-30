@@ -1,14 +1,17 @@
 /**
- * OGMR v1.0.0 Interactive Sandbox & Blueprint Studio Controller (`viz/public/app.js`).
+ * OGMR v1.0.0 Multi-Lexicon Interactive Sandbox & Blueprint Studio Controller
+ * (`viz/public/app.js`).
  *
  * Connects:
- * - Left pane: Stateful live world simulation across all 8 worlds (6 spatial 2D/3D +
- *   2 native 0D graph worlds) via SSE stream + 60 fps canvas render loop, WASD movement,
- *   mouse aim, Left-Click cast, Shift+Click spawn, 0D node hover/cast, world actions,
- *   Open-System Conservation Ledger, and `ogmr.dll` Graph Diagnostics.
+ * - Left pane: Stateful live world simulation across all 8 worlds (6 spatial 2D/3D
+ *   worlds running `ogmr.physical.v1`/`ogmr.alchemy.v1` + 2 native 0D graph worlds
+ *   running `ogmr.social.v1` and `ogmr.occult.v1`) via SSE stream + 60 fps canvas
+ *   render loop, WASD movement, mouse aim, Left-Click cast, Shift+Click spawn,
+ *   0D actor hover/cast, world interactive actions, Open-System Conservation Ledger,
+ *   and live `ogmr.dll` Graph Diagnostics & lexicon compatibility checks.
  * - Right pane: Native OGMR v1.0.0 unified recursive Blueprint Editor (`blueprint.js`)
- *   editing direct root graphs, mixed glue-node + instance graphs, and arbitrarily nested
- *   inline `subgraphs` in canonical `ogmr-graph/1.0.0` live.
+ *   editing direct root graphs, mixed glue-node + instance graphs, and arbitrarily
+ *   nested inline `subgraphs` across all 5 layered lexicons.
  */
 import {
   BlueprintEditor,
@@ -28,27 +31,69 @@ import {
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 
+const DEFAULT_WORLD_LEXICON = {
+  rpg: 'ogmr.alchemy.v1',
+  rigid2d: 'ogmr.alchemy.v1',
+  sand: 'ogmr.alchemy.v1',
+  kinematic3d: 'ogmr.alchemy.v1',
+  rapier3d: 'ogmr.alchemy.v1',
+  voxel3d: 'ogmr.alchemy.v1',
+  social: 'ogmr.social.v1',
+  occult: 'ogmr.occult.v1',
+};
+
+const WORLD_LABELS = {
+  rpg: 'RPG 2D',
+  rigid2d: 'Rigid 2D',
+  sand: 'Sand 2D',
+  kinematic3d: 'Kin 3D',
+  rapier3d: 'Rapier 3D',
+  voxel3d: 'Voxel 3D',
+  social: 'Social 0D',
+  occult: 'Occult 0D',
+};
+
 let catalogue = null;
-let lexiconDoc = null;
+let lexiconRegistry = null;
+let activeLexiconId = 'ogmr.alchemy.v1';
 let sessionId = null;
 let evtSource = null;
 let latestFrame = null;
 let currentWorld = params.get('world') || 'rpg';
 let currentPresetId = null;
 let currentPresetTitle = 'spark-bolt';
-let activeCategory = 'noita:featured';
+let activeCategory = 'featured';
 let modalAction = 'replace'; // 'replace' | 'append' | 'replace-def'
 let modalInsertPos = null;
 let currentGraph = null;
 let budget = 300;
+let activeActorId = null;
+let activeAimPreset = null;
 let inspectTimer = null;
 let inspectSeq = 0;
 
+// Interactive 3D perspective camera state (`panel.is3d === true`)
+const DEFAULT_CAM3D = { yaw: -0.62, pitch: 0.42, zoom: 1.0, pan: [0, 0, 0] };
+const cam3d = {
+  yaw: DEFAULT_CAM3D.yaw,
+  pitch: DEFAULT_CAM3D.pitch,
+  zoom: DEFAULT_CAM3D.zoom,
+  pan: [0, 0, 0],
+};
+let camDrag = null; // { mode: 'orbit' | 'pan', ... }
+let nodeDrag = null; // { node, pr, startX, startY, moved }
+
 // Live canvas interaction state
 let panelRects = []; // [{ panel, g, idx }]
-let mouseWorld = null; // { panelIdx, u, v }
+let mouseWorld = null; // 2D: { panelIdx, u, v }
+let mouse3d = null; // 3D: { panelIdx, pos: [x, y, z], hitKind, label, mat, hp, tags, normal }
+let lastPointer = null; // { clientX, clientY } while pointer is over canvas
 let hoverActorId = null;
+const graphNodeOffsets = new Map(); // 0D nodeId -> [x, y]
 const keysHeld = new Set();
+const MOVE_KEYS = new Set(['w', 'a', 's', 'd', 'q', 'e', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright']);
+let lastMoveInput = { dx: 0, dy: 0, dz: 0 };
+let lastOrbitMoveSync = 0;
 
 const canvas = $('world-canvas');
 const ctx = canvas.getContext('2d');
@@ -88,18 +133,148 @@ function scalarOrSum(val) {
   return 0;
 }
 
+function shortLexiconName(lexId) {
+  if (!lexId) return 'alchemy';
+  const m = /^ogmr\.([^.]+)\.v\d+$/i.exec(String(lexId));
+  return m ? m[1] : String(lexId);
+}
+
+function lexPillHtml(lexId, extraTitle = '') {
+  const short = shortLexiconName(lexId);
+  const title = extraTitle || lexId || 'inherited lexicon';
+  return `<span class="lex-pill lex-${esc(short)}" title="${esc(title)}">${esc(short)}</span>`;
+}
+
+function getPresets() {
+  if (Array.isArray(catalogue?.presets)) return catalogue.presets;
+  if (Array.isArray(catalogue?.entries)) return catalogue.entries;
+  return [];
+}
+
+function getWorldMetas() {
+  if (Array.isArray(catalogue?.worldMeta) && catalogue.worldMeta.length > 0 && typeof catalogue.worldMeta[0] === 'object') {
+    return catalogue.worldMeta;
+  }
+  if (Array.isArray(catalogue?.worlds) && catalogue.worlds.length > 0 && typeof catalogue.worlds[0] === 'object') {
+    return catalogue.worlds;
+  }
+  if (Array.isArray(catalogue?.worlds)) {
+    return catalogue.worlds.map((id) => ({
+      id,
+      name: WORLD_LABELS[id] ?? id,
+      domain: id === 'social' || id === 'occult' ? 'graph-0d' : 'spatial-2d',
+      lexiconId: DEFAULT_WORLD_LEXICON[id] ?? 'ogmr.alchemy.v1',
+      description: WORLD_LABELS[id] ?? id,
+    }));
+  }
+  return Object.keys(DEFAULT_WORLD_LEXICON).map((id) => ({
+    id,
+    name: WORLD_LABELS[id] ?? id,
+    domain: id === 'social' || id === 'occult' ? 'graph-0d' : 'spatial-2d',
+    lexiconId: DEFAULT_WORLD_LEXICON[id],
+    description: WORLD_LABELS[id] ?? id,
+  }));
+}
+
+function getLexiconById(lexId) {
+  if (!lexiconRegistry) return null;
+  const map = lexiconRegistry.lexicons;
+  if (map && typeof map === 'object' && !Array.isArray(map)) {
+    if (lexId && map[lexId]) return map[lexId];
+    if (lexiconRegistry.default && map[lexiconRegistry.default]) return map[lexiconRegistry.default];
+    const firstKey = Object.keys(map)[0];
+    if (firstKey) return map[firstKey];
+  }
+  return lexiconRegistry;
+}
+
+function getWorldLexiconId(worldId) {
+  if (lexiconRegistry?.worldLexicon?.[worldId]) {
+    return lexiconRegistry.worldLexicon[worldId];
+  }
+  const wm = getWorldMetas().find((w) => w.id === worldId);
+  if (wm?.lexiconId) return wm.lexiconId;
+  return DEFAULT_WORLD_LEXICON[worldId] ?? 'ogmr.alchemy.v1';
+}
+
+function isLexiconCompatibleWithWorld(graphLexId, worldId) {
+  if (!graphLexId) return true;
+  if (graphLexId === 'ogmr.core.v1') return true;
+  const wLex = getWorldLexiconId(worldId);
+  if (graphLexId === wLex) return true;
+  if (graphLexId === 'ogmr.physical.v1' && wLex === 'ogmr.alchemy.v1') return true;
+  return false;
+}
+
+function preferredWorldForLexicon(lexId, domain = null) {
+  if (lexId === 'ogmr.social.v1' || domain === 'social') return 'social';
+  if (lexId === 'ogmr.occult.v1' || domain === 'occult') return 'occult';
+  if (lexId === 'ogmr.physical.v1' || lexId === 'ogmr.alchemy.v1' || domain === 'spatial') {
+    return currentWorld === 'social' || currentWorld === 'occult' ? 'rpg' : currentWorld;
+  }
+  return currentWorld;
+}
+
+function getDefaultPresetIdForWorld(worldId) {
+  const presets = getPresets();
+  if (worldId === 'social') {
+    const exact = presets.find((p) => p.id === 'social:harbour-whisper-chain');
+    if (exact) return exact.id;
+    const anySocial = presets.find((p) => p.domain === 'social' || p.lexicon === 'ogmr.social.v1');
+    if (anySocial) return anySocial.id;
+  } else if (worldId === 'occult') {
+    const exact = presets.find((p) => p.id === 'occult:bloodline-wither-curse');
+    if (exact) return exact.id;
+    const anyOccult = presets.find((p) => p.domain === 'occult' || p.lexicon === 'ogmr.occult.v1');
+    if (anyOccult) return anyOccult.id;
+  } else {
+    const exact = presets.find((p) => p.id === 'noita:spark-bolt');
+    if (exact) return exact.id;
+    const anySpatial = presets.find((p) => p.domain === 'spatial' || p.lexicon === 'ogmr.physical.v1' || p.lexicon === 'ogmr.alchemy.v1');
+    if (anySpatial) return anySpatial.id;
+  }
+  return presets[0]?.id ?? null;
+}
+
+function syncActiveLexicon(lexId) {
+  const targetId = lexId || getWorldLexiconId(currentWorld);
+  activeLexiconId = targetId;
+  const lexObj = getLexiconById(targetId);
+  if (lexObj) {
+    editor.setLexicon(lexObj);
+  }
+}
+
 function resolveMeasureName(idOrName) {
   if (idOrName === null || idOrName === undefined || idOrName === 0 || idOrName === '') return '';
   if (typeof idOrName === 'string') return idOrName;
-  const found = (lexiconDoc?.measures ?? []).find((m) => m.id === idOrName);
-  return found?.name ?? `#${idOrName}`;
+  const primary = getLexiconById(currentGraph?.lexicon || activeLexiconId);
+  const foundPrimary = (primary?.measures ?? []).find((m) => m.id === idOrName);
+  if (foundPrimary?.name) return foundPrimary.name;
+  const allLex = lexiconRegistry?.lexicons;
+  if (allLex && typeof allLex === 'object' && !Array.isArray(allLex)) {
+    for (const lex of Object.values(allLex)) {
+      const f = (lex?.measures ?? []).find((m) => m.id === idOrName);
+      if (f?.name) return f.name;
+    }
+  }
+  return `#${idOrName}`;
 }
 
 function resolveConceptName(idOrName) {
   if (idOrName === null || idOrName === undefined || idOrName === 0 || idOrName === '') return '';
   if (typeof idOrName === 'string') return idOrName;
-  const found = (lexiconDoc?.concepts ?? []).find((c) => c.id === idOrName);
-  return found?.name ?? `#${idOrName}`;
+  const primary = getLexiconById(currentGraph?.lexicon || activeLexiconId);
+  const foundPrimary = (primary?.concepts ?? []).find((c) => c.id === idOrName);
+  if (foundPrimary?.name) return foundPrimary.name;
+  const allLex = lexiconRegistry?.lexicons;
+  if (allLex && typeof allLex === 'object' && !Array.isArray(allLex)) {
+    for (const lex of Object.values(allLex)) {
+      const f = (lex?.concepts ?? []).find((c) => c.id === idOrName);
+      if (f?.name) return f.name;
+    }
+  }
+  return `#${idOrName}`;
 }
 
 function formatExit(exitKind) {
@@ -173,6 +348,10 @@ const editor = new BlueprintEditor({
   ctxMenuEl: $('ctx-menu'),
   onNotify: notify,
   onScopeChange: () => syncModalActionUI(),
+  onLexiconChange: (nextLexId) => {
+    activeLexiconId = nextLexId || getWorldLexiconId(currentWorld);
+    scheduleInspect();
+  },
   onOpenPresetPicker: (opts) => openPresetModal(opts),
   onChange: (graph) => {
     currentGraph = graph;
@@ -180,61 +359,64 @@ const editor = new BlueprintEditor({
   },
 });
 
-// ---- Blank Canonical OGMR v1.0.0 Starter Templates ----
+// ---- Blank Canonical OGMR v1.0.0 Multi-Lexicon Starter Templates ----
 const BLANK_TEMPLATES = {
-  // 1. Clean pure direct root graph (`nodes` + `channels`, zero wrapper subgraphs/instances)
+  // 1. Clean direct root graph (`ogmr.physical.v1`: LIF-gated projectile -> area_polygon -> manifest heat + kinetic)
   physical: {
     format: 'ogmr-graph/1.0.0',
-    id: 'starter:direct-bolt',
-    lexicon: 'ogmr.sandbox.v1',
+    id: 'starter:physical-bolt',
+    lexicon: 'ogmr.physical.v1',
     nodes: [
       { name: 'in', measure: 'mana', concept: null, threshold: 0, leak: 0 },
+      { name: 'lif', measure: 'mana', concept: null, threshold: 14, leak: 0.5 },
       {
         name: 'bolt',
-        measure: 'heat',
+        measure: 'mana',
         concept: 'projectile',
         threshold: 0,
         leak: 0,
         params: {
-          speed: 22, upkeepRate: 6, duration: 1.6, gravity: 0.15,
-          radius: 0.12, pierce: 0, bounce: 0, homing: 0,
-          yaw: 0, pitch: 0, pathMode: 0, count: 1, spread: 0,
+          speed: 24, gravity: 1.0, bounce: 0, pierce: 0, homing: 0, radius: 0.16,
         },
+      },
+      {
+        name: 'blast_zone',
+        measure: 'mana',
+        concept: 'area_polygon',
+        threshold: 0,
+        leak: 0,
+        params: { sides: 0, radius: 2.4 },
       },
       {
         name: 'blast_heat',
         measure: 'heat',
-        concept: 'emit',
+        concept: 'manifest',
         threshold: 0,
         leak: 0,
-        params: {
-          radius: 2.4, shape: 0, upkeepRate: 0, falloff: 1,
-          sign: 1, length: 0, growth: 0, dirMode: 0,
-        },
+        params: { rate: 0 },
       },
       {
         name: 'blast_kin',
         measure: 'kinetic',
-        concept: 'emit',
+        concept: 'manifest',
         threshold: 0,
         leak: 0,
-        params: {
-          radius: 2.4, shape: 0, upkeepRate: 0, falloff: 1,
-          sign: 1, length: 0, growth: 0, dirMode: 0,
-        },
+        params: { rate: 0 },
       },
     ],
     channels: [
-      { from: 'in', to: 'bolt', exit: 'none', weight: 1, bandwidth: null },
-      { from: 'bolt', to: 'blast_heat', exit: 'rest', weight: 0.625, bandwidth: null },
-      { from: 'bolt', to: 'blast_kin', exit: 'rest', weight: 0.375, bandwidth: null },
+      { from: 'in', to: 'lif', exit: 'none', weight: 1, bandwidth: null },
+      { from: 'lif', to: 'bolt', exit: 'none', weight: 1, bandwidth: null },
+      { from: 'bolt', to: 'blast_zone', exit: 'match', weight: 1, bandwidth: null },
+      { from: 'blast_zone', to: 'blast_heat', exit: 'flow', weight: 0.625, bandwidth: null },
+      { from: 'blast_zone', to: 'blast_kin', exit: 'flow', weight: 0.375, bandwidth: null },
     ],
   },
-  // 2. Mixed direct glue `nodes` + inline `subgraphs`/`instances` + symmetric endpoints
+  // 2. Mixed direct glue `nodes` + inline `subgraphs`/`instances` (`ogmr.social.v1`)
   social: {
     format: 'ogmr-graph/1.0.0',
-    id: 'starter:mixed-social',
-    lexicon: 'ogmr.sandbox.v1',
+    id: 'starter:social-relay',
+    lexicon: 'ogmr.social.v1',
     subgraphs: {
       rumor_relay: {
         id: 'rumor_relay',
@@ -243,125 +425,107 @@ const BLANK_TEMPLATES = {
           {
             name: 'spread',
             measure: 'rumor',
-            concept: 'thread',
+            concept: 'propagate',
             threshold: 0,
             leak: 0,
-            params: {
-              hops: 4, hopDelay: 0.4, minWeight: 0.25,
-              stealth: 0, bias: 0, echo: 0.25, scopeMode: 1,
-            },
+            params: { maxHops: 4, minTrust: 0.2, hopDelay: 0.35 },
           },
           {
-            name: 'emit_rumor',
+            name: 'whisper',
             measure: 'rumor',
-            concept: 'emit',
+            concept: 'express',
             threshold: 0,
             leak: 0,
-            params: {
-              radius: 1.5, shape: 5, upkeepRate: 0, falloff: 1,
-              sign: 1, length: 0, growth: 0, dirMode: 0,
-            },
+            params: { rate: 0 },
           },
         ],
         channels: [
           { from: 'entry', to: 'spread', exit: 'none', weight: 1, bandwidth: null },
-          { from: 'spread', to: 'emit_rumor', exit: 'match', weight: 1, bandwidth: null },
+          { from: 'spread', to: 'whisper', exit: 'match', weight: 1, bandwidth: null },
         ],
       },
     },
     nodes: [
       { name: 'in', measure: 'attention', concept: null, threshold: 0, leak: 0 },
       {
-        name: 'fear_spike',
-        measure: 'fear',
-        concept: 'emit',
+        name: 'expose',
+        measure: 'scandal',
+        concept: 'leak',
         threshold: 0,
         leak: 0,
-        params: {
-          radius: 1.5, shape: 5, upkeepRate: 0, falloff: 1,
-          sign: 1, length: 0, growth: 0, dirMode: 0,
-        },
+        params: { virality: 2.2 },
       },
     ],
     instances: [{ graph: 'rumor_relay', name: 'wave' }],
     channels: [
       { from: 'in', to: { instance: 'wave', node: 'entry' }, exit: 'none', weight: 1, bandwidth: null },
-      { from: { instance: 'wave', node: 'spread' }, to: 'fear_spike', exit: 'rest', weight: 1, bandwidth: null },
+      { from: { instance: 'wave', node: 'spread' }, to: 'expose', exit: 'rest', weight: 1, bandwidth: null },
     ],
   },
-  // 3. Modular multi-instance composed graph (`subgraphs` + `instances` + `{ instance, node }` channels)
+  // 3. Modular multi-instance composed graph (`ogmr.occult.v1`)
   occult: {
     format: 'ogmr-graph/1.0.0',
-    id: 'starter:modular-occult',
-    lexicon: 'ogmr.sandbox.v1',
+    id: 'starter:occult-rite',
+    lexicon: 'ogmr.occult.v1',
     subgraphs: {
-      rite_carrier: {
-        id: 'rite_carrier',
+      blood_conduit: {
+        id: 'blood_conduit',
         nodes: [
-          { name: 'in', measure: 'spirit', concept: null, threshold: 0, leak: 0 },
+          { name: 'in', measure: 'blood', concept: null, threshold: 0, leak: 0 },
           {
-            name: 'rite',
-            measure: 'corruption',
-            concept: 'thread',
+            name: 'walk',
+            measure: 'blood',
+            concept: 'walk_bloodline',
             threshold: 0,
             leak: 0,
-            params: {
-              hops: 4, hopDelay: 0.4, minWeight: 0.2,
-              stealth: 0.5, bias: 0, echo: 0, scopeMode: 3,
-            },
+            params: { maxHops: 4, hopDelay: 0.35 },
           },
         ],
         channels: [
-          { from: 'in', to: 'rite', exit: 'none', weight: 1, bandwidth: null },
+          { from: 'in', to: 'walk', exit: 'none', weight: 1, bandwidth: null },
         ],
       },
       hex_burst: {
         id: 'hex_burst',
         nodes: [
-          { name: 'in', measure: 'corruption', concept: null, threshold: 0, leak: 0 },
+          { name: 'in', measure: 'hex', concept: null, threshold: 0, leak: 0 },
           {
             name: 'hex_corr',
             measure: 'corruption',
-            concept: 'emit',
+            concept: 'channel',
             threshold: 0,
             leak: 0,
-            params: {
-              radius: 1.5, shape: 5, upkeepRate: 0, falloff: 1,
-              sign: 1, length: 0, growth: 0, dirMode: 0,
-            },
+            params: { rate: 0 },
           },
           {
-            name: 'hex_omen',
-            measure: 'omen',
-            concept: 'emit',
+            name: 'hex_dread',
+            measure: 'dread',
+            concept: 'channel',
             threshold: 0,
             leak: 0,
-            params: {
-              radius: 1.5, shape: 5, upkeepRate: 0, falloff: 1,
-              sign: 1, length: 0, growth: 0, dirMode: 0,
-            },
+            params: { rate: 0 },
           },
         ],
         channels: [
           { from: 'in', to: 'hex_corr', exit: 'none', weight: 0.625, bandwidth: null },
-          { from: 'in', to: 'hex_omen', exit: 'none', weight: 0.375, bandwidth: null },
+          { from: 'in', to: 'hex_dread', exit: 'none', weight: 0.375, bandwidth: null },
         ],
       },
     },
     instances: [
-      { graph: 'rite_carrier', name: 'carrier' },
+      { graph: 'blood_conduit', name: 'conduit' },
       { graph: 'hex_burst', name: 'payload' },
     ],
     channels: [
       {
-        from: { instance: 'carrier', node: 'rite' },
+        from: { instance: 'conduit', node: 'walk' },
         to: { instance: 'payload', node: 'in' },
         exit: 'match',
         weight: 0.5,
         bandwidth: null,
       },
       {
-        from: { instance: 'carrier', node: 'rite' },
+        from: { instance: 'conduit', node: 'walk' },
         to: { instance: 'payload', node: 'in' },
         exit: 'rest',
         weight: 1,
@@ -408,15 +572,147 @@ async function sendControl(cmd) {
   }
 }
 
+function syncBudgetUI(nextBudget) {
+  if (typeof nextBudget !== 'number' || !Number.isFinite(nextBudget) || nextBudget <= 0) return;
+  const clamped = Math.max(20, Math.min(2000, Math.round(nextBudget)));
+  budget = clamped;
+  const slider = $('budget-slider');
+  if (slider) {
+    if (clamped > Number(slider.max || 1000)) slider.max = String(clamped);
+    slider.value = String(clamped);
+  }
+  const valEl = $('budget-val');
+  if (valEl) valEl.textContent = String(clamped);
+}
+
+function resetCam3d() {
+  cam3d.yaw = DEFAULT_CAM3D.yaw;
+  cam3d.pitch = DEFAULT_CAM3D.pitch;
+  cam3d.zoom = DEFAULT_CAM3D.zoom;
+  cam3d.pan = [0, 0, 0];
+}
+
+function isCurrentWorld3d() {
+  return latestFrame?.domain === 'spatial-3d' || (latestFrame?.panels ?? []).some((p) => p.is3d);
+}
+
+function computeMoveVector() {
+  if (!latestFrame || latestFrame.domain === 'graph-0d') return [0, 0, 0];
+  const fwd = (keysHeld.has('w') || keysHeld.has('arrowup') ? 1 : 0)
+    - (keysHeld.has('s') || keysHeld.has('arrowdown') ? 1 : 0);
+  const str = (keysHeld.has('d') || keysHeld.has('arrowright') ? 1 : 0)
+    - (keysHeld.has('a') || keysHeld.has('arrowleft') ? 1 : 0);
+
+  if (isCurrentWorld3d()) {
+    const vert = (keysHeld.has('e') ? 1 : 0) - (keysHeld.has('q') ? 1 : 0);
+    const pr3d = panelRects.find((p) => p.panel.is3d);
+    const forwardXY = pr3d?.g?.camBasis?.forwardXY ?? [-Math.sin(cam3d.yaw), Math.cos(cam3d.yaw)];
+    const rightXY = pr3d?.g?.camBasis?.rightXY ?? [Math.cos(cam3d.yaw), Math.sin(cam3d.yaw)];
+    let dx = fwd * forwardXY[0] + str * rightXY[0];
+    let dy = fwd * forwardXY[1] + str * rightXY[1];
+    let dz = vert;
+    const len = Math.hypot(dx, dy, dz);
+    if (len > 1e-6) {
+      dx /= len;
+      dy /= len;
+      dz /= len;
+    }
+    return [r3(dx), r3(dy), r3(dz)];
+  }
+
+  let dx = str;
+  let dy = fwd;
+  const len = Math.hypot(dx, dy);
+  if (len > 1e-6) {
+    dx /= len;
+    dy /= len;
+  }
+  return [r3(dx), r3(dy), 0];
+}
+
+function syncMoveInput(force = false) {
+  if (!sessionId) return;
+  const [dx, dy, dz] = computeMoveVector();
+  const changed = force
+    || Math.abs(dx - lastMoveInput.dx) > 1e-3
+    || Math.abs(dy - lastMoveInput.dy) > 1e-3
+    || Math.abs(dz - lastMoveInput.dz) > 1e-3;
+  if (!changed) return;
+  lastMoveInput = { dx, dy, dz };
+  sendControl({ action: 'move-input', dx, dy, dz });
+}
+
+function resetMoveInput(sendZero = true) {
+  keysHeld.clear();
+  const hadNonZero = Math.abs(lastMoveInput.dx) > 1e-3
+    || Math.abs(lastMoveInput.dy) > 1e-3
+    || Math.abs(lastMoveInput.dz) > 1e-3;
+  lastMoveInput = { dx: 0, dy: 0, dz: 0 };
+  if (sendZero && hadNonZero && sessionId) {
+    sendControl({ action: 'move-input', dx: 0, dy: 0, dz: 0 });
+  }
+}
+
+function currentCastExtra() {
+  if (isCurrentWorld3d()) {
+    return mouse3d ? { aimPos: mouse3d.pos, panelIdx: mouse3d.panelIdx } : {};
+  }
+  return mouseWorld ? { aimPos: [mouseWorld.u, mouseWorld.v], panelIdx: mouseWorld.panelIdx } : {};
+}
+
+async function switchLiveWorld(targetWorld, { autoLoadPreset = false, silent = false } = {}) {
+  if (!targetWorld || targetWorld === currentWorld) return false;
+  resetMoveInput(true);
+  currentWorld = targetWorld;
+  for (const x of $('world-tabs').querySelectorAll('.world-tab')) {
+    x.classList.toggle('active', x.dataset.world === targetWorld);
+  }
+  mouseWorld = null;
+  mouse3d = null;
+  lastPointer = null;
+  hoverActorId = null;
+  activeActorId = null;
+  activeAimPreset = null;
+  camDrag = null;
+  nodeDrag = null;
+  graphNodeOffsets.clear();
+  canvas.classList.remove('orbiting', 'panning', 'dragging-node');
+  resetCam3d();
+  tooltipEl.style.display = 'none';
+  await sendControl({ action: 'switch-world', world: targetWorld });
+
+  if (autoLoadPreset && !isLexiconCompatibleWithWorld(currentGraph?.lexicon, targetWorld)) {
+    const fittingId = getDefaultPresetIdForWorld(targetWorld);
+    if (fittingId) {
+      await loadPresetById(fittingId, { skipWorldAutoSwitch: true });
+      if (!silent) {
+        notify(`Switched to ${WORLD_LABELS[targetWorld] ?? targetWorld} (${getWorldLexiconId(targetWorld)})`);
+      }
+      return true;
+    }
+    syncActiveLexicon(getWorldLexiconId(targetWorld));
+  }
+  await runInspect();
+  return true;
+}
+
 async function liveCast(extra = {}) {
   if (!sessionId || !currentGraph) return;
-  const r = await postJson(`/api/session/${sessionId}/cast`, {
+  const payload = {
     graph: toSchemaCleanGraph(currentGraph),
     budget,
     ...extra,
-  });
+  };
+  const is0d = currentWorld === 'social' || currentWorld === 'occult' || latestFrame?.domain === 'graph-0d';
+  if (is0d && !payload.actorId && activeActorId) {
+    payload.actorId = activeActorId;
+  } else if (!is0d && !payload.aimPos && activeAimPreset) {
+    payload.preset = activeAimPreset;
+  }
+  const r = await postJson(`/api/session/${sessionId}/cast`, payload);
   if (!r.ok) {
-    const detail = r.validationError ? formatValidationError(r.validationError) : (r.error || 'invalid graph');
+    const detail = r.compatibilityWarning
+      || (r.validationError ? formatValidationError(r.validationError) : (r.error || 'invalid graph'));
     notify(`Cast failed: ${detail}`);
   }
   if (r.frame) {
@@ -441,6 +737,9 @@ async function runInspect() {
       graph: toSchemaCleanGraph(currentGraph),
     });
     if (seq !== inspectSeq) return;
+    if (info && info.valid === undefined && typeof info.ok === 'boolean') {
+      info.valid = info.ok;
+    }
     editor.setInspection(info);
     renderGraphDiagnostics(info);
   } catch { /* ignore transient network errors */ }
@@ -455,9 +754,47 @@ async function fetchPresetGraph(id) {
   return res.json();
 }
 
-async function loadPresetById(id) {
+async function loadPresetById(id, { skipWorldAutoSwitch = false } = {}) {
   const data = await fetchPresetGraph(id);
   if (!data?.graph) return;
+  const metaEntry = getPresets().find((e) => e.id === data.id);
+  const targetLex = data.graph.lexicon || data.lexicon || getWorldLexiconId(currentWorld);
+
+  if (!skipWorldAutoSwitch) {
+    const neededWorld = preferredWorldForLexicon(targetLex, data.domain);
+    if (neededWorld && neededWorld !== currentWorld) {
+      await switchLiveWorld(neededWorld, { autoLoadPreset: false, silent: true });
+      notify(`Switched live world to ${WORLD_LABELS[neededWorld] ?? neededWorld} for ${targetLex}`);
+    }
+  }
+
+  // Sync preset authored Flux budget (from preset response or catalogue metadata)
+  const presetBudget = (typeof data.budget === 'number' && data.budget > 0)
+    ? data.budget
+    : (typeof metaEntry?.budget === 'number' && metaEntry.budget > 0 ? metaEntry.budget : null);
+  if (presetBudget !== null) {
+    syncBudgetUI(presetBudget);
+  }
+
+  // Sync preset default actor (0D graph worlds) or aim preset (spatial worlds)
+  const presetTarget = data.preset ?? metaEntry?.preset ?? null;
+  const is0d = currentWorld === 'social' || currentWorld === 'occult' || latestFrame?.domain === 'graph-0d';
+  if (presetTarget) {
+    if (is0d) {
+      activeActorId = String(presetTarget);
+      activeAimPreset = null;
+      await sendControl({ action: 'select-actor', actorId: activeActorId });
+    } else {
+      activeActorId = null;
+      activeAimPreset = String(presetTarget);
+      await sendControl({ action: 'aim-preset', preset: activeAimPreset });
+    }
+  } else {
+    activeActorId = null;
+    activeAimPreset = null;
+  }
+
+  syncActiveLexicon(targetLex);
   currentPresetId = data.id;
   currentPresetTitle = data.title;
   $('preset-name').textContent = data.title;
@@ -489,6 +826,14 @@ async function replaceScopeWithPresetById(id) {
   const data = await fetchPresetGraph(id);
   if (!data?.graph) return;
   if (!currentGraph) return loadPresetById(id);
+  if (editor.scopePath.length === 0) {
+    const targetLex = data.graph.lexicon || data.lexicon;
+    const neededWorld = preferredWorldForLexicon(targetLex, data.domain);
+    if (neededWorld && neededWorld !== currentWorld) {
+      await switchLiveWorld(neededWorld, { autoLoadPreset: false, silent: true });
+    }
+    syncActiveLexicon(targetLex);
+  }
   const ok = editor.replaceActiveScopeWithPreset(data.graph, {
     title: data.title,
   });
@@ -500,8 +845,8 @@ async function replaceScopeWithPresetById(id) {
 }
 
 function stepPreset(delta) {
-  if (!catalogue?.entries?.length) return;
-  const list = catalogue.entries;
+  const list = getPresets();
+  if (!list.length) return;
   const i = list.findIndex((e) => e.id === currentPresetId);
   const next = list[((i < 0 ? 0 : i) + delta + list.length) % list.length];
   if (next) loadPresetById(next.id);
@@ -522,6 +867,12 @@ async function compileCardsToBlueprint(cardsStr, { append = false } = {}) {
     await runInspect();
     return;
   }
+  const targetLex = data.graph.lexicon || data.lexicon || 'ogmr.alchemy.v1';
+  const neededWorld = preferredWorldForLexicon(targetLex, 'spatial');
+  if (neededWorld && neededWorld !== currentWorld) {
+    await switchLiveWorld(neededWorld, { autoLoadPreset: false, silent: true });
+  }
+  syncActiveLexicon(targetLex);
   currentPresetId = null;
   currentPresetTitle = `wand: ${cleaned}`;
   $('preset-name').textContent = currentPresetTitle.slice(0, 26);
@@ -535,28 +886,18 @@ async function compileCardsToBlueprint(cardsStr, { append = false } = {}) {
 
 // ---- World UI, Conservation Ledger & Diagnostics ----
 function buildWorldTabs() {
-  const labels = {
-    rpg: 'RPG 2D', rigid2d: 'Rigid 2D', sand: 'Sand 2D',
-    kinematic3d: 'Kin 3D', rapier3d: 'Rapier 3D', voxel3d: 'Voxel 3D',
-    social: 'Social 0D', occult: 'Occult 0D',
-  };
-  $('world-tabs').innerHTML = (catalogue.worldMeta ?? []).map((w) => {
-    const desc = w.desc ?? w.description ?? w.name ?? w.id;
-    return `<button class="world-tab ${w.domain === 'graph-0d' ? 'is0d' : ''} ${w.id === currentWorld ? 'active' : ''}" data-world="${esc(w.id)}" title="${esc(desc)}">${esc(labels[w.id] ?? w.name ?? w.id)}</button>`;
+  const worlds = getWorldMetas();
+  $('world-tabs').innerHTML = worlds.map((w) => {
+    const desc = w.description ?? w.desc ?? w.name ?? w.id;
+    const lexId = w.lexiconId ?? getWorldLexiconId(w.id);
+    const title = `${desc} [${lexId}]`;
+    return `<button class="world-tab ${w.domain === 'graph-0d' ? 'is0d' : ''} ${w.id === currentWorld ? 'active' : ''}" data-world="${esc(w.id)}" title="${esc(title)}">${esc(WORLD_LABELS[w.id] ?? w.name ?? w.id)}</button>`;
   }).join('');
   for (const b of $('world-tabs').querySelectorAll('.world-tab')) {
     b.onclick = async () => {
       const w = b.dataset.world;
       if (w === currentWorld) return;
-      currentWorld = w;
-      for (const x of $('world-tabs').querySelectorAll('.world-tab')) {
-        x.classList.toggle('active', x.dataset.world === w);
-      }
-      mouseWorld = null;
-      hoverActorId = null;
-      tooltipEl.style.display = 'none';
-      await sendControl({ action: 'switch-world', world: w });
-      await runInspect();
+      await switchLiveWorld(w, { autoLoadPreset: true });
     };
   }
 }
@@ -564,9 +905,13 @@ function buildWorldTabs() {
 function syncWorldUI() {
   if (!latestFrame) return;
   const is0d = latestFrame.domain === 'graph-0d';
+  const is3d = latestFrame.domain === 'spatial-3d' || (latestFrame.panels ?? []).some((p) => p.is3d);
+  $('world-stage')?.classList.toggle('is-3d', is3d);
   $('hud-hint').textContent = is0d
-    ? 'Click node to cast from it · Right-click node to select · Shift+Click to recruit/inscribe'
-    : 'WASD move caster · Mouse aim · Left-Click live cast · Shift+Click spawn target';
+    ? 'Click node to cast · Right-Click set origin · Hover inspect · Space cast'
+    : is3d
+      ? 'WASD/QE move · Left-Click 3D aim+cast · Right-Drag orbit · Mid/Shift+Right pan · Wheel zoom · R reset'
+      : 'WASD move · Mouse aim · Left-Click cast · Shift+Click spawn · Space cast';
 
   $('world-key').innerHTML = (latestFrame.key ?? [])
     .map(([col, lbl]) => `<span><i style="background:${esc(col)}"></i>${esc(lbl)}</span>`)
@@ -622,6 +967,11 @@ function updateLiveHud() {
     ? ` <span style="opacity:.8">(${cancelledTopHtml}${cancelledEntries.length > 3 ? ', …' : ''})</span>`
     : '';
   const heldTotal = scalarOrSum(ledger.held ?? st.held);
+  const dissTotal = scalarOrSum(ledger.dissipated ?? st.dissipated);
+  const showDissipated =
+    typeof ledger.dissipated === 'number'
+    || (ledger.dissipated && typeof ledger.dissipated === 'object' && dissTotal > 0.05)
+    || dissTotal > 0.05;
   const diagCls = diagnostics === 0 ? 'cl-ok' : 'cl-warn';
 
   const measureChips = Object.entries(inflowMap)
@@ -636,7 +986,8 @@ function updateLiveHud() {
     <span class="cl-item">Absorbed <b>${absorbedTotal.toFixed(1)}</b></span>
     <span class="cl-item">Unhandled <b>${unhandledTotal.toFixed(1)}</b></span>
     ${cancelledTotal > 0.05 ? `<span class="cl-item"${cancelledFullTip ? ` title="${esc(`Cancelled: ${cancelledFullTip}`)}"` : ''}>Cancelled <b>${cancelledTotal.toFixed(1)}</b>${cancelledBreakdown}</span>` : ''}
-    <span class="cl-item">Held <b>${heldTotal.toFixed(1)}</b></span>
+    <span class="cl-item cl-held" title="Active flux currently buffered in LIF/Hold nodes or in-flight carriers">Held <b>${heldTotal.toFixed(1)}</b></span>
+    ${showDissipated ? `<span class="cl-item cl-diss" title="Thermodynamic conversion loss across cross-measure APSP routes">Dissipated <b>${dissTotal.toFixed(1)}</b></span>` : ''}
     <span class="cl-item ${diagCls}">Diagnostics <b>${diagnostics}</b></span>
     ${measureChips}
   `;
@@ -657,8 +1008,7 @@ function updateLiveHud() {
     segs.push({ label: canLabel, val: cancelledTotal, col: '#f59e0b' });
   }
   if (unhandledTotal > 0.05) segs.push({ label: 'unhandled', val: unhandledTotal, col: '#94a3b8' });
-  const dissTotal = sumValues(st.dissipated);
-  if (dissTotal > 0.05) segs.push({ label: 'dissipated', val: dissTotal, col: '#475569' });
+  if (dissTotal > 0.05) segs.push({ label: 'dissipated (conversion loss)', val: dissTotal, col: '#475569' });
 
   const sum = segs.reduce((a, s) => a + s.val, 0);
   $('flux-bar').innerHTML = sum > 0
@@ -685,23 +1035,69 @@ function updateLiveHud() {
   ).join('') || '<div style="color:var(--muted)">No events yet. Cast a Graph!</div>';
 }
 
+function updateCompatibilityBanner(info) {
+  const banner = $('compat-banner');
+  if (!banner) return;
+  const graphLex = info?.lexicon || currentGraph?.lexicon || '';
+  const worldLex = info?.worldLexicon || getWorldLexiconId(currentWorld);
+  const warning = info?.compatibilityWarning
+    || (info?.compatible === false || !isLexiconCompatibleWithWorld(graphLex, currentWorld)
+      ? `Graph lexicon "${graphLex}" is incompatible with world "${currentWorld}" (${worldLex}).`
+      : null);
+
+  if (!warning) {
+    banner.style.display = 'none';
+    banner.innerHTML = '';
+    return;
+  }
+
+  const targetWorld = preferredWorldForLexicon(graphLex);
+  const canSwitch = targetWorld && targetWorld !== currentWorld;
+  banner.style.display = 'flex';
+  banner.innerHTML = `
+    <span class="badge degrade">lexicon mismatch</span>
+    <span class="compat-msg">${esc(warning)}</span>
+    ${canSwitch ? `<button class="btn-sm btn-warn" id="btn-compat-switch">Switch to ${esc(WORLD_LABELS[targetWorld] ?? targetWorld)}</button>` : ''}
+  `;
+  const swBtn = banner.querySelector('#btn-compat-switch');
+  if (swBtn) {
+    swBtn.onclick = () => switchLiveWorld(targetWorld, { autoLoadPreset: false });
+  }
+}
+
 function renderGraphDiagnostics(info) {
   const rows = [];
   if (!info) {
+    updateCompatibilityBanner(null);
     $('plan-list').innerHTML = '<div style="color:var(--muted)">Waiting for ogmr.dll inspection…</div>';
     return;
   }
 
-  const entries = info.entries ?? [];
-  const routes = info.routes ?? [];
+  updateCompatibilityBanner(info);
 
-  if (info.valid) {
+  const isValid = typeof info.valid === 'boolean' ? info.valid : Boolean(info.ok);
+  const entries = info.entries ?? info.autoIn ?? [];
+  const routes = info.routes ?? [];
+  const graphLex = info.lexicon || currentGraph?.lexicon || activeLexiconId;
+  const worldLex = info.worldLexicon || getWorldLexiconId(currentWorld);
+  const compatWarn = info.compatibilityWarning
+    || (info.compatible === false ? `Graph lexicon "${graphLex}" does not match world lexicon "${worldLex}".` : null);
+
+  if (compatWarn) {
+    rows.push(
+      `<div class="plan-row"><span class="badge degrade">mismatch</span><span style="color:#fde68a">${esc(compatWarn)}</span></div>`,
+    );
+  }
+
+  if (isValid) {
     const reuseNote = entries.length === 0 ? ' (reusable subgraph)' : '';
     rows.push(
-      `<div class="plan-row"><span class="badge ok">valid</span><span>ogmr.dll verified · <b>${entries.length}</b> AUTO IN${reuseNote} · <b>${routes.length}</b> APSP route(s)</span></div>`,
+      `<div class="plan-row"><span class="badge ok">valid</span>${lexPillHtml(graphLex)}<span>ogmr.dll verified · <b>${entries.length}</b> AUTO IN${reuseNote} · <b>${routes.length}</b> APSP route(s) · world ${lexPillHtml(worldLex)}</span></div>`,
     );
   } else {
-    rows.push('<div class="plan-row"><span class="badge dissipate">invalid</span><span>Graph failed ogmr.dll validation</span></div>');
+    rows.push(
+      `<div class="plan-row"><span class="badge dissipate">invalid</span>${lexPillHtml(graphLex)}<span>Graph failed ogmr.dll validation</span></div>`,
+    );
     if (info.jsonError) {
       rows.push(`<div class="plan-row"><span class="badge dissipate">json</span><span>${esc(formatJsonError(info.jsonError))}</span></div>`);
     }
@@ -715,8 +1111,8 @@ function renderGraphDiagnostics(info) {
 
   // AUTO IN entries
   for (const e of entries) {
-    const entryIdx = e.index ?? e.entryIndex ?? 0;
-    const mName = resolveMeasureName(e.measure);
+    const entryIdx = e.index ?? e.entryIndex ?? e.nodeId ?? 0;
+    const mName = resolveMeasureName(e.measure ?? e.measureId);
     const mCol = conceptColor(mName);
     rows.push(
       `<div class="plan-row"><span class="bp-badge-autoin">AUTO IN #${esc(entryIdx)}</span><span style="color:${mCol};font-weight:700">${esc(mName)}</span><span class="bp-badge-bw">B_topo=${fmtBw(e.topologyBandwidth)}</span></div>`,
@@ -731,8 +1127,11 @@ function renderGraphDiagnostics(info) {
     );
   }
 
-  // World adapter grounding notes
-  for (const [key, ws] of Object.entries(info.worldSupport ?? {})) {
+  // World adapter grounding notes (supports both Record and Array payloads)
+  const wsEntries = Array.isArray(info.worldSupport)
+    ? info.worldSupport.map((item) => [item.concept ?? item.key ?? item.name ?? 'concept', item])
+    : Object.entries(info.worldSupport ?? {});
+  for (const [key, ws] of wsEntries) {
     const cls = ws.supported ? 'native' : 'degrade';
     rows.push(
       `<div class="plan-row"><span class="badge ${cls}">${ws.supported ? 'native' : 'fallback'}</span><span><b>${esc(key)}</b>${ws.note ? ` <span style="color:var(--muted)">— ${esc(ws.note)}</span>` : ''}</span></div>`,
@@ -766,27 +1165,76 @@ function renderWorldCanvas(now) {
 
   panels.forEach((p, idx) => {
     const py = pad + idx * (eachH + gap);
-    const g = geom(p, pad, py, W - pad * 2, eachH);
+    const g = geom(p, pad, py, W - pad * 2, eachH, p.is3d ? cam3d : undefined);
     panelRects.push({ panel: p, g, idx });
+  });
+
+  // Refresh 60 fps live 3D pick & hover tooltip under stationary cursor as targets/camera move
+  if (lastPointer && !camDrag && !nodeDrag) {
+    const liveHit = hitTestCanvas(lastPointer.clientX, lastPointer.clientY);
+    if (liveHit?.is3d) {
+      mouse3d = { panelIdx: liveHit.panelIdx, ...liveHit.pick };
+      updateSpatialTooltip(liveHit, liveHit.pick && liveHit.pick.hitKind !== 'plane' ? liveHit.pick : null);
+    }
+  }
+
+  panelRects.forEach(({ panel: p, g, idx }) => {
     ctx.save();
     ctx.beginPath();
     ctx.rect(g.x, g.y, g.w, g.h);
     ctx.clip();
-    ctx.fillStyle = '#0f1520';
+    ctx.fillStyle = SURFACE;
     ctx.fillRect(g.x, g.y, g.w, g.h);
     drawWorld(ctx, g, p, latestFrame.draw ?? [], {
       detail: true,
       castActorId: latestFrame.caster?.actorId,
       hoverActorId,
+      nodeOffsets: p.isGraph && graphNodeOffsets.size > 0 ? graphNodeOffsets : null,
+      cam: cam3d,
       now,
     });
     drawLiveOverlays(ctx, g, p, latestFrame, {
-      mouseWorld: mouseWorld && mouseWorld.panelIdx === idx ? [mouseWorld.u, mouseWorld.v] : null,
+      mouseWorld: !p.is3d && mouseWorld && mouseWorld.panelIdx === idx ? [mouseWorld.u, mouseWorld.v] : null,
+      mouse3d: p.is3d && !camDrag && mouse3d && mouse3d.panelIdx === idx ? mouse3d : null,
+      nodeOffsets: p.isGraph && graphNodeOffsets.size > 0 ? graphNodeOffsets : null,
+      cam: cam3d,
       now,
     });
     ctx.restore();
-    drawFrame(ctx, g, p);
+    drawFrame(ctx, g, p, { cam: cam3d });
   });
+}
+
+function clampVal(v, lo, hi) {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+function formatSpatialTooltip(item) {
+  const parts = [];
+  const title = item.label || (item.mat ? `${item.mat} ${item.kind || 'body'}` : (item.kind || 'target'));
+  parts.push(title);
+  if (typeof item.hp === 'number' && Number.isFinite(item.hp)) {
+    parts.push(`HP ${Math.round(clampVal(item.hp, 0, 1) * 100)}%`);
+  }
+  const titleLow = title.toLowerCase();
+  const tags = (item.tags ?? [])
+    .filter((t) => !titleLow.includes(String(t).toLowerCase()))
+    .slice(0, 3);
+  for (const t of tags) {
+    parts.push(String(t).toUpperCase());
+  }
+  return parts.join(' · ');
+}
+
+function updateSpatialTooltip(hit, item) {
+  if (!item) {
+    tooltipEl.style.display = 'none';
+    return;
+  }
+  tooltipEl.style.display = 'block';
+  tooltipEl.style.left = `${Math.max(8, Math.min(canvas.clientWidth - 185, hit.cx + 14))}px`;
+  tooltipEl.style.top = `${Math.max(8, hit.cy - 28)}px`;
+  tooltipEl.innerHTML = `<div class="tt-line">${esc(formatSpatialTooltip(item))}</div>`;
 }
 
 function hitTestCanvas(clientX, clientY) {
@@ -795,20 +1243,97 @@ function hitTestCanvas(clientX, clientY) {
   const cy = clientY - rect.top;
   for (const pr of panelRects) {
     if (cx >= pr.g.x && cx <= pr.g.x + pr.g.w && cy >= pr.g.y && cy <= pr.g.y + pr.g.h) {
+      if (pr.panel.is3d) {
+        const fallbackZ = latestFrame?.caster?.pos?.[2] ?? pr.g.midZ;
+        const pick = pr.g.pick3d(cx, cy, latestFrame?.draw ?? [], fallbackZ);
+        const uAxis = pr.panel.u ?? 0;
+        const vAxis = pr.panel.v ?? 1;
+        return {
+          panelIdx: pr.idx,
+          u: pick.pos[uAxis],
+          v: pick.pos[vAxis],
+          pos3d: pick.pos,
+          pick,
+          cx,
+          cy,
+          isGraph: false,
+          is3d: true,
+          node: null,
+          hoverEntity: null,
+          pr,
+        };
+      }
+
       const [u, v] = pr.g.unpx(cx, cy);
       let node = null;
+      let hoverEntity = null;
+
       if (pr.panel.isGraph && latestFrame) {
         const gd = (latestFrame.draw ?? []).find((d) => d.k === 'graph0d');
         if (gd) {
-          let bestD = 32;
+          let bestD = 30;
           for (const n of gd.nodes) {
-            const [nx, ny] = pr.g.px([n.x, n.y, 0]);
+            const ov = graphNodeOffsets.get(n.id);
+            const [nx, ny] = pr.g.px([ov ? ov[0] : n.x, ov ? ov[1] : n.y, 0]);
             const dist = Math.hypot(cx - nx, cy - ny);
             if (dist < bestD) { bestD = dist; node = n; }
           }
         }
+      } else if (latestFrame) {
+        let bestDist = Infinity;
+        for (const d of latestFrame.draw ?? []) {
+          if (d.k === 'ball' && d.kind !== 'particle' && d.p) {
+            const [bx, by] = pr.g.px(d.p);
+            const rad = Math.max(8, d.r * pr.g.s + 4);
+            const dist = Math.hypot(cx - bx, cy - by);
+            if (dist <= rad && dist < bestDist) {
+              bestDist = dist;
+              hoverEntity = {
+                label: d.label || (d.mat && d.kind ? `${d.mat} ${d.kind}` : (d.mat || d.kind || 'entity')),
+                mat: d.mat,
+                kind: d.kind,
+                hp: d.hp,
+                tags: d.tags,
+              };
+            }
+          } else if (d.k === 'solid' && d.pts?.length) {
+            const proj = d.pts.map((pt) => pr.g.px(pt));
+            let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+            for (const [px, py] of proj) {
+              if (px < minX) minX = px;
+              if (px > maxX) maxX = px;
+              if (py < minY) minY = py;
+              if (py > maxY) maxY = py;
+            }
+            if (cx >= minX - 4 && cx <= maxX + 4 && cy >= minY - 4 && cy <= maxY + 4) {
+              const dist = Math.hypot(cx - (minX + maxX) * 0.5, cy - (minY + maxY) * 0.5);
+              if (dist < bestDist) {
+                bestDist = dist;
+                hoverEntity = {
+                  label: d.label || (d.mat && d.kind ? `${d.mat} ${d.kind}` : (d.mat || d.kind || 'solid')),
+                  mat: d.mat,
+                  kind: d.kind,
+                  hp: d.hp,
+                  tags: d.tags,
+                };
+              }
+            }
+          }
+        }
       }
-      return { panelIdx: pr.idx, u, v, cx, cy, isGraph: !!pr.panel.isGraph, node };
+
+      return {
+        panelIdx: pr.idx,
+        u,
+        v,
+        cx,
+        cy,
+        isGraph: !!pr.panel.isGraph,
+        is3d: false,
+        node,
+        hoverEntity,
+        pr,
+      };
     }
   }
   return null;
@@ -816,19 +1341,23 @@ function hitTestCanvas(clientX, clientY) {
 
 let lastAimSent = 0;
 canvas.addEventListener('mousemove', (ev) => {
+  lastPointer = { clientX: ev.clientX, clientY: ev.clientY };
+  if (camDrag || nodeDrag) return;
   const hit = hitTestCanvas(ev.clientX, ev.clientY);
   if (!hit) {
     mouseWorld = null;
+    mouse3d = null;
     hoverActorId = null;
     tooltipEl.style.display = 'none';
     return;
   }
   if (hit.isGraph) {
     mouseWorld = null;
+    mouse3d = null;
     hoverActorId = hit.node?.id ?? null;
     if (hit.node) {
       tooltipEl.style.display = 'block';
-      tooltipEl.style.left = `${Math.min(canvas.clientWidth - 165, hit.cx + 14)}px`;
+      tooltipEl.style.left = `${Math.max(8, Math.min(canvas.clientWidth - 170, hit.cx + 14))}px`;
       tooltipEl.style.top = `${Math.max(8, hit.cy - 20)}px`;
       tooltipEl.innerHTML = `
         <div style="font-weight:700;color:${esc(hit.node.color)}">${esc(hit.node.name)}</div>
@@ -839,10 +1368,21 @@ canvas.addEventListener('mousemove', (ev) => {
     } else {
       tooltipEl.style.display = 'none';
     }
+  } else if (hit.is3d) {
+    hoverActorId = null;
+    mouseWorld = null;
+    mouse3d = { panelIdx: hit.panelIdx, ...hit.pick };
+    updateSpatialTooltip(hit, hit.pick && hit.pick.hitKind !== 'plane' ? hit.pick : null);
+    const now = performance.now();
+    if (now - lastAimSent > 70) {
+      lastAimSent = now;
+      sendControl({ action: 'aim', pos: hit.pos3d, u: hit.u, v: hit.v, panel: hit.panelIdx });
+    }
   } else {
     hoverActorId = null;
-    tooltipEl.style.display = 'none';
+    mouse3d = null;
     mouseWorld = { panelIdx: hit.panelIdx, u: hit.u, v: hit.v };
+    updateSpatialTooltip(hit, hit.hoverEntity);
     const now = performance.now();
     if (now - lastAimSent > 70) {
       lastAimSent = now;
@@ -852,7 +1392,9 @@ canvas.addEventListener('mousemove', (ev) => {
 });
 
 canvas.addEventListener('mouseleave', () => {
+  lastPointer = null;
   mouseWorld = null;
+  mouse3d = null;
   hoverActorId = null;
   tooltipEl.style.display = 'none';
 });
@@ -860,56 +1402,208 @@ canvas.addEventListener('mouseleave', () => {
 canvas.addEventListener('mousedown', (ev) => {
   const hit = hitTestCanvas(ev.clientX, ev.clientY);
   if (!hit) return;
-  if (ev.button === 2) {
-    if (hit.isGraph && hit.node) {
-      sendControl({ action: 'select-actor', actorId: hit.node.id });
-      notify(`Origin set to ${hit.node.name}`);
+
+  // Interactive 3D camera controls:
+  // Right-Drag or Alt+Left-Drag -> Orbit
+  // Middle-Drag or Shift+Right-Drag -> Pan
+  // Left-Click -> 3D Ray-Picked Cast
+  // Shift+Left-Click -> 3D Ray-Picked Spawn
+  if (hit.is3d) {
+    if (ev.button === 1 || (ev.button === 2 && ev.shiftKey)) {
+      ev.preventDefault();
+      tooltipEl.style.display = 'none';
+      camDrag = {
+        mode: 'pan',
+        startX: ev.clientX,
+        startY: ev.clientY,
+        startPan: [...cam3d.pan],
+        g: hit.pr.g,
+        moved: false,
+      };
+      return;
+    }
+    if ((ev.button === 2 && !ev.shiftKey) || (ev.button === 0 && ev.altKey)) {
+      ev.preventDefault();
+      tooltipEl.style.display = 'none';
+      camDrag = {
+        mode: 'orbit',
+        startX: ev.clientX,
+        startY: ev.clientY,
+        startYaw: cam3d.yaw,
+        startPitch: cam3d.pitch,
+        moved: false,
+      };
+      return;
+    }
+    if (ev.button !== 0) return;
+    if (ev.shiftKey) {
+      sendControl({ action: 'spawn', pos: hit.pos3d, u: hit.u, v: hit.v, panel: hit.panelIdx });
+      return;
+    }
+    liveCast({ aimPos: hit.pos3d, panelIdx: hit.panelIdx });
+    return;
+  }
+
+  // 0D Graph World controls:
+  // Right-Click on node -> Set origin
+  // Left-Click on node -> Cast (or Drag >5px to reposition node smoothly without casting)
+  // Shift+Left-Click -> Spawn / recruit / inscribe
+  if (hit.isGraph) {
+    if (ev.button === 2) {
+      if (hit.node) {
+        activeActorId = hit.node.id;
+        sendControl({ action: 'select-actor', actorId: hit.node.id });
+        notify(`Origin set to ${hit.node.name}`);
+      }
+      return;
+    }
+    if (ev.button !== 0) return;
+    if (ev.shiftKey) {
+      sendControl({ action: 'spawn', u: hit.u, v: hit.v, panel: hit.panelIdx });
+      return;
+    }
+    if (hit.node) {
+      nodeDrag = {
+        node: hit.node,
+        pr: hit.pr,
+        startX: ev.clientX,
+        startY: ev.clientY,
+        moved: false,
+      };
+    } else {
+      liveCast();
     }
     return;
   }
+
+  // 2D Spatial World controls
   if (ev.button !== 0) return;
   if (ev.shiftKey) {
     sendControl({ action: 'spawn', u: hit.u, v: hit.v, panel: hit.panelIdx });
     return;
   }
-  if (hit.isGraph) {
-    if (hit.node) liveCast({ actorId: hit.node.id });
-    else liveCast();
-  } else {
-    liveCast({ aimPos: [hit.u, hit.v], panelIdx: hit.panelIdx });
+  liveCast({ aimPos: [hit.u, hit.v], panelIdx: hit.panelIdx });
+});
+
+window.addEventListener('mousemove', (ev) => {
+  if (camDrag) {
+    const dx = ev.clientX - camDrag.startX;
+    const dy = ev.clientY - camDrag.startY;
+    if (!camDrag.moved && Math.hypot(dx, dy) > 2) {
+      camDrag.moved = true;
+      canvas.classList.add(camDrag.mode === 'pan' ? 'panning' : 'orbiting');
+    }
+    if (camDrag.moved) {
+      if (camDrag.mode === 'orbit') {
+        cam3d.yaw = camDrag.startYaw - dx * 0.0085;
+        cam3d.pitch = clampVal(camDrag.startPitch + dy * 0.0075, -0.15, 1.42);
+        const now = performance.now();
+        if (keysHeld.size > 0 && now - lastOrbitMoveSync > 45) {
+          lastOrbitMoveSync = now;
+          syncMoveInput();
+        }
+      } else {
+        const g = camDrag.g;
+        const invS = 1 / Math.max(8, g.s);
+        const [x0, x1, y0, y1, z0, z1] = g.bounds3d;
+        const maxSpan = Math.max(x1 - x0, y1 - y0, z1 - z0);
+        const px = camDrag.startPan[0] + (-g.R[0] * dx + g.U[0] * dy) * invS;
+        const py = camDrag.startPan[1] + (-g.R[1] * dx + g.U[1] * dy) * invS;
+        const pz = camDrag.startPan[2] + (-g.R[2] * dx + g.U[2] * dy) * invS;
+        cam3d.pan = [
+          clampVal(px, -maxSpan, maxSpan),
+          clampVal(py, -maxSpan, maxSpan),
+          clampVal(pz, -maxSpan, maxSpan),
+        ];
+      }
+    }
+    return;
+  }
+
+  if (nodeDrag) {
+    const dx = ev.clientX - nodeDrag.startX;
+    const dy = ev.clientY - nodeDrag.startY;
+    if (!nodeDrag.moved && Math.hypot(dx, dy) > 5) {
+      nodeDrag.moved = true;
+      canvas.classList.add('dragging-node');
+      tooltipEl.style.display = 'none';
+    }
+    if (nodeDrag.moved) {
+      const rect = canvas.getBoundingClientRect();
+      const [nu, nv] = nodeDrag.pr.g.unpx(ev.clientX - rect.left, ev.clientY - rect.top);
+      graphNodeOffsets.set(nodeDrag.node.id, [clampVal(nu, 0.05, 0.95), clampVal(nv, 0.05, 0.95)]);
+    }
   }
 });
+
+window.addEventListener('mouseup', () => {
+  if (camDrag) {
+    const wasOrbit = camDrag.mode === 'orbit';
+    camDrag = null;
+    canvas.classList.remove('orbiting', 'panning');
+    if (wasOrbit && keysHeld.size > 0) {
+      syncMoveInput();
+    }
+    return;
+  }
+  if (nodeDrag) {
+    const drag = nodeDrag;
+    nodeDrag = null;
+    canvas.classList.remove('dragging-node');
+    if (!drag.moved) {
+      activeActorId = drag.node.id;
+      liveCast({ actorId: drag.node.id });
+    }
+  }
+});
+
+canvas.addEventListener('wheel', (ev) => {
+  const hit = hitTestCanvas(ev.clientX, ev.clientY);
+  if (!hit?.is3d) return;
+  ev.preventDefault();
+  const factor = ev.deltaY < 0 ? 1.1 : 1 / 1.1;
+  cam3d.zoom = clampVal(cam3d.zoom * factor, 0.45, 3.2);
+}, { passive: false });
+
 canvas.addEventListener('contextmenu', (ev) => ev.preventDefault());
 
-// Continuous WASD / Arrow movement loop + Studio keyboard shortcuts
+// Smooth continuous camera-relative movement (`move-input`) + Studio keyboard shortcuts
 window.addEventListener('keydown', (ev) => {
   if (ev.target.matches('input, select, textarea')) return;
   const k = ev.key.toLowerCase();
-  if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
-    keysHeld.add(k);
+  if (MOVE_KEYS.has(k)) {
+    if (k.startsWith('arrow')) ev.preventDefault();
+    if (!keysHeld.has(k)) {
+      keysHeld.add(k);
+      syncMoveInput();
+    }
+  } else if (k === 'r' && isCurrentWorld3d()) {
+    resetCam3d();
+    if (keysHeld.size > 0) syncMoveInput();
+    notify('3D camera reset');
   } else if (ev.code === 'Space') {
     ev.preventDefault();
-    liveCast(mouseWorld ? { aimPos: [mouseWorld.u, mouseWorld.v], panelIdx: mouseWorld.panelIdx } : {});
+    liveCast(currentCastExtra());
   } else if (ev.key === '[') {
     stepPreset(-1);
   } else if (ev.key === ']') {
     stepPreset(1);
   }
 });
-window.addEventListener('keyup', (ev) => keysHeld.delete(ev.key.toLowerCase()));
-setInterval(() => {
-  if (!keysHeld.size || !latestFrame || latestFrame.domain === 'graph-0d') return;
-  let du = 0;
-  let dv = 0;
-  const step = currentWorld === 'sand' ? 0.45 : 0.7;
-  if (keysHeld.has('a') || keysHeld.has('arrowleft')) du -= step;
-  if (keysHeld.has('d') || keysHeld.has('arrowright')) du += step;
-  if (keysHeld.has('w') || keysHeld.has('arrowup')) dv += step;
-  if (keysHeld.has('s') || keysHeld.has('arrowdown')) dv -= step;
-  if (du || dv) sendControl({ action: 'move', du, dv, panel: 0 });
-}, 65);
 
-// ---- Studio Chrome & Preset Browser Modal ----
+window.addEventListener('keyup', (ev) => {
+  const k = ev.key.toLowerCase();
+  if (keysHeld.delete(k)) {
+    syncMoveInput();
+  }
+});
+
+window.addEventListener('blur', () => resetMoveInput(true));
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) resetMoveInput(true);
+});
+
+// ---- Studio Chrome & Multi-Lexicon Preset Browser Modal ----
 function syncModalActionUI() {
   const scopeLabel = editor.getScopeLabel();
   const defBtn = $('mm-replace-def');
@@ -930,7 +1624,7 @@ function syncModalActionUI() {
       hint.textContent = `Click replaces active scope "${scopeLabel}"`;
     } else {
       hint.className = 'mode-hint muted';
-      hint.textContent = 'Click opens full Graph · click + to insert into active scope';
+      hint.textContent = 'Click opens Graph (auto-switches world) · click + to insert';
     }
   }
 }
@@ -944,14 +1638,22 @@ function openPresetModal(opts = {}) {
 
   const c = catalogue?.counts;
   if (c) {
-    $('noita-cov-badge').textContent = `Noita ${c.noita} · Gallery ${c.gallery} · Composed ${c.composed} · Wands ${c.wands} · ${c.cards} cards`;
+    const parts = [];
+    if (c.total) parts.push(`${c.total} presets`);
+    if (c.gallery) parts.push(`Gallery ${c.gallery}`);
+    if (c.social) parts.push(`Social ${c.social}`);
+    if (c.occult) parts.push(`Occult ${c.occult}`);
+    if (c.noita) parts.push(`Noita ${c.noita}`);
+    if (c.cards) parts.push(`${c.cards} cards`);
+    $('noita-cov-badge').textContent = parts.join(' · ');
   }
   syncModalActionUI();
   renderCatPills();
   renderPresetList();
   renderCardPalette();
-  const cur = catalogue?.entries?.find((e) => e.id === currentPresetId);
-  renderPresetPreview(cur ?? catalogue?.entries?.[0] ?? null);
+  const entries = getPresets();
+  const cur = entries.find((e) => e.id === currentPresetId);
+  renderPresetPreview(cur ?? entries[0] ?? null);
   $('preset-search').focus();
 }
 
@@ -961,23 +1663,21 @@ function closePresetModal() {
 }
 
 const CAT_SPECS = [
-  ['noita:featured', '★ Featured', true, (e) => e.kind.startsWith('noita:') && e.featured],
-  ['noita:all', 'All Noita', true, (e) => e.kind.startsWith('noita:')],
-  ['noita:god-wand', 'God-Wands', true, (e) => e.kind === 'noita:god-wand'],
-  ['noita:projectile', 'Projectiles', true, (e) => e.kind === 'noita:projectile'],
-  ['noita:static', 'Static', true, (e) => e.kind === 'noita:static'],
-  ['noita:modifier', 'Modifiers', true, (e) => e.kind === 'noita:modifier'],
-  ['noita:material', 'Materials', true, (e) => e.kind === 'noita:material'],
-  ['noita:multicast', 'Multicasts', true, (e) => e.kind === 'noita:multicast'],
-  ['noita:utility', 'Utilities', true, (e) => e.kind === 'noita:utility'],
-  ['noita:passive', 'Passives', true, (e) => e.kind === 'noita:passive'],
-  ['noita:other', 'Other/Greek', true, (e) => e.kind === 'noita:other'],
-  ['all', 'All', false, () => true],
-  ['gallery', 'Gallery', false, (e) => e.kind === 'gallery' || e.kind === 'use case'],
-  ['social & occult (0D)', '0D Social/Occult', false, (e) => e.kind === 'social & occult (0D)' || e.domain === 'social' || e.domain === 'occult'],
+  ['featured', '★ Featured', false, (e) => Boolean(e.featured)],
+  ['gallery', 'Gallery (Physical & Alchemy)', false, (e) => e.kind === 'gallery' || e.kind === 'use case'],
   ['composed', 'Composed', false, (e) => e.kind === 'composed'],
+  ['social', 'Social (0D)', false, (e) => e.kind === 'social' || e.domain === 'social' || e.lexicon === 'ogmr.social.v1'],
+  ['occult', 'Occult (0D)', false, (e) => e.kind === 'occult' || e.domain === 'occult' || e.lexicon === 'ogmr.occult.v1'],
   ['wand', 'Wands', false, (e) => e.kind === 'wand'],
+  ['noita:projectile', 'Noita: Projectiles', true, (e) => e.kind === 'noita:projectile'],
+  ['noita:static', 'Noita: Static & Areas', true, (e) => e.kind === 'noita:static'],
+  ['noita:modifier', 'Noita: Modifiers', true, (e) => e.kind === 'noita:modifier'],
+  ['noita:material', 'Noita: Materials', true, (e) => e.kind === 'noita:material'],
+  ['noita:multicast', 'Noita: Multicast', true, (e) => e.kind === 'noita:multicast'],
+  ['noita:utility', 'Noita: Utility & Passive', true, (e) => e.kind === 'noita:utility' || e.kind === 'noita:passive' || e.kind === 'noita:other'],
+  ['noita:god-wand', 'Noita: God-Wands', true, (e) => e.kind === 'noita:god-wand'],
   ['fixture', 'Fixtures', false, (e) => e.kind === 'fixture'],
+  ['all', 'All', false, () => true],
 ];
 
 const BADGE_MAP = {
@@ -990,6 +1690,8 @@ const BADGE_MAP = {
   'noita:utility': ['util', 'UTIL'],
   'noita:passive': ['util', 'PASS'],
   'noita:other': ['multi', 'OTH'],
+  social: ['d0', '0D'],
+  occult: ['d0', '0D'],
   'social & occult (0D)': ['d0', '0D'],
   gallery: ['proj', 'GAL'],
   'use case': ['proj', 'GAL'],
@@ -999,7 +1701,7 @@ const BADGE_MAP = {
 };
 
 function renderCatPills() {
-  const entries = catalogue?.entries ?? [];
+  const entries = getPresets();
   const visible = CAT_SPECS.filter(([k, , , fn]) => k === 'all' || entries.some(fn));
   if (!visible.some(([k]) => k === activeCategory)) activeCategory = visible[0]?.[0] ?? 'all';
 
@@ -1040,7 +1742,7 @@ function renderPresetPreview(e) {
   const box = $('preset-preview');
   if (!box) return;
   if (!e) {
-    box.innerHTML = '<div class="pp-desc">Hover any preset to inspect its Noita mapping, OGMR v1.0.0 graph shape, and mechanics.</div>';
+    box.innerHTML = '<div class="pp-desc">Hover any preset to inspect its lexicon, Noita mapping, OGMR v1.0.0 graph shape, and mechanics.</div>';
     return;
   }
   const st = e.stats
@@ -1052,10 +1754,11 @@ function renderPresetPreview(e) {
   box.innerHTML = `
     <div class="pp-top">
       <b>${esc(e.title)}</b>
+      ${lexPillHtml(e.lexicon)}
       <span class="pp-meta">${esc(typeLbl)} · ${esc(st)}</span>
       ${noitaList ? `<span class="pp-noita" style="margin-left:0">${esc(noitaList)}</span>` : ''}
       <span class="pp-actions">
-        <button class="btn-sm" id="pp-act-open" title="Replace entire workspace with this Graph">Open</button>
+        <button class="btn-sm" id="pp-act-open" title="Open Graph (auto-switches live world if needed)">Open</button>
         <button class="btn-sm btn-ok" id="pp-act-add" title="Insert this preset into your active Graph scope">+ Add to Graph</button>
         <button class="btn-sm btn-warn" id="pp-act-def" title="Replace '${esc(scopeLbl)}' with this preset">⇄ Into "${esc(scopeLbl)}"</button>
       </span>
@@ -1068,7 +1771,7 @@ function renderPresetPreview(e) {
 }
 
 function renderPresetList() {
-  const entries = catalogue?.entries ?? [];
+  const entries = getPresets();
   const q = $('preset-search').value.trim().toLowerCase();
   const spec = CAT_SPECS.find(([k]) => k === activeCategory) ?? CAT_SPECS[0];
   const filterFn = q ? () => true : spec[3];
@@ -1077,11 +1780,12 @@ function renderPresetList() {
     if (!filterFn(e)) return false;
     if (!q) return true;
     return (
-      e.title.toLowerCase().includes(q)
+      (e.title ?? '').toLowerCase().includes(q)
       || (e.noita ?? []).some((n) => n.toLowerCase().includes(q))
       || (e.technique ?? '').toLowerCase().includes(q)
       || (e.group ?? '').toLowerCase().includes(q)
       || (e.domain ?? '').toLowerCase().includes(q)
+      || (e.lexicon ?? '').toLowerCase().includes(q)
       || (e.what ?? '').toLowerCase().includes(q)
     );
   });
@@ -1099,7 +1803,7 @@ function renderPresetList() {
     return `
       <div class="preset-row ${modeCls} ${e.id === currentPresetId ? 'current' : ''}" role="button" tabindex="0" data-pid="${esc(e.id)}">
         <span class="rn">${e.featured ? '<span class="star">★</span>' : ''}${esc(e.title)}</span>
-        <span class="rm">${statTxt ? `<span class="rs">${esc(statTxt)}</span>` : ''}<span class="pk ${bCls}">${esc(bTxt)}</span><button class="row-add" type="button" data-qadd="${esc(e.id)}" title="Insert into current Graph (Shift+Click to keep picker open)">+</button></span>
+        <span class="rm">${lexPillHtml(e.lexicon)}${statTxt ? `<span class="rs">${esc(statTxt)}</span>` : ''}<span class="pk ${bCls}">${esc(bTxt)}</span><button class="row-add" type="button" data-qadd="${esc(e.id)}" title="Insert into current Graph (Shift+Click to keep picker open)">+</button></span>
       </div>
     `;
   }).join('') || '<div style="color:var(--muted);padding:12px">No matching presets.</div>';
@@ -1144,8 +1848,12 @@ function bindStudioControls() {
   $('btn-pause').onclick = () => sendControl({ action: 'pause', value: !latestFrame?.paused });
   $('btn-step').onclick = () => sendControl({ action: 'step' });
   $('speed-select').onchange = () => sendControl({ action: 'speed', value: Number($('speed-select').value) });
-  $('btn-reset').onclick = () => sendControl({ action: 'reset' });
-  $('btn-cast').onclick = () => liveCast(mouseWorld ? { aimPos: [mouseWorld.u, mouseWorld.v], panelIdx: mouseWorld.panelIdx } : {});
+  $('btn-reset').onclick = () => {
+    resetMoveInput(true);
+    graphNodeOffsets.clear();
+    sendControl({ action: 'reset' });
+  };
+  $('btn-cast').onclick = () => liveCast(currentCastExtra());
 
   // World bottom subtabs
   for (const b of document.querySelectorAll('.subtab')) {
@@ -1201,6 +1909,9 @@ function bindStudioControls() {
       // errors are rejected verbatim.
       const info = await postJson('/api/graph/inspect', { world: currentWorld, graph: rawText });
       if (seq !== inspectSeq) return;
+      if (info && info.valid === undefined && typeof info.ok === 'boolean') {
+        info.valid = info.ok;
+      }
       if (!info || !info.valid) {
         const errParts = [];
         if (info?.jsonError) errParts.push(formatJsonError(info.jsonError));
@@ -1222,6 +1933,7 @@ function bindStudioControls() {
         inspectTimer = null;
       }
       const clean = toSchemaCleanGraph(parsed);
+      syncActiveLexicon(clean.lexicon);
       editor.pushUndo();
       currentGraph = clean;
       editor.setGraph(currentGraph, { resetLayout: true, scopePath: [] });
@@ -1289,17 +2001,24 @@ function bindStudioControls() {
 
   const loadBlank = async (kind, title) => {
     closePresetModal();
+    const tpl = BLANK_TEMPLATES[kind];
+    const targetLex = tpl.lexicon;
+    const neededWorld = preferredWorldForLexicon(targetLex, kind);
+    if (neededWorld && neededWorld !== currentWorld) {
+      await switchLiveWorld(neededWorld, { autoLoadPreset: false, silent: true });
+    }
+    syncActiveLexicon(targetLex);
     currentPresetId = null;
     currentPresetTitle = title;
     $('preset-name').textContent = title;
-    currentGraph = toSchemaCleanGraph(BLANK_TEMPLATES[kind]);
+    currentGraph = toSchemaCleanGraph(tpl);
     editor.setGraph(currentGraph, { resetLayout: true, scopePath: [] });
     syncModalActionUI();
     await runInspect();
   };
-  $('btn-blank-phys').onclick = () => loadBlank('physical', 'Direct Physical Bolt');
-  $('btn-blank-social').onclick = () => loadBlank('social', 'Mixed Glue + Subgraph 0D');
-  $('btn-blank-occult').onclick = () => loadBlank('occult', 'Modular Multi-Subgraph 0D');
+  $('btn-blank-phys').onclick = () => loadBlank('physical', 'Physical Bolt Starter');
+  $('btn-blank-social').onclick = () => loadBlank('social', 'Social 0D Relay Starter');
+  $('btn-blank-occult').onclick = () => loadBlank('occult', 'Occult 0D Rite Starter');
 
   // Resizable splitter between Live Game World and Blueprint Editor
   const splitter = $('splitter');
@@ -1322,21 +2041,28 @@ function bindStudioControls() {
 
 // ---- Boot ----
 async function init() {
-  [catalogue, lexiconDoc] = await Promise.all([
+  [catalogue, lexiconRegistry] = await Promise.all([
     fetch('/api/catalogue').then((r) => r.json()),
     fetch('/api/lexicons').then((r) => r.json()),
   ]);
-  editor.setLexicon(lexiconDoc);
-  $('preset-count').textContent = `(${(catalogue.entries ?? []).length})`;
+  const initialLex = getWorldLexiconId(currentWorld);
+  activeLexiconId = initialLex;
+  editor.setLexiconRegistry(lexiconRegistry, initialLex);
+
+  const presets = getPresets();
+  $('preset-count').textContent = `(${presets.length})`;
   buildWorldTabs();
   bindStudioControls();
 
   await startSession(currentWorld);
-  const preferredId = params.get('id')
-    || (currentWorld === 'social' ? 'social-rumor-wave' : currentWorld === 'occult' ? 'occult-bloodline-hex' : 'noita:spark-bolt');
-  const exists = (catalogue.entries ?? []).some((e) => e.id === preferredId);
-  const initialId = exists ? preferredId : (catalogue.entries?.[0]?.id ?? preferredId);
-  await loadPresetById(initialId);
+  const requestedId = params.get('id');
+  const defaultId = getDefaultPresetIdForWorld(currentWorld);
+  const preferredId = requestedId || defaultId;
+  const exists = presets.some((e) => e.id === preferredId);
+  const initialId = exists ? preferredId : (defaultId ?? presets[0]?.id);
+  if (initialId) {
+    await loadPresetById(initialId, { skipWorldAutoSwitch: !requestedId });
+  }
   requestAnimationFrame(renderWorldCanvas);
 }
 

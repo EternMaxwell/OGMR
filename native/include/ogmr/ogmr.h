@@ -1083,7 +1083,7 @@ OGMR_API OgmrStatus OGMR_CALL ogmrLexiconBuilderAddConversion(OgmrLexiconBuilder
 OGMR_API OgmrStatus OGMR_CALL ogmrLexiconBuilderAddConcept(OgmrLexiconBuilder builder, const OgmrConceptDesc* desc, OgmrConceptId* outConceptId);
 
 /* Parses and validates an ogmr-lexicon/1.0.0 UTF-8 JSON document (OGMR_STRLEN permitted; see
- * spec/interface.md Section 3 and spec/schemas/), optionally importing imports first, and
+ * spec/interface.md Section 4 and spec/schemas/), optionally importing imports first, and
  * atomically replaces staged content on success. Resets the previous GetLastError diagnostic
  * on entry; temporary parse buffers use the OgmrContext allocator and are freed before
  * return. On failure, leaves prior staged authored content and Context ID allocator state
@@ -1178,7 +1178,7 @@ OGMR_API OgmrStatus OGMR_CALL ogmrLexiconGetConversionAt(OgmrLexicon lexicon, ui
 OGMR_API OgmrStatus OGMR_CALL ogmrLexiconGetConversionRoute(OgmrLexicon lexicon, OgmrMeasureId fromId, OgmrMeasureId toId, OgmrConversionRoute* outRoute);
 
 /* Serializes lexicon to canonical ogmr-lexicon/1.0.0 UTF-8 JSON (see spec/interface.md
- * Section 3 and spec/schemas/) using its OgmrContext allocator, delivers the borrowed UTF-8
+ * Section 4 and spec/schemas/) using its OgmrContext allocator, delivers the borrowed UTF-8
  * slice synchronously to OgmrStringSinkFn sink(userdata, text), and frees all temporary
  * buffers before returning.
  */
@@ -1221,7 +1221,7 @@ OGMR_API OgmrStatus OGMR_CALL ogmrGraphBuilderGetInstanceNode(OgmrGraphBuilder b
 OGMR_API OgmrStatus OGMR_CALL ogmrGraphBuilderAddChannel(OgmrGraphBuilder builder, const OgmrChannelDesc* desc);
 
 /* Parses and validates an ogmr-graph/1.0.0 UTF-8 JSON document (OGMR_STRLEN permitted; see
- * spec/interface.md Section 3 and spec/schemas/), resolving external subgraph references
+ * spec/interface.md Section 4 and spec/schemas/), resolving external subgraph references
  * from graphs (OgmrNamedGraph entries must have unique non-empty names and may alias the
  * same OgmrGraph handle), and atomically replaces staged content on success. Resets the
  * previous GetLastError diagnostic on entry; temporary parse buffers use the OgmrContext
@@ -1322,7 +1322,7 @@ OGMR_API uint32_t OGMR_CALL ogmrGraphGetEntryCount(OgmrGraph graph);
 OGMR_API OgmrStatus OGMR_CALL ogmrGraphGetEntryAt(OgmrGraph graph, uint32_t index, OgmrGraphEntryInfo* outInfo);
 
 /* Serializes graph to canonical flat ogmr-graph/1.0.0 UTF-8 JSON (see spec/interface.md
- * Section 3 and spec/schemas/) using its OgmrContext allocator, delivers the borrowed UTF-8
+ * Section 4 and spec/schemas/) using its OgmrContext allocator, delivers the borrowed UTF-8
  * slice synchronously to OgmrStringSinkFn sink(userdata, text), and frees all temporary
  * buffers before returning.
  */

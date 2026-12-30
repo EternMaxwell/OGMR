@@ -1,47 +1,46 @@
 /**
- * Unified OGMR v1.0.0 Preset Library & Noita Arsenal Index (`examples/ts/presets/index.ts`).
+ * Unified Multi-Domain OGMR v1.0.0 Preset Library Index (`examples/ts/presets/index.ts`).
  *
- * Exports:
- * - `ALL_PRESETS`: all 489 executable `ogmr-graph/1.0.0` presets across
- *   Noita Arsenal (389), Spell Gallery (38), High-Order Composed Graphs (25),
- *   Named Noita Wands (28), and v1.0 Canonical Fixtures (9);
- * - `PRESET_BY_ID`: O(1) lookup map across all presets;
- * - `PRESET_COUNTS`: structured count summary;
- * - `CARDS`, `CARD_GROUPS`, `CARD_NAMES`, `compileWand`, `WANDS`, `WAND_PRESETS`;
- * - Suite slices (`GALLERY_PRESETS`, `COMPOSED_PRESETS`, `NOITA_PRESETS`,
- *   `FLAGSHIP_NOITA_PRESETS`, `GOD_WAND_PRESETS`, `EXTRA_NOITA_PRESETS`,
- *   `V1_FIXTURE_PRESETS`).
+ * Aggregates every executable `ogmr-graph/1.0.0` preset across all 5 layered
+ * domain-native lexicons (`ogmr.core.v1`, `ogmr.physical.v1`, `ogmr.alchemy.v1`,
+ * `ogmr.social.v1`, `ogmr.occult.v1`):
+ * - Noita Showcase, God-Wands, and Catalog (`NOITA_PRESETS`, `EXTRA_NOITA_PRESETS`);
+ * - Spatial Gallery & High-Order Composed Suites (`GALLERY_PRESETS`, `COMPOSED_PRESETS`);
+ * - Native 0D Social & Occult Suites (`SOCIAL_PRESETS`, `OCCULT_PRESETS`);
+ * - Curated Named Wands & 106-Card Deck Compiler (`WAND_PRESETS`, `WANDS`, `CARDS`);
+ * - 10 Canonical Multi-Domain v1.0.0 Fixtures (`V1_FIXTURE_PRESETS`).
  */
 import {
-  chainSubgraphs,
+  composedGraph,
   directGraph,
   dyadicBudgetPair,
+  dyadicShare,
   dyadicWeights,
-  eff,
-  harmEff,
-  makeBoltSubgraph,
-  makeCircleGraph,
-  makeCoincidenceGraph,
+  instEnd,
+  makeChannel,
   makeConceptNode,
   makeEntryNode,
-  makeExplosionGraph,
-  makeOccultGraph,
-  makeRelayGraph,
-  makeSocialGraph,
+  makeLifNode,
   makeSubgraph,
-  makeTargetSenseGraph,
 } from "./builders.ts";
 import { COMPOSED_PRESETS } from "./composed.ts";
 import { GALLERY_PRESETS } from "./gallery.ts";
 import {
-  MOD_KIND,
-  SENSOR_KIND,
-  SHAPE,
-  THREAD_SCOPE,
-  delayParams,
-  emitParams,
-  modulateParams,
-  threadParams,
+  ALCHEMY_LEXICON_ID,
+  CONCEPT_DEFAULTS,
+  CORE_LEXICON_ID,
+  DEFAULT_SPATIAL_LEXICON_ID,
+  DISCRETE_FLOOR_PARAMS,
+  LEXICON_DOCS,
+  LEXICON_IDS,
+  OCCULT_LEXICON_ID,
+  PHYSICAL_LEXICON_ID,
+  SOCIAL_LEXICON_ID,
+  buildLexiconRegistry,
+  compileGraphDoc,
+  compileGraphWithRegistry,
+  type CompiledLexicon,
+  type CompiledLexiconRegistry,
 } from "./lexicon.ts";
 import {
   FLAGSHIP_NOITA_PRESETS,
@@ -49,97 +48,456 @@ import {
   NOITA_PRESETS,
 } from "./noita.ts";
 import { EXTRA_NOITA_PRESETS } from "./noita-catalog.ts";
-import type { PresetEntry, V1GraphDoc } from "./types.ts";
+import { OCCULT_PRESETS } from "./occult.ts";
+import { SOCIAL_PRESETS } from "./social.ts";
+import type {
+  LexiconId,
+  NoitaGroup,
+  NoitaType,
+  PresetDomain,
+  PresetEntry,
+  PresetGroup,
+  PresetKind,
+  V1ChannelDoc,
+  V1ConceptDoc,
+  V1ConversionDoc,
+  V1EndpointDoc,
+  V1ExitKind,
+  V1GraphDoc,
+  V1InstanceDoc,
+  V1LexiconDoc,
+  V1LocalRef,
+  V1MeasureDoc,
+  V1NodeDoc,
+  V1ParamRangeDoc,
+  V1SubgraphDoc,
+} from "./types.ts";
 import {
   CARDS,
   CARD_GROUPS,
   CARD_NAMES,
   compileWand,
   type Card,
+  type CardGroup,
+  type CompileWandOptions,
   type CompileWandResult,
 } from "./wand/compiler.ts";
-import { WANDS, WAND_PRESETS, type ExampleWand } from "./wand/wands.ts";
+import {
+  WANDS,
+  WAND_PRESETS,
+  type ExampleWand,
+  type WandSpec,
+} from "./wand/wands.ts";
 
 /* ========================================================================= */
-/* 1. Canonical OGMR v1.0.0 Fixtures (9)                                     */
+/* 1. Canonical Multi-Domain OGMR v1.0.0 Fixtures (10)                       */
 /* ========================================================================= */
 
-function buildPhasedFixture(): V1GraphDoc {
-  const [wGrav, wDelay] = dyadicBudgetPair(0.3, 1);
-  const [wHeat, wKin] = dyadicWeights([0.55, 0.45], 1);
-  return directGraph(
+function buildFireboltFixture(): V1GraphDoc {
+  const [wBlast, wShards] = dyadicBudgetPair(0.4, 1);
+  const [wBlastHeat, wBlastKin] = dyadicWeights([0.6, 0.4], 1);
+  const [wFragHeat, wFragDmg] = dyadicWeights([0.6, 0.4], 1);
+
+  const carrierBolt = makeSubgraph(
     [
-      makeEntryNode("mana", { name: "in" }),
+      makeEntryNode("in", "mana"),
+      makeLifNode("lif", "mana", 50, 6.0),
       makeConceptNode(
-        "low_g",
+        "proj",
+        "projectile",
+        { speed: 26, gravity: 1.2, bounce: 0, pierce: 0, homing: 0, radius: 0.14 },
         "mana",
-        "modulate",
-        modulateParams({ kind: MOD_KIND.GRAVITY, radius: 3.5, strength: -0.5, upkeepRate: 18 }),
       ),
-      makeConceptNode("timer", "mana", "delay", delayParams({ duration: 1.2, radius: 1.2 })),
-      makeConceptNode("blast_heat", "heat", "emit", emitParams({ radius: 3.6, falloff: 1.1 })),
-      makeConceptNode("blast_kin", "kinetic", "emit", emitParams({ radius: 3.6, falloff: 1.1 })),
+      makeConceptNode("trail", "manifest", undefined, "heat"),
+      makeConceptNode("blast", "area_polygon", { sides: 0, radius: 2.2 }, "mana"),
+      makeConceptNode("hit_heat", "manifest", undefined, "heat"),
+      makeConceptNode("hit_kin", "manifest", undefined, "kinetic"),
     ],
     [
-      { from: "in", to: "low_g", weight: wGrav },
-      { from: "in", to: "timer", weight: wDelay },
-      { from: "timer", to: "blast_heat", exit: "rest", weight: wHeat! },
-      { from: "timer", to: "blast_kin", exit: "rest", weight: wKin! },
+      makeChannel("in", "lif", { weight: 1 }),
+      makeChannel("lif", "proj", { weight: 1 }),
+      makeChannel("proj", "trail", { exit: "flow", weight: dyadicShare(1, 5) }),
+      makeChannel("proj", "blast", { exit: "match", weight: wBlast }),
+      makeChannel("blast", "hit_heat", { exit: "flow", weight: wBlastHeat! }),
+      makeChannel("blast", "hit_kin", { exit: "flow", weight: wBlastKin! }),
     ],
-    { id: "fixture:phased", doc: "Stationary low-gravity anchor followed by delayed heat + kinetic blast" },
+    { id: "fix_firebolt_carrier" },
+  );
+
+  const shardBurst = makeSubgraph(
+    [
+      makeEntryNode("in", "mana"),
+      makeLifNode("shard_lif", "mana", 15, 6.0),
+      makeConceptNode(
+        "fan",
+        "scatter",
+        { count: 6, spreadAngle: 6.28318, forwardDist: 0 },
+        "mana",
+      ),
+      makeConceptNode(
+        "frag",
+        "projectile",
+        { speed: 16, gravity: 1.8, bounce: 0, pierce: 0, homing: 0, radius: 0.08 },
+        "mana",
+      ),
+      makeConceptNode("f_heat", "manifest", undefined, "heat"),
+      makeConceptNode("f_dmg", "manifest", undefined, "damage"),
+    ],
+    [
+      makeChannel("in", "shard_lif", { weight: 1 }),
+      makeChannel("shard_lif", "fan", { weight: 1 }),
+      makeChannel("fan", "frag", { exit: "match", weight: 1 }),
+      makeChannel("frag", "f_heat", { exit: "match", weight: wFragHeat! }),
+      makeChannel("frag", "f_dmg", { exit: "match", weight: wFragDmg! }),
+    ],
+    { id: "fix_firebolt_shards" },
+  );
+
+  return composedGraph(
+    PHYSICAL_LEXICON_ID,
+    { carrier_bolt: carrierBolt, shard_burst: shardBurst },
+    undefined,
+    [
+      { graph: "carrier_bolt", name: "bolt" },
+      { graph: "shard_burst", name: "shards" },
+    ],
+    [
+      makeChannel(instEnd("bolt", "proj"), instEnd("shards", "in"), {
+        exit: "match",
+        weight: wShards,
+      }),
+    ],
+    "fixture:firebolt",
+    "Pulsed firebolt with FLOW heat trail, MATCH impact blast, and 6-way radial scatter shards",
   );
 }
 
-function buildThreeWorldChainFixture(): V1GraphDoc {
-  const [wPhys, wNext] = dyadicBudgetPair(0.3, 1);
-  const physSub = makeBoltSubgraph({
-    subgraphName: "fix_phys",
-    carrierMeasure: "heat",
-    speed: 14,
-    duration: 0.6,
-    gravity: 0.08,
-    endBurst: { effects: [eff("heat", 0.6), eff("radiance", 0.4)], weight: wPhys, radius: 2.0 },
-  });
-  const [wOmen, wRes] = dyadicWeights([0.55, 0.45], 1);
-  const occSub = makeSubgraph(
+function buildPhasedFixture(): V1GraphDoc {
+  const [wLev, wHold] = dyadicBudgetPair(0.35, 1);
+  const [wHeat, wKin] = dyadicWeights([0.55, 0.45], 1);
+  return directGraph(
+    PHYSICAL_LEXICON_ID,
     [
-      makeEntryNode("spirit", { name: "in" }),
+      makeEntryNode("in", "mana"),
+      makeConceptNode("aim", "raycast", { maxRange: 10 }, "mana"),
+      makeEntryNode("focus", "mana"),
+      makeConceptNode("zone_lev", "area_polygon", { sides: 0, radius: 3.5 }, "mana"),
+      makeConceptNode("lev", "levitate", { lift: 18, upkeep: 10 }, "mana"),
+      makeConceptNode("timer", "hold", { duration: 1.2 }, "mana"),
+      makeConceptNode("zone_blast", "area_polygon", { sides: 0, radius: 3.6 }, "mana"),
+      makeConceptNode("blast_heat", "manifest", undefined, "heat"),
+      makeConceptNode("blast_kin", "manifest", undefined, "kinetic"),
+    ],
+    [
+      makeChannel("in", "aim", { weight: 1 }),
+      makeChannel("aim", "focus", { exit: "match", weight: 1 }),
+      makeChannel("aim", "focus", { exit: "rest", weight: 1 }),
+      makeChannel("focus", "zone_lev", { weight: wLev }),
+      makeChannel("zone_lev", "lev", { exit: "flow", weight: 1 }),
+      makeChannel("focus", "timer", { weight: wHold }),
+      makeChannel("timer", "zone_blast", { exit: "rest", weight: 1 }),
+      makeChannel("zone_blast", "blast_heat", { exit: "flow", weight: wHeat! }),
+      makeChannel("zone_blast", "blast_kin", { exit: "flow", weight: wKin! }),
+    ],
+    "fixture:phased",
+    "Raycast-aimed downrange levitation lift paired with a timed hold(1.2s) unsealing into heat and kinetic blast",
+  );
+}
+
+function buildBeamVsBoltFixture(): V1GraphDoc {
+  const [wBolt, wBeam] = dyadicBudgetPair(0.55, 1);
+  return directGraph(
+    PHYSICAL_LEXICON_ID,
+    [
+      makeEntryNode("in", "mana"),
+      makeLifNode("lif", "mana", 40, 6.0),
       makeConceptNode(
-        "rite",
-        "omen",
-        "thread",
-        threadParams({ hops: 2, hopDelay: 0.35, minWeight: 0.2, scopeMode: THREAD_SCOPE.BLOODLINE }),
+        "bolt",
+        "projectile",
+        { speed: 32, gravity: 0.4, bounce: 0, pierce: 0, homing: 0, radius: 0.1 },
+        "mana",
       ),
-      makeConceptNode("o_emit", "omen", "emit", emitParams({ radius: 1.0, shape: SHAPE.POINT })),
-      makeConceptNode("r_emit", "resonance", "emit", emitParams({ radius: 1.0, shape: SHAPE.POINT })),
+      makeConceptNode("bolt_hit", "manifest", undefined, "damage"),
+      makeConceptNode(
+        "beam",
+        "projectile",
+        { speed: 38, gravity: 0, bounce: 0, pierce: 2, homing: 0, radius: 0.16 },
+        "mana",
+      ),
+      makeConceptNode("beam_hit", "manifest", undefined, "heat"),
     ],
     [
-      { from: "in", to: "rite", weight: 1 },
-      { from: "rite", to: "o_emit", exit: "match", weight: wOmen! },
-      { from: "rite", to: "r_emit", exit: "match", weight: wRes! },
+      makeChannel("in", "lif", { weight: wBolt }),
+      makeChannel("lif", "bolt", { weight: 1 }),
+      makeChannel("bolt", "bolt_hit", { exit: "match", weight: 1 }),
+      makeChannel("in", "beam", { weight: wBeam }),
+      makeChannel("beam", "beam_hit", { exit: "match", weight: 1 }),
     ],
-    { id: "fix_occult" },
+    "fixture:beam-vs-bolt",
+    "Side-by-side FlowKind.PULSE (LIF-gated bolt) versus FlowKind.CONTINUOUS (un-gated beam)",
   );
-  const [wRumor, wFear] = dyadicWeights([0.6, 0.4], 1);
-  const socSub = makeSubgraph(
+}
+
+function buildShieldRecoilFixture(): V1GraphDoc {
+  const [wShield, wWatch] = dyadicBudgetPair(0.6, 1);
+  const [wLaunch, wRepel] = dyadicWeights([0.55, 0.45], 1);
+  return directGraph(
+    PHYSICAL_LEXICON_ID,
     [
-      makeEntryNode("rumor", { name: "in" }),
-      makeConceptNode("s_rumor", "rumor", "emit", emitParams({ radius: 2.2 })),
-      makeConceptNode("s_fear", "fear", "emit", emitParams({ radius: 2.2 })),
+      makeEntryNode("in", "mana"),
+      makeConceptNode("caster", "bind_caster", undefined, "mana"),
+      makeConceptNode("dome", "area_polygon", { sides: 0, radius: 3.0 }, "mana"),
+      makeConceptNode("shield", "barrier", { strength: 70, upkeep: 10 }, "mana"),
+      makeConceptNode("watch", "sense_motion", { minSpeed: 1.0, timeout: 5 }, "mana"),
+      makeConceptNode("cone", "area_cone", { angle: 1.1, range: 5.5 }, "mana"),
+      makeConceptNode("kick", "launch", { impulseScale: 12 }, "kinetic"),
+      makeConceptNode("push", "repel", { strength: 30, upkeep: 8 }, "kinetic"),
+      makeConceptNode("glow", "manifest", undefined, "radiance"),
     ],
     [
-      { from: "in", to: "s_rumor", weight: wRumor! },
-      { from: "in", to: "s_fear", weight: wFear! },
+      makeChannel("in", "caster", { weight: 1 }),
+      makeChannel("caster", "dome", { exit: "flow", weight: 1 }),
+      makeChannel("dome", "shield", { exit: "flow", weight: wShield }),
+      makeChannel("dome", "watch", { exit: "flow", weight: wWatch }),
+      makeChannel("watch", "cone", { exit: "match", weight: 1 }),
+      makeChannel("cone", "kick", { exit: "flow", weight: wLaunch! }),
+      makeChannel("cone", "push", { exit: "flow", weight: wRepel! }),
+      makeChannel("watch", "glow", { exit: "rest", weight: 1 }),
     ],
-    { id: "fix_social" },
+    "fixture:shield-recoil",
+    "Caster-bound barrier dome paired with motion-triggered forward kinetic recoil cone",
   );
-  return chainSubgraphs(
+}
+
+function buildAlchemyTransmuteFixture(): V1GraphDoc {
+  const [wPrep, wIgnite] = dyadicBudgetPair(0.55, 1);
+  const [wTrans, wCoat] = dyadicWeights([0.6, 0.4], 1);
+  const [wCat, wFlame] = dyadicWeights([0.55, 0.45], 1);
+  return directGraph(
+    ALCHEMY_LEXICON_ID,
     [
-      { subgraphName: "fix_phys", subgraph: physSub, instanceName: "physical", exit: "rest", weight: wNext },
-      { subgraphName: "fix_occult", subgraph: occSub, instanceName: "occult", exitNode: "rite", exit: "rest", weight: 1 },
-      { subgraphName: "fix_social", subgraph: socSub, instanceName: "social" },
+      makeEntryNode("in", "mana"),
+      makeConceptNode("aim", "raycast", { maxRange: 9 }, "mana"),
+      makeEntryNode("focus", "mana"),
+      makeConceptNode("prep_zone", "area_polygon", { sides: 0, radius: 3.2 }, "mana"),
+      makeConceptNode("to_oil", "transmute", undefined, "oil"),
+      makeConceptNode("coat_oil", "imbue", { duration: 8 }, "oil"),
+      makeConceptNode("fuse", "hold", { duration: 0.8 }, "mana"),
+      makeConceptNode("cat_zone", "area_polygon", { sides: 0, radius: 3.4 }, "mana"),
+      makeConceptNode("ignite", "catalyze", { boost: 3.5 }, "heat"),
+      makeConceptNode("flame", "manifest", undefined, "heat"),
     ],
-    { id: "fixture:three-world-chain", doc: "3-domain APSP chain: physical -> occult -> social" },
+    [
+      makeChannel("in", "aim", { weight: 1 }),
+      makeChannel("aim", "focus", { exit: "match", weight: 1 }),
+      makeChannel("aim", "focus", { exit: "rest", weight: 1 }),
+      makeChannel("focus", "prep_zone", { weight: wPrep }),
+      makeChannel("prep_zone", "to_oil", { exit: "flow", weight: wTrans! }),
+      makeChannel("prep_zone", "coat_oil", { exit: "flow", weight: wCoat! }),
+      makeChannel("focus", "fuse", { weight: wIgnite }),
+      makeChannel("fuse", "cat_zone", { exit: "rest", weight: 1 }),
+      makeChannel("cat_zone", "ignite", { exit: "flow", weight: wCat! }),
+      makeChannel("cat_zone", "flame", { exit: "flow", weight: wFlame! }),
+    ],
+    "fixture:alchemy-transmute",
+    "Raycast-aimed two-stage alchemical transmutation to oil followed by delayed downrange thermal catalysis",
+  );
+}
+
+function buildPolygonSealFixture(): V1GraphDoc {
+  const [wAnchor, wBarrier, wRad] = dyadicWeights([0.4, 0.35, 0.25], 1);
+  return directGraph(
+    PHYSICAL_LEXICON_ID,
+    [
+      makeEntryNode("in", "mana"),
+      makeConceptNode("hex", "area_polygon", { sides: 6, radius: 3.4 }, "mana"),
+      makeConceptNode("pin", "anchor", { strength: 40, upkeep: 10 }, "stone"),
+      makeConceptNode("ward", "barrier", { strength: 60, upkeep: 10 }, "stone"),
+      makeConceptNode("glyph", "manifest", undefined, "radiance"),
+    ],
+    [
+      makeChannel("in", "hex", { weight: 1 }),
+      makeChannel("hex", "pin", { exit: "flow", weight: wAnchor! }),
+      makeChannel("hex", "ward", { exit: "flow", weight: wBarrier! }),
+      makeChannel("hex", "glyph", { exit: "flow", weight: wRad! }),
+    ],
+    "fixture:polygon-seal",
+    "Regular 6-sided polygon seal combining stone anchoring, barrier defense, and radiant ward glow",
+  );
+}
+
+function buildScatterBarrageFixture(): V1GraphDoc {
+  const [wKin, wDmg] = dyadicWeights([0.5, 0.5], 1);
+  return directGraph(
+    PHYSICAL_LEXICON_ID,
+    [
+      makeEntryNode("in", "mana"),
+      makeLifNode("lif", "mana", 60, 6.0),
+      makeConceptNode(
+        "fan",
+        "scatter",
+        { count: 5, spreadAngle: 1.2, forwardDist: 0 },
+        "mana",
+      ),
+      makeConceptNode(
+        "proj",
+        "projectile",
+        { speed: 34, gravity: 0.6, bounce: 1, pierce: 0, homing: 0, radius: 0.1 },
+        "mana",
+      ),
+      makeConceptNode("hit_kin", "manifest", undefined, "kinetic"),
+      makeConceptNode("hit_dmg", "manifest", undefined, "damage"),
+    ],
+    [
+      makeChannel("in", "lif", { weight: 1 }),
+      makeChannel("lif", "fan", { weight: 1 }),
+      makeChannel("fan", "proj", { exit: "match", weight: 1 }),
+      makeChannel("proj", "hit_kin", { exit: "match", weight: wKin! }),
+      makeChannel("proj", "hit_dmg", { exit: "match", weight: wDmg! }),
+    ],
+    "fixture:scatter-barrage",
+    "LIF-pulsed 5-ray scatter fan launching bouncing kinetic-damage projectiles",
+  );
+}
+
+function buildNestedSubgraphsFixture(): V1GraphDoc {
+  const [wCat, wFlame] = dyadicWeights([0.55, 0.45], 1);
+  const [wCoat, wCore] = dyadicBudgetPair(0.35, 1);
+  const [wPayA, wPayB] = dyadicBudgetPair(0.5, 1);
+
+  const catalystCore = makeSubgraph(
+    [
+      makeEntryNode("in", "mana"),
+      makeConceptNode("zone", "area_polygon", { sides: 0, radius: 2.4 }, "mana"),
+      makeConceptNode("cat", "catalyze", { boost: 3.0 }, "heat"),
+      makeConceptNode("flame", "manifest", undefined, "heat"),
+    ],
+    [
+      makeChannel("in", "zone", { weight: 1 }),
+      makeChannel("zone", "cat", { exit: "flow", weight: wCat! }),
+      makeChannel("zone", "flame", { exit: "flow", weight: wFlame! }),
+    ],
+    { id: "catalyst_core" },
+  );
+
+  const warhead = makeSubgraph(
+    [
+      makeEntryNode("in", "mana"),
+      makeConceptNode("oil_coat", "imbue", { duration: 6 }, "oil"),
+    ],
+    [
+      makeChannel("in", "oil_coat", { weight: wCoat }),
+      makeChannel("in", instEnd("core", "in"), { weight: wCore }),
+    ],
+    {
+      id: "warhead",
+      subgraphs: { catalyst_core: catalystCore },
+      instances: [{ graph: "catalyst_core", name: "core" }],
+    },
+  );
+
+  const launcher = makeSubgraph(
+    [
+      makeEntryNode("in", "mana"),
+      makeLifNode("lif", "mana", 40, 6.0),
+      makeConceptNode(
+        "bolt",
+        "projectile",
+        { speed: 28, gravity: 0.8, bounce: 0, pierce: 0, homing: 0, radius: 0.14 },
+        "mana",
+      ),
+    ],
+    [
+      makeChannel("in", "lif", { weight: 1 }),
+      makeChannel("lif", "bolt", { weight: 1 }),
+    ],
+    { id: "launcher" },
+  );
+
+  return composedGraph(
+    ALCHEMY_LEXICON_ID,
+    { launcher, warhead },
+    undefined,
+    [
+      { graph: "launcher", name: "launch" },
+      { graph: "warhead", name: "payload_a" },
+      { graph: "warhead", name: "payload_b" },
+    ],
+    [
+      makeChannel(instEnd("launch", "bolt"), instEnd("payload_a", "in"), {
+        exit: "match",
+        weight: wPayA,
+      }),
+      makeChannel(instEnd("launch", "bolt"), instEnd("payload_b", "in"), {
+        exit: "match",
+        weight: wPayB,
+      }),
+    ],
+    "fixture:nested-subgraphs",
+    "Recursive 2-level nested subgraphs reusing a shared oil-catalyst warhead across twin instances",
+  );
+}
+
+function buildSocialRumorDebateFixture(): V1GraphDoc {
+  const [wRumor, wDebate] = dyadicBudgetPair(0.55, 1);
+  return directGraph(
+    SOCIAL_LEXICON_ID,
+    [
+      makeEntryNode("in", "attention"),
+      makeConceptNode(
+        "spread",
+        "propagate",
+        { maxHops: 4, minTrust: 0.2, hopDelay: 0.35 },
+        "rumor",
+      ),
+      makeConceptNode("expose", "leak", { virality: 2.2 }, "scandal"),
+      makeConceptNode("murmur", "express", undefined, "rumor"),
+      makeConceptNode("bloc", "scope_faction", undefined, "reputation"),
+      makeConceptNode("floor", "debate", { pressure: 18 }, "legitimacy"),
+    ],
+    [
+      makeChannel("in", "spread", { weight: wRumor }),
+      makeChannel("spread", "expose", { exit: "match", weight: 1 }),
+      makeChannel("spread", "murmur", { exit: "rest", weight: 1 }),
+      makeChannel("in", "bloc", { weight: wDebate }),
+      makeChannel("bloc", "floor", { exit: "flow", weight: 1 }),
+    ],
+    "fixture:social-rumor-debate",
+    "0D civic graph splitting public attention between multi-hop rumor scandal leaks and faction debate",
+  );
+}
+
+function buildOccultBloodlineWardFixture(): V1GraphDoc {
+  const [wLine, wSanctum] = dyadicBudgetPair(0.55, 1);
+  const [wWard, wCons] = dyadicWeights([0.6, 0.4], 1);
+  return directGraph(
+    OCCULT_LEXICON_ID,
+    [
+      makeEntryNode("in", "vitality"),
+      makeConceptNode(
+        "walk",
+        "walk_bloodline",
+        { maxHops: 4, hopDelay: 0.35 },
+        "blood",
+      ),
+      makeConceptNode("scry", "divine_tie", { timeout: 0 }, "blood"),
+      makeConceptNode("curse", "channel", undefined, "hex"),
+      makeConceptNode("echo", "channel", undefined, "resonance"),
+      makeConceptNode("hall", "scope_sanctum", undefined, "spirit"),
+      makeConceptNode("aegis", "ward", { strength: 55, upkeep: 10 }, "faith"),
+      makeConceptNode("altar", "consecrate", { strength: 2.0, upkeep: 8 }, "faith"),
+    ],
+    [
+      makeChannel("in", "walk", { weight: wLine }),
+      makeChannel("walk", "scry", { exit: "match", weight: 1 }),
+      makeChannel("scry", "curse", { exit: "match", weight: 1 }),
+      makeChannel("scry", "echo", { exit: "rest", weight: 1 }),
+      makeChannel("in", "hall", { weight: wSanctum }),
+      makeChannel("hall", "aegis", { exit: "flow", weight: wWard! }),
+      makeChannel("hall", "altar", { exit: "flow", weight: wCons! }),
+    ],
+    "fixture:occult-bloodline-ward",
+    "0D occult rite traversing bloodline ties to hex while simultaneously warding and consecrating the sanctum",
   );
 }
 
@@ -147,211 +505,224 @@ export const V1_FIXTURE_PRESETS: readonly PresetEntry[] = [
   {
     id: "fixture:firebolt",
     kind: "fixture",
-    title: "firebolt",
-    what: "hot bolt: continuous FLOW heat trail, contact explosion, and 12 radial fragments",
+    title: "Firebolt (Physical)",
+    what: "Pulsed firebolt with FLOW heat trail, MATCH impact disk, and 6-way radial scatter shards",
     domain: "spatial",
     group: "fixture",
-    graph: () =>
-      makeRelayGraph({
-        id: "fixture:firebolt",
-        triggerOn: "contact",
-        carrierHitWeight: 0.3,
-        carrier: {
-          carrierMeasure: "heat",
-          speed: 22,
-          duration: 1.8,
-          gravity: 0.25,
-          radius: 0.14,
-          upkeepRate: 12,
-          trail: { effects: [eff("heat", 1)], weight: 0.25, radius: 0.8 },
-          effects: [eff("heat", 0.6), eff("kinetic", 0.4)],
-          burstRadius: 2.0,
-        },
-        payload: {
-          carrierMeasure: "heat",
-          speed: 14,
-          duration: 0.5,
-          count: 12,
-          spread: Math.PI,
-          gravity: 0.3,
-          radius: 0.06,
-          effects: [eff("heat", 0.55), harmEff(0.25), eff("kinetic", 0.2)],
-          burstRadius: 1.1,
-        },
-      }),
-  },
-  {
-    id: "fixture:ward",
-    kind: "fixture",
-    title: "ward",
-    what: "sense-triggered proximity ward around the caster",
-    domain: "spatial",
-    group: "fixture",
-    graph: () =>
-      makeTargetSenseGraph({
-        id: "fixture:ward",
-        sensorKind: SENSOR_KIND.PROXIMITY,
-        radius: 3.2,
-        threshold: 1,
-        holdMode: 1,
-        critEffects: [eff("kinetic", 0.6), harmEff(0.4)],
-        critRadius: 3.6,
-      }),
+    lexicon: PHYSICAL_LEXICON_ID,
+    graph: buildFireboltFixture,
   },
   {
     id: "fixture:phased",
     kind: "fixture",
-    title: "phased",
-    what: "stationary anchor: low gravity, then delayed heat & kinetic blast",
+    title: "Phased Levitation Seal",
+    what: "Raycast(10)-aimed downrange levitation anchor paired with timed hold(1.2s) unsealing into heat and kinetic blast",
     domain: "spatial",
     group: "fixture",
+    lexicon: PHYSICAL_LEXICON_ID,
     graph: buildPhasedFixture,
   },
   {
-    id: "fixture:converge",
+    id: "fixture:beam-vs-bolt",
     kind: "fixture",
-    title: "converge",
-    what: "two bolts converging via a leaky LIF coincidence gate",
+    title: "Beam vs Bolt Duality",
+    what: "Direct comparison of FlowKind.PULSE (LIF-gated bolt) and FlowKind.CONTINUOUS (un-gated beam)",
     domain: "spatial",
     group: "fixture",
-    graph: () =>
-      makeCoincidenceGraph({
-        id: "fixture:converge",
-        sources: [
-          { name: "bolt_a", measure: "heat", carrier: { kind: "projectile", speed: 12, duration: 0.9, gravity: 0, homing: 3, yaw: 0.5 } },
-          { name: "bolt_b", measure: "kinetic", carrier: { kind: "projectile", speed: 12, duration: 0.9, gravity: 0, homing: 3, yaw: -0.5 } },
-        ],
-        gateMeasure: "mana",
-        threshold: 40,
-        leak: 0.45,
-        effects: [eff("kinetic", 0.55), eff("heat", 0.45)],
-        burstRadius: 3.2,
-      }),
+    lexicon: PHYSICAL_LEXICON_ID,
+    budget: 300,
+    graph: buildBeamVsBoltFixture,
   },
   {
-    id: "fixture:frost-nova",
+    id: "fixture:shield-recoil",
     kind: "fixture",
-    title: "frost-nova",
-    what: "wide frost AoE nova chilling everything in range",
+    title: "Shield & Motion Recoil",
+    what: "Caster-bound barrier dome paired with motion-triggered forward kinetic launch and repulsion cone",
     domain: "spatial",
     group: "fixture",
-    graph: () =>
-      makeCircleGraph({
-        id: "fixture:frost-nova",
-        entryMeasure: "frost",
-        effects: [eff("frost", 0.8), eff("kinetic", 0.2)],
-        radius: 4.2,
-        upkeepRate: 0,
-        falloff: 0.6,
-      }),
+    lexicon: PHYSICAL_LEXICON_ID,
+    graph: buildShieldRecoilFixture,
   },
   {
-    id: "fixture:voxel-blast",
+    id: "fixture:alchemy-transmute",
     kind: "fixture",
-    title: "voxel-blast",
-    what: "structural rubble-breaking cohesion and kinetic blast",
+    title: "Alchemical Oil Catalysis",
+    what: "Raycast(9)-aimed matter transmutation and oil coating followed by delayed thermal catalysis in ogmr.alchemy.v1",
     domain: "spatial",
     group: "fixture",
-    graph: () =>
-      makeExplosionGraph({
-        id: "fixture:voxel-blast",
-        effects: [harmEff(0.7), eff("kinetic", 0.3)],
-        radius: 3.2,
-        falloff: 1.0,
-      }),
+    lexicon: ALCHEMY_LEXICON_ID,
+    graph: buildAlchemyTransmuteFixture,
   },
   {
-    id: "fixture:rumor-wave",
+    id: "fixture:polygon-seal",
     kind: "fixture",
-    title: "rumor-wave",
-    what: "0D social rumor wave propagating across trust edges",
+    title: "Hexagonal Polygon Seal",
+    what: "6-sided regular area_polygon binding stone anchoring, barrier defense, and radiant ward glow",
+    domain: "spatial",
+    group: "fixture",
+    lexicon: PHYSICAL_LEXICON_ID,
+    graph: buildPolygonSealFixture,
+  },
+  {
+    id: "fixture:scatter-barrage",
+    kind: "fixture",
+    title: "Scatter Fan Barrage",
+    what: "LIF-pulsed 5-ray scatter fan launching bouncing kinetic-damage projectiles",
+    domain: "spatial",
+    group: "fixture",
+    lexicon: PHYSICAL_LEXICON_ID,
+    graph: buildScatterBarrageFixture,
+  },
+  {
+    id: "fixture:nested-subgraphs",
+    kind: "fixture",
+    title: "Nested Subgraphs Warhead",
+    what: "Recursive 2-level nested subgraphs reusing a shared oil-catalyst warhead across twin instances",
+    domain: "spatial",
+    group: "fixture",
+    lexicon: ALCHEMY_LEXICON_ID,
+    graph: buildNestedSubgraphsFixture,
+  },
+  {
+    id: "fixture:social-rumor-debate",
+    kind: "fixture",
+    title: "Social Rumor & Debate (0D)",
+    what: "0D civic graph propagating rumors into scandal leaks alongside a faction legitimacy debate",
     domain: "social",
     group: "fixture",
+    lexicon: SOCIAL_LEXICON_ID,
     preset: "tavern",
-    graph: () =>
-      makeSocialGraph({
-        id: "fixture:rumor-wave",
-        hops: 4,
-        hopDelay: 0.45,
-        minWeight: 0.25,
-        echo: 0.35,
-      }),
+    graph: buildSocialRumorDebateFixture,
   },
   {
-    id: "fixture:bloodline-hex",
+    id: "fixture:occult-bloodline-ward",
     kind: "fixture",
-    title: "bloodline-hex",
-    what: "0D occult bloodline hex propagating across sympathetic ties",
+    title: "Occult Bloodline & Ward (0D)",
+    what: "0D occult rite walking bloodline ties to divined hex targets while consecrating a faith ward",
     domain: "occult",
     group: "fixture",
+    lexicon: OCCULT_LEXICON_ID,
     preset: "chalice",
-    graph: () =>
-      makeOccultGraph({
-        id: "fixture:bloodline-hex",
-        hops: 4,
-        hopDelay: 0.4,
-        minWeight: 0.2,
-        stealth: 0.55,
-      }),
-  },
-  {
-    id: "fixture:three-world-chain",
-    kind: "fixture",
-    title: "three-world-chain",
-    what: "3-domain native APSP chain (physical -> occult -> social)",
-    domain: "cross",
-    group: "fixture",
-    graph: buildThreeWorldChainFixture,
+    graph: buildOccultBloodlineWardFixture,
   },
 ];
 
 /* ========================================================================= */
-/* 2. Unified Preset Catalogue, Lookup Map & Counts Summary                  */
+/* 2. Unified Preset Catalogue, Deduplication, Lookup Map & Counts           */
 /* ========================================================================= */
 
-export const ALL_PRESETS: readonly PresetEntry[] = [
-  ...NOITA_PRESETS,
-  ...GALLERY_PRESETS,
-  ...COMPOSED_PRESETS,
-  ...WAND_PRESETS,
-  ...V1_FIXTURE_PRESETS,
-];
+function mergeUniquePresets(
+  ...slices: readonly (readonly PresetEntry[])[]
+): readonly PresetEntry[] {
+  const seen = new Set<string>();
+  const merged: PresetEntry[] = [];
+  for (const slice of slices) {
+    for (const entry of slice) {
+      if (seen.has(entry.id)) continue;
+      seen.add(entry.id);
+      merged.push(entry);
+    }
+  }
+  return merged;
+}
+
+export const ALL_PRESETS: readonly PresetEntry[] = mergeUniquePresets(
+  NOITA_PRESETS,
+  EXTRA_NOITA_PRESETS,
+  GALLERY_PRESETS,
+  COMPOSED_PRESETS,
+  SOCIAL_PRESETS,
+  OCCULT_PRESETS,
+  WAND_PRESETS,
+  V1_FIXTURE_PRESETS,
+);
 
 export const PRESET_BY_ID: ReadonlyMap<string, PresetEntry> = new Map(
   ALL_PRESETS.map((entry) => [entry.id, entry] as const),
 );
 
+if (PRESET_BY_ID.size !== ALL_PRESETS.length) {
+  throw new Error(
+    `Duplicate preset ID detected: ALL_PRESETS=${ALL_PRESETS.length}, unique=${PRESET_BY_ID.size}`,
+  );
+}
+
 export const PRESET_COUNTS = {
   total: ALL_PRESETS.length,
   noita: NOITA_PRESETS.length,
-  noitaFlagship: FLAGSHIP_NOITA_PRESETS.length,
-  noitaGodWands: GOD_WAND_PRESETS.length,
-  noitaCatalog: EXTRA_NOITA_PRESETS.length,
+  flagshipNoita: FLAGSHIP_NOITA_PRESETS.length,
+  godWands: GOD_WAND_PRESETS.length,
+  extraNoita: EXTRA_NOITA_PRESETS.length,
   gallery: GALLERY_PRESETS.length,
-  galleryV1: GALLERY_PRESETS.filter((g) => g.group === "spatial-v1").length,
   composed: COMPOSED_PRESETS.length,
-  composedV1: COMPOSED_PRESETS.filter((c) => c.featured === true).length,
+  social: SOCIAL_PRESETS.length,
+  occult: OCCULT_PRESETS.length,
   wands: WAND_PRESETS.length,
   fixtures: V1_FIXTURE_PRESETS.length,
   cards: CARD_NAMES.length,
 } as const;
 
+/* ========================================================================= */
+/* 3. Re-Exports                                                             */
+/* ========================================================================= */
+
 export {
+  ALCHEMY_LEXICON_ID,
   CARDS,
   CARD_GROUPS,
   CARD_NAMES,
   COMPOSED_PRESETS,
+  CONCEPT_DEFAULTS,
+  CORE_LEXICON_ID,
+  DEFAULT_SPATIAL_LEXICON_ID,
+  DISCRETE_FLOOR_PARAMS,
   EXTRA_NOITA_PRESETS,
   FLAGSHIP_NOITA_PRESETS,
   GALLERY_PRESETS,
   GOD_WAND_PRESETS,
+  LEXICON_DOCS,
+  LEXICON_IDS,
   NOITA_PRESETS,
+  OCCULT_LEXICON_ID,
+  OCCULT_PRESETS,
+  PHYSICAL_LEXICON_ID,
+  SOCIAL_LEXICON_ID,
+  SOCIAL_PRESETS,
   WANDS,
   WAND_PRESETS,
+  buildLexiconRegistry,
+  compileGraphDoc,
+  compileGraphWithRegistry,
   compileWand,
   type Card,
+  type CardGroup,
+  type CompileWandOptions,
   type CompileWandResult,
+  type CompiledLexicon,
+  type CompiledLexiconRegistry,
   type ExampleWand,
+  type WandSpec,
 };
-export { SANDBOX_LEXICON_NAME, buildSandboxLexicon, compileGraphDoc } from "./lexicon.ts";
-export type { PresetEntry, V1GraphDoc, V1SubgraphDoc } from "./types.ts";
+
+export type {
+  LexiconId,
+  NoitaGroup,
+  NoitaType,
+  PresetDomain,
+  PresetEntry,
+  PresetGroup,
+  PresetKind,
+  V1ChannelDoc,
+  V1ConceptDoc,
+  V1ConversionDoc,
+  V1EndpointDoc,
+  V1ExitKind,
+  V1GraphDoc,
+  V1InstanceDoc,
+  V1LexiconDoc,
+  V1LocalRef,
+  V1MeasureDoc,
+  V1NodeDoc,
+  V1ParamRangeDoc,
+  V1SubgraphDoc,
+};

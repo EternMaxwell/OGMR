@@ -14,9 +14,7 @@
     "test:node": "node --expose-gc --test ../../bindings/node/test/binding.test.ts",
     "audit:studio": "node viz/studio-audit.ts",
     "audit:examples": "node presets/audit.ts",
-    "viz": "node viz/server.ts",
-    "verify": "pwsh -NoProfile -File ../../scripts/verify_release_gates.ps1",
-    "verify:full": "pwsh -NoProfile -File ../../scripts/verify_release_gates.ps1 -Full"
+    "viz": "node viz/server.ts"
   },
   "devDependencies": {
     "@dimforge/rapier3d-compat": "0.21.0",

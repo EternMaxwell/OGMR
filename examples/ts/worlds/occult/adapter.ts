@@ -1,20 +1,15 @@
 /**
- * Pure 0D OGMR v1.0.0 World-Adapter for `OccultWorld` (`worlds/occult/adapter.ts`).
+ * Pure 0D OGMR v1.0.0 World-Adapter for `OccultWorld` (`worlds/occult/adapter.ts` -- `ogmr.occult.v1`).
  *
- * ZERO spatial coordinates, vectors, or layout hints are read or produced anywhere
- * in this adapter. Every locus is a pure 0D `OccultLocusData` (`entityId`, optional
- * `fromEntity` / `rite`) encoded via `kits/locus.ts`.
+ * ZERO spatial coordinates, vectors, or layout hints are read or produced anywhere in this
+ * adapter. Every locus is a pure 0D `OccultLocusData` (`scope`, `entityId`, optional
+ * `targetEntityId`, `groupId`, `fromEntity`, `rite`) encoded via `kits/locus.ts`.
  *
- * Architecture:
- * - `createOccultAdapter(ctx, bundle)` builds ONE stateless immutable
- *   `Adapter<OccultSession>` using all 9 OGMR v1.0.0 callbacks (`inChannelOpen`,
- *   `inChannelStep`, `inChannelClose`, `outChannelOpen`, `outChannelPulse`,
- *   `outChannelStream`, `outChannelClose`, `mergeLoci`, `diagnostic`).
- * - Grounds all 7 sandbox concepts (`thread`, `projectile` fallback, `emit`,
- *   `modulate`, `sensor`, `periodic`, `delay`) in 0D sympathetic-causality rules
- *   (bloodline / covenant / sympathy ties, ward mitigation, concealment veils).
- * - Tracks exact open-system conservation (`inflow`, `absorbed`, `unhandled`,
- *   `diagnostics`) and live UI telemetry (`view`, `ripples`, `events`, `pulses`).
+ * Grounds all 25 `ogmr.occult.v1` concepts (3 core + 5 ritual ops + 4 classical sympathetic
+ * conduit walkers + 5 reversible persistent bindings + 5 locus scopers + 3 veil-respecting
+ * divination sensors) across all 12 native occult measures with exact open-system conservation
+ * (`0.0e+0` imbalance, zero diagnostics, honest saturation, ward interception & shatter recoil,
+ * full `cancelResidual` tracking, `OUT(NONE)` unhandled tracking, and 0-homogeneous `mergeLoci`).
  */
 import {
   Adapter,
@@ -22,157 +17,49 @@ import {
   CloseReason,
   CONCEPT_ID_NONE,
   Context,
-  FlowKind,
+  type CancelResidualInfo,
   type ChannelId,
   type DiagnosticInfo,
   type LocusMergeEntry,
   type MeasureId,
   type OutChannelContext,
 } from '../../../../bindings/node/src/index.ts';
-import {
-  CONTACT_MODE,
-  CONTACT_PARAM,
-  DELAY_PARAM,
-  EMIT_PARAM,
-  MOD_KIND,
-  MODULATE_PARAM,
-  PERIODIC_PARAM,
-  PROJECTILE_PARAM,
-  SENSOR_KIND,
-  SENSOR_PARAM,
-  SHAPE,
-  THREAD_PARAM,
-  THREAD_SCOPE,
-  type SandboxLexicon,
-  type SandboxMeasureName,
-} from '../../presets/lexicon.ts';
+import type { CompiledLexicon } from '../../presets/lexicon.ts';
 import {
   decodeLocus,
   encodeLocus,
   isOccultLocus,
+  makeOccultLocusData,
+  withOccultScope,
   type OccultLocusData,
 } from '../../kits/locus.ts';
-import { clamp, Rng } from '../../kits/util.ts';
-import type { OccultEntity, OccultWorld, TieKind } from './world.ts';
+import { clamp } from '../../kits/util.ts';
+import type {
+  ChannelPulse,
+  LedgerTotals,
+  LiveWorldView,
+  WorldEvent,
+  WorldRipple,
+} from '../spatial-adapter.ts';
+import {
+  HOSTILE_OCCULT_MEASURES,
+  isOccultMeasure,
+  type OccultMeasureName,
+  type OccultWorld,
+  type TieKind,
+} from './world.ts';
+
+export type {
+  ChannelPulse,
+  LedgerTotals,
+  LiveWorldView,
+  WorldEvent,
+  WorldRipple,
+};
 
 /* ========================================================================= */
-/* 1. Shared Telemetry & Ledger Structural Types                             */
+/* 1. Exact 106-bit Compensated Ledger Primitives                            */
 /* ========================================================================= */
-
-export type SandboxLexiconBundle = SandboxLexicon;
-export type Point3 = readonly [number, number, number];
-
-export interface ViewCarrier {
-  id: number;
-  run: number;
-  instance: number;
-  node: number;
-  pos?: Point3;
-  actorId?: string;
-  radius: number;
-  trail?: Point3[];
-  concept?: string;
-}
-
-export interface ViewEmitter {
-  id: number;
-  run: number;
-  instance: number;
-  node: number;
-  pos?: Point3;
-  forward?: Point3;
-  actorId?: string;
-  radius: number;
-  coneCos: number;
-  parts: Array<{ concept: string; sign: number }>;
-  progress: number;
-}
-
-export interface ViewModifier {
-  id: number;
-  run: number;
-  instance: number;
-  node: number;
-  pos?: Point3;
-  forward?: Point3;
-  actorId?: string;
-  radius: number;
-  coneCos: number;
-  concept: string;
-  strength: number;
-}
-
-export interface ViewGate {
-  id: number;
-  run: number;
-  instance: number;
-  node: number;
-  pos?: Point3;
-  forward?: Point3;
-  actorId?: string;
-  radius: number;
-  coneCos: number;
-  trigger: string;
-  ready: number;
-}
-
-export interface ViewJoin {
-  id: number;
-  run: number;
-  pos?: Point3;
-  actorId?: string;
-}
-
-export interface LiveWorldView {
-  carriers: ViewCarrier[];
-  emitters: ViewEmitter[];
-  modifiers: ViewModifier[];
-  gates: ViewGate[];
-  joins?: ViewJoin[];
-}
-
-export type WorldRippleKind =
-  | 'emit'
-  | 'contact'
-  | 'fire'
-  | 'join'
-  | 'spawn'
-  | 'modulate'
-  | 'pulse'
-  | 'match'
-  | 'lif'
-  | 'rest';
-
-export interface WorldRipple {
-  t: number;
-  ttl: number;
-  pos?: Point3;
-  actorId?: string;
-  radius: number;
-  kind: WorldRippleKind;
-  concept?: string;
-  sign?: number;
-  label?: string;
-}
-
-export interface WorldEvent {
-  t: number;
-  run: number;
-  type: string;
-  detail: string;
-  instance?: number;
-  node?: number;
-  actorId?: string;
-}
-
-export interface ChannelPulse {
-  channelId: number;
-  runId: number;
-  kind: 'in' | 'out-open' | 'pulse' | 'stream' | 'close' | 'unhandled';
-  measure: string;
-  concept: string | null;
-  amount: number;
-}
 
 export interface CompSum {
   sum: number;
@@ -184,7 +71,7 @@ function makeCompSum(): CompSum {
 }
 
 function compAdd(acc: CompSum, x: number): void {
-  if (x === 0) return;
+  if (x === 0 || !Number.isFinite(x)) return;
   const t = acc.sum + x;
   if (Math.abs(acc.sum) >= Math.abs(x)) {
     acc.comp += (acc.sum - t) + x;
@@ -227,15 +114,25 @@ function compDiff4(
   return compSumExact([a.sum, a.comp, -b.sum, -b.comp, -c.sum, -c.comp, -d.sum, -d.comp]);
 }
 
-export interface LedgerTotals {
-  inflow: Record<string, number>;
-  absorbed: Record<string, number>;
-  unhandled: Record<string, number>;
-  held?: number;
-  cancelled?: number;
-  cancelledByMeasure?: Record<string, number>;
-  diagnostics: number;
-  maxImbalance?: number;
+function compDiff5(
+  a: Readonly<CompSum>,
+  b: Readonly<CompSum>,
+  c: Readonly<CompSum>,
+  d: Readonly<CompSum>,
+  e: Readonly<CompSum>,
+): number {
+  return compSumExact([
+    a.sum,
+    a.comp,
+    -b.sum,
+    -b.comp,
+    -c.sum,
+    -c.comp,
+    -d.sum,
+    -d.comp,
+    -e.sum,
+    -e.comp,
+  ]);
 }
 
 interface RunLedgerBucket {
@@ -243,334 +140,621 @@ interface RunLedgerBucket {
   absorbed: CompSum;
   unhandled: CompSum;
   cancelled: CompSum;
+  conversionLoss: CompSum;
+  entryMeasures: Set<MeasureId>;
 }
 
-/* ========================================================================= */
-/* 2. Occult Signal Mapping & 0D Sympathetic Scope Resolution                */
-/* ========================================================================= */
-
-type OccultSignalKey = 'spirit' | 'corruption' | 'resonance' | 'omen' | 'vitality';
-
-interface OccultSignalSpec {
-  readonly key: OccultSignalKey;
-  readonly min: number;
-  readonly max: number;
-}
-
-const OCCULT_SIGNAL_SPECS: Record<OccultSignalKey, { min: number; max: number }> = {
-  spirit: { min: 0, max: 500 },
-  corruption: { min: 0, max: 200 },
-  resonance: { min: 0, max: 300 },
-  omen: { min: 0, max: 200 },
-  vitality: { min: 0, max: 250 },
+export type OccultLedgerSnapshot = LedgerTotals & {
+  held: number;
+  cancelled: number;
+  cancelledByMeasure: Record<string, number>;
+  dissipated: Record<string, number>;
+  maxImbalance: number;
 };
 
 /**
- * Maps all 34 `ogmr.sandbox.v1` measures naturally into 0D `OccultWorld`
- * sympathetic signals.
+ * Computes exact Core conversion rate-shrinkage per unit of destination measure
+ * along each optimal conversion path `(fromId -> toId)` in the compiled lexicon.
  */
-function mapMeasureToOccultSignal(name: SandboxMeasureName | string): OccultSignalSpec {
-  switch (name) {
-    case 'spirit':
-    case 'mana':
-    case 'radiance':
-    case 'attention':
-    case 'influence':
-      return { key: 'spirit', ...OCCULT_SIGNAL_SPECS.spirit };
-    case 'corruption':
-    case 'curse':
-    case 'poison':
-    case 'acid':
-    case 'blood':
-    case 'fear':
-    case 'lava':
-    case 'heat':
-    case 'slime':
-    case 'oil':
-      return { key: 'corruption', ...OCCULT_SIGNAL_SPECS.corruption };
-    case 'omen':
-    case 'rumor':
-    case 'reputation':
-      return { key: 'omen', ...OCCULT_SIGNAL_SPECS.omen };
-    case 'vitality':
-    case 'healing':
-    case 'shield':
-    case 'cohesion':
-    case 'trust':
-    case 'creature':
-      return { key: 'vitality', ...OCCULT_SIGNAL_SPECS.vitality };
-    case 'resonance':
-    case 'electricity':
-    case 'kinetic':
-    case 'frost':
-    case 'transmute':
-    case 'teleport':
-    case 'solid':
-    case 'liquid':
-    case 'granular':
-    case 'alcohol':
-    default:
-      return { key: 'resonance', ...OCCULT_SIGNAL_SPECS.resonance };
+function buildConversionShrinkTable(lexicon: CompiledLexicon): Map<string, { rate: number; shrinkPerOut: number }> {
+  const out = new Map<string, { rate: number; shrinkPerOut: number }>();
+  const adj = new Map<MeasureId, Array<{ to: MeasureId; rate: number; loss: number }>>();
+  const allIds = new Set<MeasureId>();
+
+  for (const id of lexicon.measureNames.keys()) {
+    allIds.add(id);
   }
-}
-
-type OccultScopeKind = 'true-name' | 'bloodline' | 'covenant' | 'circle';
-
-function resolveOccultEntities(
-  world: OccultWorld,
-  entityId: string,
-  scope: OccultScopeKind,
-  opts: { generations?: number; circle?: number } = {},
-): Array<{ entity: OccultEntity; w: number }> {
-  const start = world.entity(entityId) ?? world.entityList()[0];
-  if (!start) return [];
-
-  if (scope === 'circle') {
-    const maxCircle = clamp(Math.round(opts.circle ?? 3), 1, 3);
-    return world.entityList().flatMap((entity) => {
-      if (entity.id === start.id) return [{ entity, w: 1 }];
-      if (entity.circle <= maxCircle) return [{ entity, w: 1 / entity.circle }];
-      return [];
-    });
+  for (const c of lexicon.doc.conversions ?? []) {
+    const fromId = lexicon.measures[c.from];
+    const toId = lexicon.measures[c.to];
+    if (fromId === undefined || toId === undefined) continue;
+    allIds.add(fromId);
+    allIds.add(toId);
+    let edges = adj.get(fromId);
+    if (!edges) {
+      edges = [];
+      adj.set(fromId, edges);
+    }
+    edges.push({ to: toId, rate: c.rate, loss: c.loss ?? 0 });
   }
 
-  if (scope === 'covenant') {
-    const maxCircle = clamp(Math.round(opts.circle ?? 2), 1, 3);
-    return world.entityList().flatMap((entity) => {
-      if (entity.id === start.id) return [{ entity, w: 1 }];
-      if (entity.circle <= maxCircle) return [{ entity, w: 1 / entity.circle }];
-      return [];
-    });
-  }
+  for (const src of allIds) {
+    const bestRate = new Map<MeasureId, number>([[src, 1]]);
+    const bestShrink = new Map<MeasureId, number>([[src, 0]]);
+    const visited = new Set<MeasureId>();
 
-  if (scope === 'bloodline') {
-    const maxGen = Math.max(0, Math.round(opts.generations ?? 1));
-    const best = new Map<string, number>([[start.id, 1]]);
-    const queue: Array<{ id: string; depth: number; w: number }> = [
-      { id: start.id, depth: 0, w: 1 },
-    ];
-    while (queue.length > 0) {
-      const cur = queue.shift()!;
-      if (cur.depth >= maxGen) continue;
-      let links = world.linksOf(cur.id, ['bloodline', 'sympathy']);
-      if (links.length === 0) {
-        links = world.linksOf(cur.id, ['covenant']);
+    while (visited.size < allIds.size) {
+      let cur: MeasureId | null = null;
+      let curRate = -1;
+      for (const [id, r] of bestRate.entries()) {
+        if (!visited.has(id) && r > curRate) {
+          curRate = r;
+          cur = id;
+        }
       }
-      for (const l of links) {
-        const nw = cur.w * Math.max(0.25, l.resonance);
-        if (nw > (best.get(l.entity.id) ?? 0)) {
-          best.set(l.entity.id, nw);
-          queue.push({ id: l.entity.id, depth: cur.depth + 1, w: nw });
+      if (cur === null || curRate <= 0) break;
+      visited.add(cur);
+
+      const curShrink = bestShrink.get(cur) ?? 0;
+      for (const e of adj.get(cur) ?? []) {
+        const nextRate = curRate * e.rate;
+        if (!(nextRate > 0)) continue;
+        const nextShrink = curShrink + curRate * Math.max(0, 1 - e.rate - e.loss);
+        const prev = bestRate.get(e.to) ?? 0;
+        if (nextRate > prev + 1e-15) {
+          bestRate.set(e.to, nextRate);
+          bestShrink.set(e.to, nextShrink);
         }
       }
     }
-    return [...best.entries()]
-      .map(([id, w]) => ({ entity: world.entity(id)!, w }))
-      .filter((x) => Boolean(x.entity));
+
+    for (const [dst, rate] of bestRate.entries()) {
+      if (dst === src || !(rate > 0)) continue;
+      const shrink = bestShrink.get(dst) ?? 0;
+      out.set(`${src}:${dst}`, { rate, shrinkPerOut: shrink / rate });
+    }
   }
 
-  return [{ entity: start, w: 1 }];
-}
-
-function scopeForOccultEmit(
-  shape: number,
-  radius: number,
-): { scope: OccultScopeKind; generations: number; circle: number } {
-  const s = Math.round(shape);
-  if (s === SHAPE.POINT || radius <= 1.2) {
-    return { scope: 'true-name', generations: 0, circle: 1 };
-  }
-  if (radius >= 6.0) {
-    return { scope: 'circle', generations: 3, circle: 3 };
-  }
-  if (s === SHAPE.SHELL || s === SHAPE.WALL || radius >= 3.8) {
-    return { scope: 'covenant', generations: 2, circle: clamp(Math.round(radius / 2), 1, 3) };
-  }
-  return {
-    scope: 'bloodline',
-    generations: clamp(Math.round(radius / 1.4), 1, 3),
-    circle: 2,
-  };
-}
-
-function scopeForOccultModulate(radius: number): { scope: OccultScopeKind; generations: number; circle: number } {
-  if (radius <= 1.2) return { scope: 'true-name', generations: 0, circle: 1 };
-  if (radius >= 5.5) return { scope: 'circle', generations: 3, circle: 3 };
-  if (radius >= 3.2) return { scope: 'covenant', generations: 2, circle: 2 };
-  return { scope: 'bloodline', generations: clamp(Math.round(radius), 1, 3), circle: 1 };
+  return out;
 }
 
 /* ========================================================================= */
-/* 3. Per-World Mutable Session State (`OccultSession`)                      */
+/* 2. Internal State & Pure-0D Helpers                                       */
 /* ========================================================================= */
-
-export interface OccultRunConfig {
-  readonly runId: number;
-  readonly totalBudget: number;
-  readonly entryCount: number;
-  readonly streamTicks: number;
-  readonly initialLocus?: OccultLocusData;
-}
-
-export interface OccultSessionOptions {
-  seed?: number;
-  defaultBudget?: number;
-  defaultStreamTicks?: number;
-}
-
-interface InSupplyState {
-  runId: number;
-  remaining: number;
-  perTick: number;
-}
-
-export interface OccultThreadRecord {
-  readonly id: string;
-  readonly runId: number;
-  readonly isProjectile: boolean;
-  currentEntityId: string;
-  fromEntityId: string;
-  hopCount: number;
-  lastHopEntityId: string | null;
-  lastHopFromId: string | null;
-  completed: boolean;
-  haltedEarly: boolean;
-  expiredNaturally: boolean;
-}
-
-interface RitualThreadState {
-  vizId: number;
-  threadId: string;
-  runId: number;
-  channelId: ChannelId;
-  isProjectile: boolean;
-  measureName: string;
-  currentId: string;
-  fromId: string;
-  nextId: string | null;
-  rite?: string;
-  stepDelay: number;
-  timer: number;
-  stepsLeft: number;
-  resonanceMin: number;
-  conceal: number;
-  hexDrift: number;
-  sympathyAmp: number;
-  echoLeft: number;
-  scopeMode: number;
-  visited: Set<string>;
-  stopped: boolean;
-  rng: Rng;
-}
-
-interface ActiveOccultContact {
-  vizId: number;
-  runId: number;
-  channelId: ChannelId;
-  mode: number;
-  gain: number;
-  threadId: string | null;
-  lastSeenHop: number;
-  anchorId: string;
-}
-
-interface ActiveOccultMod {
-  handle: number;
-  runId: number;
-  channelId: ChannelId;
-  kind: 'ward-seal' | 'conceal' | 'sympathy';
-  strength: number;
-  shatterRatio: number;
-  elapsed: number;
-  anchorId: string;
-  entities: OccultEntity[];
-}
-
-interface ActiveOccultSensor {
-  vizId: number;
-  runId: number;
-  channelId: ChannelId;
-  kind: number;
-  radius: number;
-  threshold: number;
-  holdMode: number;
-  gain: number;
-  anchorId: string;
-  ready: number;
-}
-
-interface ActiveOccultPeriodic {
-  vizId: number;
-  runId: number;
-  channelId: ChannelId;
-  rate: number;
-  cooldown: number;
-  radius: number;
-  sweepRate: number;
-  orbitMode: number;
-  anchorId: string;
-  ringIds: string[];
-  ringCursor: number;
-  timer: number;
-  firedOnce: boolean;
-}
-
-interface ActiveOccultDelay {
-  vizId: number;
-  runId: number;
-  channelId: ChannelId;
-  duration: number;
-  elapsed: number;
-  anchorId: string;
-}
-
-interface ActiveOccultEmitter {
-  vizId: number;
-  runId: number;
-  channelId: ChannelId;
-  measureName: string;
-  sign: number;
-  radius: number;
-  anchorId: string;
-  elapsed: number;
-}
-
-interface ContinuousJetState {
-  runId: number;
-  channelId: ChannelId;
-  anchorId: string;
-  radius: number;
-}
 
 const MAX_RIPPLES = 240;
 const MAX_EVENTS = 400;
 const MAX_PULSES = 512;
 
-const chKey = (sourceTag: bigint, channelId: ChannelId): string => `${sourceTag}:${channelId}`;
+interface OccultRunConfig {
+  readonly runId: number;
+  readonly totalBudget: number;
+  readonly initialLocus: OccultLocusData;
+  readonly streamTicks: number;
+}
+
+interface InSupplyState {
+  readonly runId: number;
+  remaining: number;
+  readonly perTick: number;
+  ticksLeft: number;
+}
+
+interface HoldState {
+  readonly vizId: number;
+  readonly runId: number;
+  readonly channelId: ChannelId;
+  readonly duration: number;
+  elapsed: number;
+  anchorId: string;
+}
+
+interface PulseRepeatState {
+  readonly vizId: number;
+  readonly runId: number;
+  readonly channelId: ChannelId;
+  readonly totalBursts: number;
+  remainingBursts: number;
+  readonly interval: number;
+  timer: number;
+  anchorId: string;
+}
+
+interface ConduitWalkState {
+  readonly vizId: number;
+  readonly runId: number;
+  readonly channelId: ChannelId;
+  readonly conceptName: WalkConceptName;
+  readonly tieKind: TieKind;
+  readonly measureName: string;
+  readonly originId: string;
+  currentId: string;
+  fromId: string;
+  previewNextId: string | null;
+  readonly rite?: string;
+  readonly maxHops: number;
+  readonly hopDelay: number;
+  readonly carriedEstimate: number;
+  readonly preferredIds?: ReadonlySet<string>;
+  hopsDone: number;
+  timer: number;
+  readonly visited: Set<string>;
+  readonly reached: OccultLocusData[];
+  repelledByWard: boolean;
+  wardedNodeId?: string;
+  stopped: boolean;
+}
+
+type WalkConceptName = 'walk_bloodline' | 'walk_covenant' | 'walk_resonance' | 'walk_curse';
+type BindingConceptName = 'ward' | 'veil' | 'summon' | 'bind_vow' | 'consecrate';
+type DivinationConceptName = 'divine_entity' | 'divine_measure' | 'divine_tie';
+
+interface ActiveBindingState {
+  readonly handle: number;
+  readonly handles: number[];
+  readonly entityIds: string[];
+  readonly vizId: number;
+  readonly runId: number;
+  readonly channelId: ChannelId;
+  readonly kind: BindingConceptName;
+  readonly measureName: string;
+  readonly strength: number;
+  readonly anchorId: string;
+  readonly summonId?: string;
+}
+
+interface ActiveDivinationState {
+  readonly vizId: number;
+  readonly runId: number;
+  readonly channelId: ChannelId;
+  readonly conceptName: DivinationConceptName;
+  readonly timeout: number;
+  elapsed: number;
+  ready: number;
+  anchorId: string;
+}
+
+interface ActiveEmitterState {
+  readonly vizId: number;
+  readonly runId: number;
+  readonly channelId: ChannelId;
+  readonly conceptName: string;
+  readonly measureName: string;
+  anchorId: string;
+  elapsed: number;
+}
+
+interface GraphRippleInput {
+  ttl: number;
+  actorId?: string;
+  radius: number;
+  kind: WorldRipple['kind'];
+  concept?: string;
+  sign?: number;
+  label?: string;
+}
+
+interface GraphEventInput {
+  run: number;
+  type: string;
+  detail: string;
+  instance?: number;
+  node?: number;
+  actorId?: string;
+}
+
+const WALK_CONCEPT_TO_TIE: Readonly<Record<WalkConceptName, TieKind>> = {
+  walk_bloodline: 'bloodline',
+  walk_covenant: 'covenant',
+  walk_resonance: 'resonance',
+  walk_curse: 'curse',
+};
+
+const SCOPER_CONCEPTS: ReadonlySet<string> = new Set([
+  'scope_sanctum',
+  'scope_bloodline',
+  'scope_covenant',
+  'scope_relic',
+  'bind_ritualist',
+]);
+
+const BINDING_CONCEPTS: ReadonlySet<string> = new Set([
+  'ward',
+  'veil',
+  'summon',
+  'bind_vow',
+  'consecrate',
+]);
+
+const DIVINATION_CONCEPTS: ReadonlySet<string> = new Set([
+  'divine_entity',
+  'divine_measure',
+  'divine_tie',
+]);
+
+function isWalkConcept(name: string): name is WalkConceptName {
+  return (
+    name === 'walk_bloodline' ||
+    name === 'walk_covenant' ||
+    name === 'walk_resonance' ||
+    name === 'walk_curse'
+  );
+}
+
+function chKey(sourceTag: bigint, channelId: ChannelId): string {
+  return `${sourceTag}:${channelId}`;
+}
+
+function paramAt(params: readonly number[], index: number, fallback: number): number {
+  const v = params[index];
+  return v !== undefined && Number.isFinite(v) ? v : fallback;
+}
+
+function runIdOf(session: OccultSession, sourceTag: bigint): number {
+  return sourceTag !== 0n ? Number(sourceTag) : session.activeRunId;
+}
+
+const DYADIC_UNIT = 1125899906842624; // 2^50 exact in IEEE-754 binary64
+
+/**
+ * Produces `n` equal positive match gains quantized on the exact binary64 dyadic
+ * grid `u / 2^50` (`0 <= u <= 2^50`), guaranteeing zero IEEE-754 rounding error
+ * per gain and exact rational sum `sum(u_i) / 2^50 === capUnits / 2^50 <= 1.0`.
+ */
+function makeExactEqualGains(n: number, totalFraction = 1): number[] {
+  const count = Math.floor(n);
+  if (
+    !Number.isFinite(count) ||
+    count <= 0 ||
+    !Number.isFinite(totalFraction) ||
+    totalFraction <= 0
+  ) {
+    return [];
+  }
+  const capUnits = Math.min(DYADIC_UNIT, Math.floor(Math.min(1, totalFraction) * DYADIC_UNIT));
+  if (capUnits <= 0) return [];
+  const base = Math.floor(capUnits / count);
+  const rem = capUnits - base * count;
+  const out: number[] = [];
+  for (let i = 0; i < count; i++) {
+    const u = base + (i < rem ? 1 : 0);
+    out.push(u / DYADIC_UNIT);
+  }
+  return out;
+}
+
+/**
+ * Produces `count` geometrically decaying gains (`g_{k+1} / g_k ~ decay`) quantized
+ * on the exact binary64 dyadic grid `u / 2^50` so every gain is exact in IEEE-754
+ * binary64 and the exact rational sum is guaranteed `<= min(1, targetTotal) <= 1.0`
+ * (leaving `1 - sum` cleanly for `REST` without ever triggering `MATCH_GAIN_CLAMPED`).
+ */
+function makeExactGeometricGains(count: number, decay: number, targetTotal = 0.9): number[] {
+  const n = Math.max(1, Math.floor(count));
+  const r = clamp(decay, 0.1, 0.95);
+  const cap = clamp(targetTotal, 0.1, 1.0);
+  const capUnits = Math.min(DYADIC_UNIT, Math.floor(cap * DYADIC_UNIT));
+  if (capUnits <= 0) return [];
+  const raw: number[] = [];
+  let rawSum = 0;
+  let cur = 1;
+  for (let i = 0; i < n; i++) {
+    raw.push(cur);
+    rawSum += cur;
+    cur *= r;
+  }
+  if (!(rawSum > 0) || !Number.isFinite(rawSum)) return [];
+
+  let usedUnits = 0;
+  const units: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const remUnits = capUnits - usedUnits;
+    if (remUnits <= 0) break;
+    const u = Math.min(remUnits, Math.floor((raw[i]! / rawSum) * capUnits));
+    if (u <= 0) continue;
+    usedUnits += u;
+    units.push(u);
+  }
+  const slack = capUnits - usedUnits;
+  if (slack > 0 && units.length > 0) {
+    units[0] = units[0]! + slack;
+  }
+  const out: number[] = [];
+  for (let i = 0; i < units.length; i++) {
+    out.push(units[i]! / DYADIC_UNIT);
+  }
+  return out;
+}
+
+function resolveOccultLocus(
+  world: OccultWorld,
+  bytes: Uint8Array,
+  fallback?: OccultLocusData,
+): OccultLocusData {
+  const decoded = decodeLocus(bytes);
+  if (isOccultLocus(decoded)) {
+    const entityId = world.entity(decoded.entityId)
+      ? decoded.entityId
+      : fallback && world.entity(fallback.entityId)
+        ? fallback.entityId
+        : world.entityList()[0]?.id ?? decoded.entityId;
+    return {
+      ...decoded,
+      entityId,
+    };
+  }
+  if (fallback && world.entity(fallback.entityId)) {
+    return { ...fallback };
+  }
+  const firstId = world.entityList()[0]?.id ?? 'altar';
+  return makeOccultLocusData(firstId, { scope: 'entity', fromEntity: firstId });
+}
+
+function resolveOccultTargets(world: OccultWorld, loc: OccultLocusData): string[] {
+  if (loc.scope === 'pair') {
+    return world.resolveScope('pair', loc.entityId, loc.targetEntityId);
+  }
+  return world.resolveScope(loc.scope, loc.entityId, loc.groupId);
+}
+
+function applyOccultScoper(
+  world: OccultWorld,
+  conceptName: string,
+  loc: OccultLocusData,
+): OccultLocusData {
+  const ritualistId = loc.fromEntity ?? loc.entityId;
+  const currentEntity = world.entity(loc.entityId);
+
+  switch (conceptName) {
+    case 'scope_sanctum':
+      return withOccultScope(loc, 'sanctum', {
+        ...(currentEntity?.sanctumId !== undefined ? { groupId: currentEntity.sanctumId } : {}),
+        fromEntity: ritualistId,
+      });
+    case 'scope_bloodline':
+      return withOccultScope(loc, 'bloodline', {
+        ...(currentEntity?.bloodlineId !== undefined ? { groupId: currentEntity.bloodlineId } : {}),
+        fromEntity: ritualistId,
+      });
+    case 'scope_covenant':
+      return withOccultScope(loc, 'covenant', {
+        ...(currentEntity?.covenantId !== undefined ? { groupId: currentEntity.covenantId } : {}),
+        fromEntity: ritualistId,
+      });
+    case 'scope_relic':
+      return withOccultScope(loc, 'relic', {
+        groupId: currentEntity?.relicId ?? undefined,
+        fromEntity: ritualistId,
+      });
+    case 'bind_ritualist': {
+      const boundId = world.entity(ritualistId) ? ritualistId : loc.entityId;
+      return makeOccultLocusData(boundId, {
+        scope: 'entity',
+        fromEntity: boundId,
+        ...(loc.rite !== undefined ? { rite: loc.rite } : {}),
+      });
+    }
+    default:
+      return loc;
+  }
+}
+
+function resolvePairEndpoints(
+  world: OccultWorld,
+  loc: OccultLocusData,
+): { fromId: string; toId: string } {
+  const rawFrom = loc.fromEntity ?? loc.entityId;
+  const fromId = world.entity(rawFrom) ? rawFrom : loc.entityId;
+  let toId = loc.targetEntityId ?? loc.entityId;
+  if (toId === fromId || !world.entity(toId)) {
+    const scopeTargets = resolveOccultTargets(world, loc).filter((id) => id !== fromId);
+    if (scopeTargets.length > 0) {
+      toId = scopeTargets[0]!;
+    } else {
+      const linked = world.linksOf(fromId).sort((a, b) => b.weight - a.weight);
+      if (linked.length > 0) {
+        toId = linked[0]!.entity.id;
+      } else {
+        toId = world.entityList().find((e) => e.id !== fromId)?.id ?? fromId;
+      }
+    }
+  }
+  return { fromId, toId };
+}
+
+const TIE_DIVINATION_PRIORITY: Readonly<Record<TieKind, number>> = {
+  curse: 0,
+  covenant: 1,
+  resonance: 2,
+  bloodline: 3,
+};
+
+function evaluateOccultDivination(
+  world: OccultWorld,
+  conceptName: DivinationConceptName,
+  measureName: string,
+  params: readonly number[],
+  loc: OccultLocusData,
+): {
+  matched: boolean;
+  hitEntityId: string;
+  matchedIds: string[];
+  masked: boolean;
+  readiness: number;
+  label: string;
+} {
+  const entityIds = resolveOccultTargets(world, loc);
+
+  if (conceptName === 'divine_entity') {
+    const pierce = clamp(paramAt(params, 0, 20), 0, 200);
+    const res = world.divine_entity(entityIds, pierce);
+    if (res.revealedIds.length > 0) {
+      const targetId = res.revealedIds[0]!;
+      return {
+        matched: true,
+        hitEntityId: targetId,
+        matchedIds: res.revealedIds,
+        masked: false,
+        readiness: 1,
+        label: `revealed:${res.revealedIds.length > 1 ? res.revealedIds.length : targetId}`,
+      };
+    }
+    return {
+      matched: false,
+      hitEntityId: loc.entityId,
+      matchedIds: [],
+      masked: res.maskedIds.length > 0,
+      readiness: 0,
+      label: res.maskedIds.length > 0 ? 'veiled' : 'none',
+    };
+  }
+
+  if (conceptName === 'divine_measure') {
+    const threshold = paramAt(params, 0, 10);
+    if (!isOccultMeasure(measureName)) {
+      return {
+        matched: false,
+        hitEntityId: loc.entityId,
+        matchedIds: [],
+        masked: false,
+        readiness: 0,
+        label: 'unsupported',
+      };
+    }
+    const res = world.divine_measure(entityIds, measureName, threshold, 0);
+    let peakId = res.matchedIds[0] ?? loc.entityId;
+    let peakVal = -1;
+    for (const id of res.matchedIds) {
+      const ent = world.entity(id);
+      if (ent && ent.stats[measureName] > peakVal) {
+        peakVal = ent.stats[measureName];
+        peakId = ent.id;
+      }
+    }
+    const matched = res.triggered && res.matchedIds.length > 0;
+    return {
+      matched,
+      hitEntityId: peakId,
+      matchedIds: res.matchedIds,
+      masked: !matched && res.maskedIds.length > 0,
+      readiness: clamp(res.max / Math.max(threshold, 1e-6), 0, 1),
+      label: matched
+        ? `${measureName}>=${threshold.toFixed(0)}`
+        : res.maskedIds.length > 0
+          ? 'veiled'
+          : 'below',
+    };
+  }
+
+  // divine_tie: prioritize active curse ties FIRST, then covenant/resonance/bloodline by weight, respecting veils.
+  const originMasked =
+    loc.fromEntity !== undefined &&
+    loc.fromEntity !== loc.entityId &&
+    world.isMaskedByVeil(loc.entityId, 0);
+  if (originMasked) {
+    return {
+      matched: false,
+      hitEntityId: loc.entityId,
+      matchedIds: [],
+      masked: true,
+      readiness: 0,
+      label: 'veiled',
+    };
+  }
+  const allLinks = world.linksOf(loc.entityId);
+  const links = allLinks
+    .filter((l) => !world.isMaskedByVeil(l.entity.id, 0))
+    .sort(
+      (a, b) =>
+        TIE_DIVINATION_PRIORITY[a.kind] - TIE_DIVINATION_PRIORITY[b.kind] ||
+        b.weight - a.weight,
+    );
+  const best = links[0];
+  if (!best) {
+    return {
+      matched: false,
+      hitEntityId: loc.entityId,
+      matchedIds: [],
+      masked: allLinks.length > 0,
+      readiness: 0,
+      label: allLinks.length > 0 ? 'veiled' : 'no-tie',
+    };
+  }
+  return {
+    matched: true,
+    hitEntityId: best.entity.id,
+    matchedIds: [best.entity.id],
+    masked: false,
+    readiness: 1,
+    label: `${best.kind}->${best.entity.id}`,
+  };
+}
+
+function emitOccultDivinationMatches(
+  divKind: DivinationConceptName,
+  loc: OccultLocusData,
+  matchedIds: readonly string[],
+  hitEntityId: string,
+  outCtx: OutChannelContext,
+): void {
+  const targets = matchedIds.length > 0 ? [...matchedIds] : [hitEntityId];
+  const gains = makeExactEqualGains(targets.length, 1.0);
+  const ritualistId = loc.fromEntity ?? loc.entityId;
+
+  for (let i = 0; i < targets.length; i++) {
+    const targetId = targets[i]!;
+    const hitLoc = makeOccultLocusData(targetId, {
+      scope: 'entity',
+      fromEntity: ritualistId,
+      ...(divKind === 'divine_tie' ? { targetEntityId: loc.entityId } : {}),
+      ...(loc.rite !== undefined ? { rite: loc.rite } : {}),
+    });
+    const encoded = encodeLocus(hitLoc);
+    if (i === 0 || targetId === hitEntityId) {
+      outCtx.setOutLocus(encoded);
+    }
+    outCtx.addMatch(encoded, gains[i]!);
+  }
+}
+
+function syncConduitThreadViz(world: OccultWorld, st: ConduitWalkState): void {
+  if (st.stopped || !st.previewNextId) {
+    world.activeThreads.delete(st.vizId);
+  } else {
+    world.activeThreads.set(st.vizId, {
+      id: st.vizId,
+      fromId: st.currentId,
+      toId: st.previewNextId,
+      progress: clamp(st.timer / Math.max(st.hopDelay, 1e-4), 0, 1),
+      steps: st.hopsDone,
+      concealed: 0,
+      tieKind: st.tieKind,
+    });
+  }
+  world.syncThreadArray();
+}
+
+/* ========================================================================= */
+/* 3. Per-World Mutable `OccultSession`                                      */
+/* ========================================================================= */
 
 export class OccultSession {
   readonly world: OccultWorld;
-  readonly seed: number;
-  defaultBudget: number;
-  defaultStreamTicks: number;
+  readonly lexicon: CompiledLexicon;
 
-  t = 0;
-  currentRunId = 0;
-  nextModHandle = 1;
-  nextVizId = 1;
+  time = 0;
+  activeRunId = 1;
+  defaultBudget = 100;
 
   readonly runConfigs = new Map<bigint, OccultRunConfig>();
   readonly inChannels = new Map<string, InSupplyState>();
-  readonly threads = new Map<string, RitualThreadState>();
-  readonly threadRecords = new Map<string, OccultThreadRecord>();
-  readonly latestThreadByRun = new Map<number, string>();
-  readonly contacts = new Map<string, ActiveOccultContact>();
-  readonly jets = new Map<string, ContinuousJetState>();
-  readonly mods = new Map<string, ActiveOccultMod>();
-  readonly sensors = new Map<string, ActiveOccultSensor>();
-  readonly periodics = new Map<string, ActiveOccultPeriodic>();
-  readonly delays = new Map<string, ActiveOccultDelay>();
-  readonly emitters = new Map<string, ActiveOccultEmitter>();
+  readonly holds = new Map<string, HoldState>();
+  readonly repeats = new Map<string, PulseRepeatState>();
+  readonly walks = new Map<string, ConduitWalkState>();
+  readonly bindings = new Map<string, ActiveBindingState>();
+  readonly divinations = new Map<string, ActiveDivinationState>();
+  readonly emitters = new Map<string, ActiveEmitterState>();
+  readonly pendingBrokenWardChannels = new Set<number>();
 
   readonly inflow = new Map<string, number>();
   readonly absorbed = new Map<string, number>();
@@ -581,43 +765,103 @@ export class OccultSession {
   readonly compTotalUnhandled: CompSum = makeCompSum();
   readonly compTotalCancelled: CompSum = makeCompSum();
   readonly compFallbackCancelled: CompSum = makeCompSum();
+  readonly compTotalConversionLoss: CompSum = makeCompSum();
   readonly runLedgers = new Map<number, RunLedgerBucket>();
   readonly activeRunIds = new Set<number>();
   readonly diagnostics: DiagnosticInfo[] = [];
   maxImbalance = 0;
 
-  getCompCancelled(): CompSum {
-    return compMerge(this.compTotalCancelled, this.compFallbackCancelled);
-  }
-
-  get cancelled(): number {
-    return compValue(this.getCompCancelled());
-  }
-
+  private readonly conversionShrink: Map<string, { rate: number; shrinkPerOut: number }>;
   private readonly rawRipples: WorldRipple[] = [];
   private readonly rawEvents: WorldEvent[] = [];
   private readonly rawPulses: ChannelPulse[] = [];
+  private nextVizId = 1;
+  private nextHandleId = 1;
 
-  constructor(world: OccultWorld, opts: OccultSessionOptions = {}) {
+  constructor(world: OccultWorld, lexicon: CompiledLexicon) {
     this.world = world;
-    this.seed = opts.seed ?? 1;
-    this.defaultBudget = opts.defaultBudget ?? 300;
-    this.defaultStreamTicks = Math.max(1, Math.round(opts.defaultStreamTicks ?? 1));
+    this.lexicon = lexicon;
+    this.conversionShrink = buildConversionShrinkTable(lexicon);
+  }
+
+  allocVizId(): number {
+    return this.nextVizId++;
+  }
+
+  allocHandle(): number {
+    return this.nextHandleId++;
+  }
+
+  pollBrokenWards(): void {
+    const broken = this.world.drainBrokenWards();
+    for (const handle of broken) {
+      this.pendingBrokenWardChannels.add(handle);
+    }
   }
 
   registerRun(
     runId: number,
-    totalBudget: number,
-    opts: { entryCount?: number; streamTicks?: number; initialLocus?: OccultLocusData } = {},
+    budget: number,
+    locus: OccultLocusData,
+    streamTicks = 1,
   ): void {
+    const cleanBudget = Number.isFinite(budget) && budget > 0 ? budget : 0;
+    const cleanTicks = Math.max(1, Math.round(Number.isFinite(streamTicks) ? streamTicks : 1));
     this.runConfigs.set(BigInt(runId), {
       runId,
-      totalBudget: Math.max(0, totalBudget),
-      entryCount: Math.max(1, Math.round(opts.entryCount ?? 1)),
-      streamTicks: Math.max(1, Math.round(opts.streamTicks ?? 1)),
-      ...(opts.initialLocus ? { initialLocus: opts.initialLocus } : {}),
+      totalBudget: cleanBudget,
+      initialLocus: { ...locus },
+      streamTicks: cleanTicks,
     });
+    this.runLedgers.delete(runId);
     this.activeRunIds.add(runId);
+  }
+
+  unregisterRun(runId: number, cancelled = false, cancelThrew = false): void {
+    this.activeRunIds.delete(runId);
+    const b = this.runLedgers.get(runId);
+    if (b) {
+      this.runLedgers.delete(runId);
+      const diff = compDiff4(b.inflow, b.absorbed, b.unhandled, b.cancelled);
+      const netResidual = compDiff5(
+        b.inflow,
+        b.absorbed,
+        b.unhandled,
+        b.cancelled,
+        b.conversionLoss,
+      );
+      const coreDrained = compValue(b.cancelled);
+      if (cancelled && (cancelThrew || coreDrained === 0) && netResidual > 0) {
+        compAdd(this.compFallbackCancelled, netResidual);
+      } else if (diff < 0 && -diff > this.maxImbalance) {
+        this.maxImbalance = -diff;
+      }
+    }
+    this.runConfigs.delete(BigInt(runId));
+  }
+
+  hasActiveChannels(runId: number): boolean {
+    for (const s of this.inChannels.values()) if (s.runId === runId) return true;
+    for (const s of this.holds.values()) if (s.runId === runId) return true;
+    for (const s of this.repeats.values()) if (s.runId === runId) return true;
+    for (const s of this.walks.values()) if (s.runId === runId) return true;
+    for (const s of this.bindings.values()) if (s.runId === runId) return true;
+    for (const s of this.divinations.values()) if (s.runId === runId) return true;
+    for (const s of this.emitters.values()) if (s.runId === runId) return true;
+    return false;
+  }
+
+  stepVisuals(dt: number): void {
+    if (!(dt > 0) || !Number.isFinite(dt)) return;
+    this.time += dt;
+    this.pollBrokenWards();
+    for (let i = this.rawRipples.length - 1; i >= 0; i--) {
+      const r = this.rawRipples[i]!;
+      if (this.time - r.t >= r.ttl) {
+        this.rawRipples.splice(i, 1);
+      }
+    }
+    this.world.syncThreadArray();
   }
 
   private ensureRunLedger(runId: number): RunLedgerBucket {
@@ -628,16 +872,99 @@ export class OccultSession {
         absorbed: makeCompSum(),
         unhandled: makeCompSum(),
         cancelled: makeCompSum(),
+        conversionLoss: makeCompSum(),
+        entryMeasures: new Set<MeasureId>(),
       };
       this.runLedgers.set(runId, b);
     }
     return b;
   }
 
+  recordInflow(
+    measure: string,
+    amount: number,
+    runId = this.activeRunId,
+    measureId?: MeasureId,
+  ): void {
+    if (!(amount > 0) || !Number.isFinite(amount)) return;
+    this.inflow.set(measure, (this.inflow.get(measure) ?? 0) + amount);
+    compAdd(this.compTotalInflow, amount);
+    this.activeRunIds.add(runId);
+    const b = this.ensureRunLedger(runId);
+    compAdd(b.inflow, amount);
+    if (measureId !== undefined) {
+      b.entryMeasures.add(measureId);
+    }
+  }
+
+  recordConversionTraffic(outMeasureId: MeasureId, amount: number, runId = this.activeRunId): void {
+    if (!(amount > 0) || !Number.isFinite(amount)) return;
+    const b = this.runLedgers.get(runId);
+    if (!b || b.entryMeasures.size === 0 || b.entryMeasures.has(outMeasureId)) return;
+    let bestRate = -1;
+    let bestShrinkPerOut = 0;
+    for (const fromId of b.entryMeasures) {
+      const entry = this.conversionShrink.get(`${fromId}:${outMeasureId}`);
+      if (entry && entry.rate > bestRate) {
+        bestRate = entry.rate;
+        bestShrinkPerOut = entry.shrinkPerOut;
+      }
+    }
+    if (bestShrinkPerOut > 0) {
+      const loss = amount * bestShrinkPerOut;
+      compAdd(b.conversionLoss, loss);
+      compAdd(this.compTotalConversionLoss, loss);
+    }
+  }
+
+  recordAbsorbed(measure: string, amount: number, runId = this.activeRunId): void {
+    if (!(amount > 0) || !Number.isFinite(amount)) return;
+    this.absorbed.set(measure, (this.absorbed.get(measure) ?? 0) + amount);
+    compAdd(this.compTotalAbsorbed, amount);
+    this.activeRunIds.add(runId);
+    compAdd(this.ensureRunLedger(runId).absorbed, amount);
+  }
+
+  recordUnhandled(measure: string, amount: number, runId = this.activeRunId): void {
+    if (!(amount > 0) || !Number.isFinite(amount)) return;
+    this.unhandled.set(measure, (this.unhandled.get(measure) ?? 0) + amount);
+    compAdd(this.compTotalUnhandled, amount);
+    this.activeRunIds.add(runId);
+    compAdd(this.ensureRunLedger(runId).unhandled, amount);
+  }
+
+  recordCancelResidual(
+    measure: string,
+    amount: number,
+    runId = this.activeRunId,
+    entityId?: string,
+  ): void {
+    if (!(amount > 0) || !Number.isFinite(amount)) return;
+    let mAcc = this.compCancelledByMeasure.get(measure);
+    if (!mAcc) {
+      mAcc = makeCompSum();
+      this.compCancelledByMeasure.set(measure, mAcc);
+    }
+    compAdd(mAcc, amount);
+    compAdd(this.compTotalCancelled, amount);
+    this.activeRunIds.delete(runId);
+    compAdd(this.ensureRunLedger(runId).cancelled, amount);
+    this.pushEvent({
+      run: runId,
+      type: 'cancel-residual',
+      detail: `cancelled ${amount.toFixed(3)} ${measure}${entityId ? ` @ ${entityId}` : ''}`,
+      ...(entityId !== undefined ? { actorId: entityId } : {}),
+    });
+  }
+
   getRunResidual(runId: number): number {
+    if (!this.hasActiveChannels(runId)) return 0;
     const b = this.runLedgers.get(runId);
     if (!b) return 0;
-    return Math.max(0, compDiff4(b.inflow, b.absorbed, b.unhandled, b.cancelled));
+    return Math.max(
+      0,
+      compDiff5(b.inflow, b.absorbed, b.unhandled, b.cancelled, b.conversionLoss),
+    );
   }
 
   getRunExcess(runId: number): number {
@@ -670,138 +997,38 @@ export class OccultSession {
       inflow: { ...this.compTotalInflow },
       absorbed: { ...this.compTotalAbsorbed },
       unhandled: { ...this.compTotalUnhandled },
-      cancelled: { ...this.compTotalCancelled },
+      cancelled: compMerge(this.compTotalCancelled, this.compFallbackCancelled),
     };
   }
 
-  markRunFinished(runId: number): void {
-    this.activeRunIds.delete(runId);
-    const b = this.runLedgers.get(runId);
-    if (!b) return;
-    this.runLedgers.delete(runId);
-    const excess = Math.max(0, -compDiff4(b.inflow, b.absorbed, b.unhandled, b.cancelled));
-    if (excess > this.maxImbalance) this.maxImbalance = excess;
-  }
-
-  markRunCancelled(runId: number, cancelThrew = false): void {
-    this.activeRunIds.delete(runId);
-    const b = this.runLedgers.get(runId);
-    if (!b) return;
-    this.runLedgers.delete(runId);
-    const diff = compDiff4(b.inflow, b.absorbed, b.unhandled, b.cancelled);
-    const coreDrained = compValue(b.cancelled);
-    if ((cancelThrew || coreDrained === 0) && diff > 0) {
-      compAdd(this.compFallbackCancelled, diff);
-    } else if (diff < 0 && -diff > this.maxImbalance) {
-      this.maxImbalance = -diff;
-    }
-  }
-
-  unregisterRun(runId: number, cancelled = false, cancelThrew = false): void {
-    if (cancelled) this.markRunCancelled(runId, cancelThrew);
-    else this.markRunFinished(runId);
-    this.runConfigs.delete(BigInt(runId));
-    this.latestThreadByRun.delete(runId);
-    for (const [id, rec] of [...this.threadRecords.entries()]) {
-      if (rec.runId === runId) this.threadRecords.delete(id);
-    }
-  }
-
-  stepWorld(dt: number): void {
-    if (!(dt > 0)) return;
-    this.world.step(dt);
-    this.t += dt;
-    this.pruneTelemetry();
-  }
-
-  private pruneTelemetry(): void {
-    for (let i = this.rawRipples.length - 1; i >= 0; i--) {
-      const r = this.rawRipples[i]!;
-      if (this.t - r.t >= r.ttl) this.rawRipples.splice(i, 1);
-    }
-  }
-
-  clearPulses(): void {
-    this.rawPulses.length = 0;
-  }
-
-  recordInflow(measure: string, amount: number, runId = this.currentRunId): void {
-    if (!(amount > 0)) return;
-    this.inflow.set(measure, (this.inflow.get(measure) ?? 0) + amount);
-    compAdd(this.compTotalInflow, amount);
-    this.activeRunIds.add(runId);
-    const b = this.ensureRunLedger(runId);
-    compAdd(b.inflow, amount);
-  }
-
-  recordAbsorbed(measure: string, amount: number, runId = this.currentRunId): void {
-    if (!(amount > 0)) return;
-    this.absorbed.set(measure, (this.absorbed.get(measure) ?? 0) + amount);
-    compAdd(this.compTotalAbsorbed, amount);
-    this.activeRunIds.add(runId);
-    const b = this.ensureRunLedger(runId);
-    compAdd(b.absorbed, amount);
-  }
-
-  recordUnhandled(measure: string, amount: number, runId = this.currentRunId): void {
-    if (!(amount > 0)) return;
-    this.unhandled.set(measure, (this.unhandled.get(measure) ?? 0) + amount);
-    compAdd(this.compTotalUnhandled, amount);
-    this.activeRunIds.add(runId);
-    const b = this.ensureRunLedger(runId);
-    compAdd(b.unhandled, amount);
-  }
-
-  recordCancelResidual(
-    measure: string,
-    amount: number,
-    runId = this.currentRunId,
-    entityId?: string,
-  ): void {
-    if (!(amount > 0) || !Number.isFinite(amount)) return;
-    let mAcc = this.compCancelledByMeasure.get(measure);
-    if (!mAcc) {
-      mAcc = makeCompSum();
-      this.compCancelledByMeasure.set(measure, mAcc);
-    }
-    compAdd(mAcc, amount);
-    compAdd(this.compTotalCancelled, amount);
-    this.activeRunIds.delete(runId);
-    const b = this.ensureRunLedger(runId);
-    compAdd(b.cancelled, amount);
-    this.pushEvent({
-      run: runId,
-      type: 'cancel-residual',
-      detail: `cancelled ${amount.toFixed(3)} ${measure}${entityId ? ` @ ${entityId}` : ''}`,
-      ...(entityId !== undefined ? { actorId: entityId } : {}),
-    });
-  }
-
-  totalInflow(): number {
-    return compValue(this.compTotalInflow);
-  }
-
-  totalAbsorbed(): number {
-    return compValue(this.compTotalAbsorbed);
-  }
-
-  totalUnhandled(): number {
-    return compValue(this.compTotalUnhandled);
-  }
-
-  totalCancelled(): number {
-    return compValue(this.getCompCancelled());
-  }
-
-  emitRipple(r: Omit<WorldRipple, 't'>): void {
-    this.rawRipples.push({ ...r, t: this.t });
+  emitRipple(r: GraphRippleInput): void {
+    const ripple = {
+      t: this.time,
+      ttl: r.ttl,
+      radius: r.radius,
+      kind: r.kind,
+      ...(r.actorId !== undefined ? { actorId: r.actorId } : {}),
+      ...(r.concept !== undefined ? { concept: r.concept } : {}),
+      ...(r.sign !== undefined ? { sign: r.sign } : {}),
+      ...(r.label !== undefined ? { label: r.label } : {}),
+    } as WorldRipple;
+    this.rawRipples.push(ripple);
     if (this.rawRipples.length > MAX_RIPPLES) {
       this.rawRipples.splice(0, this.rawRipples.length - MAX_RIPPLES);
     }
   }
 
-  pushEvent(ev: Omit<WorldEvent, 't'>): void {
-    this.rawEvents.push({ ...ev, t: this.t });
+  pushEvent(ev: GraphEventInput): void {
+    const event = {
+      t: this.time,
+      run: ev.run,
+      type: ev.type,
+      detail: ev.detail,
+      ...(ev.instance !== undefined ? { instance: ev.instance } : {}),
+      ...(ev.node !== undefined ? { node: ev.node } : {}),
+      ...(ev.actorId !== undefined ? { actorId: ev.actorId } : {}),
+    } as WorldEvent;
+    this.rawEvents.push(event);
     if (this.rawEvents.length > MAX_EVENTS) {
       this.rawEvents.splice(0, this.rawEvents.length - MAX_EVENTS);
     }
@@ -815,20 +1042,20 @@ export class OccultSession {
   }
 
   getView(): LiveWorldView {
-    const carriers: ViewCarrier[] = [];
-    for (const th of this.threads.values()) {
+    const carriers: LiveWorldView['carriers'] = [];
+    for (const w of this.walks.values()) {
       carriers.push({
-        id: th.vizId,
-        run: th.runId,
+        id: w.vizId,
+        run: w.runId,
         instance: 1,
-        node: Number(th.channelId),
-        actorId: th.currentId,
-        radius: 0.12,
-        concept: th.measureName,
+        node: Number(w.channelId),
+        actorId: w.currentId,
+        radius: 0.14,
+        concept: w.conceptName,
       });
     }
 
-    const emitters: ViewEmitter[] = [];
+    const emitters: LiveWorldView['emitters'] = [];
     for (const em of this.emitters.values()) {
       emitters.push({
         id: em.vizId,
@@ -836,56 +1063,61 @@ export class OccultSession {
         instance: 1,
         node: Number(em.channelId),
         actorId: em.anchorId,
-        radius: em.radius,
+        radius: 1.0,
         coneCos: -1,
-        parts: [{ concept: em.measureName, sign: em.sign }],
-        progress: clamp(em.elapsed / 2, 0, 1),
+        parts: [{ concept: em.measureName, sign: 1 }],
+        progress: clamp(em.elapsed / 1.5, 0, 1),
       });
     }
 
-    const modifiers: ViewModifier[] = [];
-    for (const m of this.mods.values()) {
+    const modifiers: LiveWorldView['modifiers'] = [];
+    for (const b of this.bindings.values()) {
       modifiers.push({
-        id: m.handle,
-        run: m.runId,
+        id: b.vizId,
+        run: b.runId,
         instance: 1,
-        node: Number(m.channelId),
-        actorId: m.anchorId,
-        radius: 1.5,
+        node: Number(b.channelId),
+        actorId: b.summonId ?? b.anchorId,
+        radius: 1.35,
         coneCos: -1,
-        concept: m.kind,
-        strength: m.strength,
+        concept: b.kind,
+        strength: b.strength,
       });
     }
 
-    const gates: ViewGate[] = [];
-    for (const s of this.sensors.values()) {
+    const gates: LiveWorldView['gates'] = [];
+    for (const h of this.holds.values()) {
       gates.push({
-        id: s.vizId,
-        run: s.runId,
+        id: h.vizId,
+        run: h.runId,
         instance: 1,
-        node: Number(s.channelId),
-        actorId: s.anchorId,
-        radius: s.radius,
+        node: Number(h.channelId),
+        actorId: h.anchorId,
+        radius: 0.9,
         coneCos: -1,
-        trigger: s.holdMode > 0.5 ? 'omen-watch' : 'divine',
-        ready: s.ready,
+        trigger: 'hold',
+        ready: clamp(h.elapsed / Math.max(h.duration, 1e-4), 0, 1),
       });
     }
-    for (const p of this.periodics.values()) {
+    for (const r of this.repeats.values()) {
       gates.push({
-        id: p.vizId,
-        run: p.runId,
+        id: r.vizId,
+        run: r.runId,
         instance: 1,
-        node: Number(p.channelId),
-        actorId: p.anchorId,
-        radius: p.radius,
+        node: Number(r.channelId),
+        actorId: r.anchorId,
+        radius: 0.95,
         coneCos: -1,
-        trigger: p.orbitMode > 0.5 ? 'coven-orbit' : 'ritual-pulse',
-        ready: clamp(p.timer / Math.max(p.cooldown, 1e-4), 0, 1),
+        trigger: 'pulse_repeat',
+        ready: clamp(
+          (r.totalBursts - r.remainingBursts + clamp(r.timer / Math.max(r.interval, 1e-4), 0, 1)) /
+            Math.max(r.totalBursts, 1),
+          0,
+          1,
+        ),
       });
     }
-    for (const d of this.delays.values()) {
+    for (const d of this.divinations.values()) {
       gates.push({
         id: d.vizId,
         run: d.runId,
@@ -894,28 +1126,8 @@ export class OccultSession {
         actorId: d.anchorId,
         radius: 1.0,
         coneCos: -1,
-        trigger: 'ritual-delay',
-        ready: clamp(d.elapsed / Math.max(d.duration, 1e-4), 0, 1),
-      });
-    }
-    for (const c of this.contacts.values()) {
-      gates.push({
-        id: c.vizId,
-        run: c.runId,
-        instance: 1,
-        node: Number(c.channelId),
-        actorId: c.anchorId,
-        radius: 0.9,
-        coneCos: -1,
-        trigger:
-          c.mode === CONTACT_MODE.PIERCE
-            ? 'contact-pierce'
-            : c.mode === CONTACT_MODE.BOUNCE
-              ? 'contact-bounce'
-              : c.mode === CONTACT_MODE.EXPIRE
-                ? 'contact-expire'
-                : 'contact-impact',
-        ready: 0.5,
+        trigger: d.conceptName,
+        ready: d.ready,
       });
     }
 
@@ -923,7 +1135,7 @@ export class OccultSession {
   }
 
   getRipples(): WorldRipple[] {
-    return this.rawRipples.filter((r) => this.t - r.t < r.ttl);
+    return this.rawRipples.filter((r) => this.time - r.t < r.ttl);
   }
 
   getEvents(): WorldEvent[] {
@@ -934,7 +1146,11 @@ export class OccultSession {
     return this.rawPulses.slice();
   }
 
-  getLedger(activeRuns?: number): LedgerTotals {
+  drainPulses(): ChannelPulse[] {
+    return this.rawPulses.splice(0, this.rawPulses.length);
+  }
+
+  getLedger(): OccultLedgerSnapshot {
     const toObj = (m: Map<string, number>): Record<string, number> => {
       const rec: Record<string, number> = {};
       for (const [k, v] of m) rec[k] = v;
@@ -945,15 +1161,13 @@ export class OccultSession {
     const unhandled = toObj(this.unhandled);
     const heldAcc = makeCompSum();
     let perRunMaxExcess = 0;
-    if (activeRuns === undefined || activeRuns > 0) {
-      for (const runId of this.activeRunIds) {
-        const rHeld = this.getRunResidual(runId);
-        if (rHeld > 0) compAdd(heldAcc, rHeld);
-        const rExcess = this.getRunExcess(runId);
-        if (rExcess > perRunMaxExcess) perRunMaxExcess = rExcess;
-      }
+    for (const runId of this.activeRunIds) {
+      const rHeld = this.getRunResidual(runId);
+      if (rHeld > 0) compAdd(heldAcc, rHeld);
+      const rExcess = this.getRunExcess(runId);
+      if (rExcess > perRunMaxExcess) perRunMaxExcess = rExcess;
     }
-    const compCancelled = this.getCompCancelled();
+    const compCancelled = compMerge(this.compTotalCancelled, this.compFallbackCancelled);
     const globalExcess = Math.max(
       0,
       -compDiff4(
@@ -965,6 +1179,7 @@ export class OccultSession {
     );
     const excess = Math.max(perRunMaxExcess, globalExcess);
     if (excess > this.maxImbalance) this.maxImbalance = excess;
+    const convLoss = compValue(this.compTotalConversionLoss);
     return {
       inflow,
       absorbed,
@@ -972,375 +1187,445 @@ export class OccultSession {
       held: compValue(heldAcc),
       cancelled: compValue(compCancelled),
       cancelledByMeasure: this.getCancelledByMeasure(),
+      dissipated: convLoss > 1e-9 ? { conversion: convLoss } : {},
       diagnostics: this.diagnostics.length,
       maxImbalance: this.maxImbalance,
     };
+  }
+
+  reset(): void {
+    for (const b of this.bindings.values()) {
+      if (b.kind === 'ward') {
+        for (const h of b.handles) this.world.removeWard(h);
+      } else if (b.kind === 'veil') {
+        for (const h of b.handles) this.world.removeVeil(h);
+      } else if (b.kind === 'summon') {
+        this.world.banishSummon(b.handle);
+      } else if (b.kind === 'bind_vow') {
+        this.world.unbindVow(b.handle);
+      } else if (b.kind === 'consecrate') {
+        this.world.removeConsecration(b.handle);
+      }
+    }
+    for (const w of this.walks.values()) {
+      this.world.activeThreads.delete(w.vizId);
+    }
+    this.world.drainBrokenWards();
+    this.world.syncThreadArray();
+
+    this.runConfigs.clear();
+    this.inChannels.clear();
+    this.holds.clear();
+    this.repeats.clear();
+    this.walks.clear();
+    this.bindings.clear();
+    this.divinations.clear();
+    this.emitters.clear();
+    this.pendingBrokenWardChannels.clear();
+
+    this.inflow.clear();
+    this.absorbed.clear();
+    this.unhandled.clear();
+    this.compCancelledByMeasure.clear();
+    this.compTotalInflow.sum = 0;
+    this.compTotalInflow.comp = 0;
+    this.compTotalAbsorbed.sum = 0;
+    this.compTotalAbsorbed.comp = 0;
+    this.compTotalUnhandled.sum = 0;
+    this.compTotalUnhandled.comp = 0;
+    this.compTotalCancelled.sum = 0;
+    this.compTotalCancelled.comp = 0;
+    this.compFallbackCancelled.sum = 0;
+    this.compFallbackCancelled.comp = 0;
+    this.compTotalConversionLoss.sum = 0;
+    this.compTotalConversionLoss.comp = 0;
+    this.runLedgers.clear();
+    this.activeRunIds.clear();
+    this.diagnostics.length = 0;
+    this.rawRipples.length = 0;
+    this.rawEvents.length = 0;
+    this.rawPulses.length = 0;
+    this.maxImbalance = 0;
+    this.time = 0;
+    this.activeRunId = 1;
   }
 }
 
 export function createOccultSession(
   world: OccultWorld,
-  opts?: OccultSessionOptions,
+  lexicon: CompiledLexicon,
 ): OccultSession {
-  return new OccultSession(world, opts);
+  return new OccultSession(world, lexicon);
 }
 
 /* ========================================================================= */
-/* 4. Internal Pure-0D Sympathetic Mechanics Helpers                         */
+/* 4. Immediate Ritual Action Settlement (Shared by Pulse & Stream)          */
 /* ========================================================================= */
 
-const THREAD_ID_PREFIX_RE = /^(thread:\d+:\d+)(?:\|(.*))?$/;
-
-function packThreadRite(threadId: string, rite?: string): string {
-  if (!rite) return threadId;
-  const m = THREAD_ID_PREFIX_RE.exec(rite);
-  const raw = m ? (m[2] ?? '') : rite;
-  return raw ? `${threadId}|${raw}` : threadId;
-}
-
-function extractThreadIdFromRite(rite?: string): string | null {
-  if (!rite) return null;
-  const m = THREAD_ID_PREFIX_RE.exec(rite);
-  return m ? m[1]! : null;
-}
-
-function findOccultThreadRecord(
-  session: OccultSession,
-  runId: number,
-  loc: OccultLocusData,
-): OccultThreadRecord | undefined {
-  const fromRite = extractThreadIdFromRite(loc.rite);
-  if (fromRite) {
-    const rec = session.threadRecords.get(fromRite);
-    if (rec) return rec;
-  }
-  const latestId = session.latestThreadByRun.get(runId);
-  return latestId ? session.threadRecords.get(latestId) : undefined;
-}
-
-function evaluateOccultContact(
+function settleImmediateOccultConcept(
   session: OccultSession,
   runId: number,
   channelId: ChannelId,
+  conceptName: string,
+  measureId: MeasureId,
   measureName: string,
-  mode: number,
-  gain: number,
-  inLocusBytes: Uint8Array,
-  outCtx: OutChannelContext,
-): void {
-  const loc = resolveOccultLocus(session.world, inLocusBytes);
-  const rec = findOccultThreadRecord(session, runId, loc);
-  outCtx.consume(0);
-
-  let matched = false;
-  let hitEntityId = loc.entityId;
-  let hitFromEntity = loc.fromEntity;
-
-  if (mode === CONTACT_MODE.EXPIRE) {
-    matched = rec !== undefined ? rec.completed && rec.expiredNaturally : true;
-    hitEntityId = rec?.currentEntityId ?? loc.entityId;
-    hitFromEntity = rec?.fromEntityId ?? loc.fromEntity;
-  } else if (mode === CONTACT_MODE.IMPACT) {
-    matched = rec !== undefined ? rec.hopCount > 0 : true;
-    hitEntityId = rec?.lastHopEntityId ?? rec?.currentEntityId ?? loc.entityId;
-    hitFromEntity = rec?.lastHopFromId ?? rec?.fromEntityId ?? loc.fromEntity;
-  } else {
-    matched = rec !== undefined ? rec.hopCount > 0 : false;
-    hitEntityId = rec?.lastHopEntityId ?? loc.entityId;
-    hitFromEntity = rec?.lastHopFromId ?? loc.fromEntity;
-  }
-
-  const outLoc: OccultLocusData = {
-    kind: 'occult',
-    entityId: hitEntityId,
-    ...(hitFromEntity !== undefined ? { fromEntity: hitFromEntity } : {}),
-    ...(loc.rite !== undefined ? { rite: loc.rite } : {}),
-  };
-  outCtx.setOutLocus(encodeLocus(outLoc));
-
-  if (matched && gain > 0) {
-    outCtx.addMatch(encodeLocus(outLoc), gain);
-    session.emitRipple({
-      ttl: 0.65,
-      actorId: hitEntityId,
-      radius: 1.0,
-      kind: 'match',
-      concept: measureName,
-      label: mode === CONTACT_MODE.EXPIRE ? 'expire' : 'impact',
-    });
-    session.pushPulse({
-      channelId: Number(channelId),
-      runId,
-      kind: 'pulse',
-      measure: measureName,
-      concept: 'contact',
-      amount: gain,
-    });
-  }
-}
-
-function paramAt(params: readonly number[], index: number, fallback: number): number {
-  const v = params[index];
-  return v !== undefined && Number.isFinite(v) ? v : fallback;
-}
-
-function resolveOccultLocus(
-  world: OccultWorld,
-  bytes: Uint8Array,
-  fallback?: OccultLocusData,
-): OccultLocusData {
-  const decoded = decodeLocus(bytes);
-  if (isOccultLocus(decoded)) {
-    const validId = world.entity(decoded.entityId)
-      ? decoded.entityId
-      : (world.entityList()[0]?.id ?? 'chalice');
-    return {
-      kind: 'occult',
-      entityId: validId,
-      ...(decoded.fromEntity !== undefined ? { fromEntity: decoded.fromEntity } : {}),
-      ...(decoded.rite !== undefined ? { rite: decoded.rite } : {}),
-    };
-  }
-  if (fallback && world.entity(fallback.entityId)) {
-    return fallback;
-  }
-  return { kind: 'occult', entityId: world.entityList()[0]?.id ?? 'chalice' };
-}
-
-function preferredTieKinds(scopeMode: number): readonly TieKind[] | undefined {
-  switch (Math.round(scopeMode)) {
-    case THREAD_SCOPE.BLOODLINE:
-      return ['bloodline', 'sympathy'];
-    case THREAD_SCOPE.FACTION:
-      return ['covenant', 'sympathy'];
-    default:
-      return undefined;
-  }
-}
-
-function pickNextEntity(world: OccultWorld, t: RitualThreadState): string | null {
-  const cur = world.entity(t.currentId);
-  if (!cur) return null;
-
-  // Positive hex-drift may leap directly to an unvisited resonant relic
-  if (t.hexDrift > 0.1 && t.rng.next() < t.hexDrift * 0.45) {
-    const relics = world
-      .entityList()
-      .filter((e) => e.kind === 'relic' && !t.visited.has(e.id));
-    if (relics.length > 0) {
-      return relics[Math.floor(t.rng.next() * relics.length)]!.id;
-    }
-  }
-
-  const effectiveMin = t.resonanceMin / Math.max(t.sympathyAmp, 0.25);
-  const preferred = preferredTieKinds(t.scopeMode);
-  const allLinks = world.linksOf(cur.id, undefined, effectiveMin).filter((l) => {
-    if (t.visited.has(l.entity.id)) return t.echoLeft > 0;
-    return true;
-  });
-  if (allLinks.length === 0) return null;
-
-  const scored = allLinks.map((l) => {
-    const ward = world.wardOf(l.entity);
-    const wardPenalty = Math.max(0.1, 1 - Math.max(0, ward - t.conceal));
-    let tieWeight = 1;
-    if (preferred && preferred.includes(l.kind)) {
-      tieWeight = 1.9;
-    } else if (preferred) {
-      tieWeight = 0.55;
-    }
-    if (t.visited.has(l.entity.id)) tieWeight *= 0.35;
-    const score = Math.max(
-      1e-4,
-      l.resonance * wardPenalty * world.sympathyOf(l.entity) * tieWeight,
-    );
-    return { id: l.entity.id, score };
-  });
-
-  const total = scored.reduce((s, x) => s + x.score, 0);
-  let r = t.rng.next() * total;
-  for (const s of scored) {
-    r -= s.score;
-    if (r <= 0) return s.id;
-  }
-  return scored[scored.length - 1]!.id;
-}
-
-function syncRitualViz(world: OccultWorld, t: RitualThreadState): void {
-  if (t.stopped) {
-    world.activeThreads.delete(t.vizId);
-    return;
-  }
-  world.activeThreads.set(t.vizId, {
-    id: t.vizId,
-    fromId: t.currentId,
-    toId: t.nextId ?? t.currentId,
-    progress: clamp(t.timer / Math.max(t.stepDelay, 1e-4), 0, 1),
-    steps: Math.max(0, t.visited.size - 1),
-    concealed: t.conceal,
-  });
-}
-
-function deliverOccultEmit(
-  session: OccultSession,
-  runId: number,
-  channelId: ChannelId,
-  measureName: SandboxMeasureName | string,
   params: readonly number[],
   budget: number,
   inLocusBytes: Uint8Array,
   outCtx: OutChannelContext,
-  overrideScope?: OccultScopeKind,
+  pulseKind: 'pulse' | 'stream',
 ): void {
-  if (!(budget > 0)) return;
   const loc = resolveOccultLocus(session.world, inLocusBytes);
-  const spec = mapMeasureToOccultSignal(measureName);
-  const radius = paramAt(params, EMIT_PARAM.radius, 1.5);
-  const shape = paramAt(params, EMIT_PARAM.shape, SHAPE.SPHERE);
-  const rawSign = paramAt(params, EMIT_PARAM.sign, 1);
-  const sign = rawSign < 0 ? -1 : 1;
 
-  const resolvedScope = overrideScope
-    ? { scope: overrideScope, generations: 1, circle: 2 }
-    : scopeForOccultEmit(shape, radius);
-  const targets = resolveOccultEntities(session.world, loc.entityId, resolvedScope.scope, resolvedScope);
-  if (targets.length === 0) {
+  // ---- Scopers (forward 100% with updated outLocus, zero consumption) ----
+  if (SCOPER_CONCEPTS.has(conceptName)) {
+    const scoped = applyOccultScoper(session.world, conceptName, loc);
+    outCtx.setOutLocus(encodeLocus(scoped));
     outCtx.consume(0);
-    return;
-  }
-  const wsum = targets.reduce((s, x) => s + x.w, 0);
-  if (!(wsum > 0)) {
-    outCtx.consume(0);
+    session.pushPulse({
+      channelId: Number(channelId),
+      runId,
+      kind: pulseKind,
+      measure: measureName,
+      concept: conceptName,
+      amount: budget,
+    });
     return;
   }
 
-  const isHostile =
-    (spec.key === 'corruption' && sign > 0) || (spec.key === 'vitality' && sign < 0);
-
-  let absorbed = 0;
-  for (const { entity, w } of targets) {
-    const share = (budget * w) / wsum;
-    const ward = session.world.wardOf(entity);
-    const pass = isHostile ? clamp(1 - ward, 0.1, 1) : 1;
-    const amp = session.world.sympathyOf(entity);
-    const cur = entity[spec.key];
-    const next = clamp(cur + sign * share * amp * pass, spec.min, spec.max);
-    const moved = Math.abs(next - cur);
-    entity[spec.key] = next;
-    const effGain = amp * pass;
-    const used = effGain > 1e-9 ? Math.min(share, moved / effGain) : 0;
-    absorbed += used;
-  }
-
-  const consumed = clamp(absorbed, 0, budget);
-  outCtx.consume(consumed);
-  session.recordAbsorbed(measureName, consumed, runId);
-  outCtx.setOutLocus(encodeLocus(loc));
-
-  if (consumed > 1e-4) {
+  // ---- split_echo(count, decay) ----
+  if (conceptName === 'split_echo') {
+    const count = Math.max(1, Math.floor(paramAt(params, 0, 3)));
+    const decay = clamp(paramAt(params, 1, 0.65), 0.1, 0.95);
+    const gains = makeExactGeometricGains(count, decay, 0.9);
+    const encoded = encodeLocus(loc);
+    outCtx.setOutLocus(encoded);
+    outCtx.consume(0);
+    for (const g of gains) {
+      outCtx.addMatch(encoded, g);
+    }
     session.emitRipple({
-      ttl: 0.7,
+      ttl: 0.55,
       actorId: loc.entityId,
-      radius: Math.max(0.6, radius),
-      kind: 'emit',
-      concept: spec.key,
-      sign,
-      label: `${sign < 0 ? '-' : '+'}${spec.key}`,
+      radius: 0.95,
+      kind: 'match',
+      concept: 'split_echo',
+      label: `echo x${count}`,
     });
     session.pushPulse({
       channelId: Number(channelId),
       runId,
-      kind: 'pulse',
+      kind: pulseKind,
       measure: measureName,
-      concept: 'emit',
-      amount: consumed,
+      concept: 'split_echo',
+      amount: budget,
     });
+    return;
   }
-}
 
-function senseOccultSignal(
-  world: OccultWorld,
-  anchorId: string,
-  sensorKind: number,
-  radius: number,
-): { value: number; peakEntityId: string } {
-  const scopeCfg = scopeForOccultModulate(radius);
-  const targets = resolveOccultEntities(world, anchorId, scopeCfg.scope, scopeCfg);
-  if (targets.length === 0) return { value: 0, peakEntityId: anchorId };
-
-  const readEntity = (e: OccultEntity): number => {
-    switch (Math.round(sensorKind)) {
-      case SENSOR_KIND.OMEN:
-      case SENSOR_KIND.RUMOR:
-        return e.omen;
-      case SENSOR_KIND.BURNING:
-      case SENSOR_KIND.POISONED:
-      case SENSOR_KIND.BLOODY:
-      case SENSOR_KIND.OILED:
-      case SENSOR_KIND.SLIMED:
-        return e.corruption;
-      case SENSOR_KIND.LOW_HP:
-        return Math.max(0, 120 - e.vitality);
-      case SENSOR_KIND.FROZEN:
-        return world.wardOf(e) * 100;
-      case SENSOR_KIND.WET:
-        return e.spirit;
-      case SENSOR_KIND.PROXIMITY:
-      default:
-        return e.omen + e.resonance * 0.25;
+  // ---- channel(rate) ----
+  if (conceptName === 'channel') {
+    session.recordConversionTraffic(measureId, budget, runId);
+    const entityIds = resolveOccultTargets(session.world, loc);
+    const res = session.world.channel(entityIds, measureName, budget);
+    if (res.brokenWards.length > 0) {
+      session.pollBrokenWards();
     }
-  };
-
-  let sum = 0;
-  let peakVal = -1;
-  let peakEntityId = targets[0]!.entity.id;
-  for (const { entity, w } of targets) {
-    // Concealment veils entities from occult divination
-    const visibility = 1 - 0.85 * world.concealOf(entity);
-    const v = readEntity(entity) * visibility;
-    sum += v * w;
-    if (v > peakVal) {
-      peakVal = v;
-      peakEntityId = entity.id;
+    const absorbed = clamp(res.absorbed, 0, budget);
+    outCtx.consume(absorbed);
+    session.recordAbsorbed(measureName, absorbed, runId);
+    const focusId = res.affected[0] ?? loc.entityId;
+    if (absorbed > 0) {
+      session.emitRipple({
+        ttl: 0.6,
+        actorId: focusId,
+        radius: Math.min(1.5, 0.65 + res.affected.length * 0.1),
+        kind: 'emit',
+        concept: measureName,
+        label:
+          res.intercepted > 0
+            ? `warded ${res.intercepted.toFixed(1)}`
+            : `+${absorbed.toFixed(1)} ${measureName}`,
+      });
+      session.pushEvent({
+        run: runId,
+        type: 'emit',
+        detail: `channel ${absorbed.toFixed(1)} ${measureName} -> ${res.affected.length} entity(ies)${res.intercepted > 0 ? ` (ward=${res.intercepted.toFixed(1)})` : ''}${res.brokenWards.length > 0 ? ` (shattered=${res.brokenWards.length})` : ''}`,
+        node: Number(channelId),
+        actorId: focusId,
+      });
     }
+    session.pushPulse({
+      channelId: Number(channelId),
+      runId,
+      kind: pulseKind,
+      measure: measureName,
+      concept: 'channel',
+      amount: absorbed,
+    });
+    return;
   }
-  return { value: sum, peakEntityId };
+
+  // ---- purge(strength) ----
+  if (conceptName === 'purge') {
+    session.recordConversionTraffic(measureId, budget, runId);
+    const rawStrength = paramAt(params, 0, 12);
+    const effStrength = clamp(0.4 + rawStrength * 0.12, 0.25, 4);
+    const entityIds = resolveOccultTargets(session.world, loc);
+    const res = session.world.purge(entityIds, measureName, budget, effStrength);
+    const absorbed = clamp(res.absorbed, 0, budget);
+    outCtx.consume(absorbed);
+    session.recordAbsorbed(measureName, absorbed, runId);
+    if (res.purged > 0 || res.snappedTies.length > 0) {
+      const targetId = res.affected[0] ?? loc.entityId;
+      const matchLoc = makeOccultLocusData(targetId, {
+        scope: 'entity',
+        fromEntity: loc.fromEntity ?? loc.entityId,
+        ...(loc.rite !== undefined ? { rite: loc.rite } : {}),
+      });
+      const encoded = encodeLocus(matchLoc);
+      outCtx.setOutLocus(encoded);
+      outCtx.addMatch(encoded, 1.0);
+      session.emitRipple({
+        ttl: 0.65,
+        actorId: targetId,
+        radius: 1.1,
+        kind: 'match',
+        concept: 'purge',
+        label: `purged ${res.purged.toFixed(1)}`,
+      });
+      session.pushEvent({
+        run: runId,
+        type: 'purge',
+        detail: `purge cleansed ${res.purged.toFixed(1)}, snapped ${res.snappedTies.length} curse tie(s)`,
+        node: Number(channelId),
+        actorId: targetId,
+      });
+    }
+    session.pushPulse({
+      channelId: Number(channelId),
+      runId,
+      kind: pulseKind,
+      measure: measureName,
+      concept: 'purge',
+      amount: absorbed,
+    });
+    return;
+  }
+
+  // ---- mark_true_name(strength) ----
+  if (conceptName === 'mark_true_name') {
+    session.recordConversionTraffic(measureId, budget, runId);
+    const rawStrength = paramAt(params, 0, 12);
+    const effStrength = clamp(0.4 + rawStrength * 0.12, 0.25, 4);
+    const res = session.world.markTrueName(loc.entityId, measureName, budget, effStrength);
+    const absorbed = clamp(res.absorbed, 0, budget);
+    outCtx.consume(absorbed);
+    session.recordAbsorbed(measureName, absorbed, runId);
+    if (absorbed > 0) {
+      const markedLoc = makeOccultLocusData(loc.entityId, {
+        scope: 'entity',
+        fromEntity: loc.fromEntity ?? loc.entityId,
+        ...(loc.rite !== undefined ? { rite: loc.rite } : {}),
+      });
+      const encoded = encodeLocus(markedLoc);
+      outCtx.setOutLocus(encoded);
+      outCtx.addMatch(encoded, 1.0);
+      session.emitRipple({
+        ttl: 0.65,
+        actorId: loc.entityId,
+        radius: 1.05,
+        kind: 'match',
+        concept: 'mark_true_name',
+        label: `true-name ${res.trueNameMark.toFixed(0)}`,
+      });
+      session.pushEvent({
+        run: runId,
+        type: 'mark_true_name',
+        detail: `inscribed true-name mark (${res.trueNameMark.toFixed(1)}) on ${loc.entityId}`,
+        node: Number(channelId),
+        actorId: loc.entityId,
+      });
+    }
+    session.pushPulse({
+      channelId: Number(channelId),
+      runId,
+      kind: pulseKind,
+      measure: measureName,
+      concept: 'mark_true_name',
+      amount: absorbed,
+    });
+    return;
+  }
+
+  // ---- transfuse(ratio) ----
+  if (conceptName === 'transfuse') {
+    session.recordConversionTraffic(measureId, budget, runId);
+    const ratio = clamp(paramAt(params, 0, 0.5), 0.1, 1.0);
+    const { fromId, toId } = resolvePairEndpoints(session.world, loc);
+    const res = session.world.transfuse(fromId, toId, measureName, budget, ratio);
+    const absorbed = clamp(res.absorbed, 0, budget);
+    outCtx.consume(absorbed);
+    session.recordAbsorbed(measureName, absorbed, runId);
+    if (res.transferred > 0) {
+      const targetLoc = makeOccultLocusData(toId, {
+        scope: 'entity',
+        fromEntity: fromId,
+        targetEntityId: toId,
+        ...(loc.rite !== undefined ? { rite: loc.rite } : {}),
+      });
+      const encoded = encodeLocus(targetLoc);
+      outCtx.setOutLocus(encoded);
+      outCtx.addMatch(encoded, 1.0);
+      session.emitRipple({
+        ttl: 0.65,
+        actorId: toId,
+        radius: 1.05,
+        kind: 'match',
+        concept: 'transfuse',
+        label: `transfuse +${res.transferred.toFixed(1)}`,
+      });
+      session.pushEvent({
+        run: runId,
+        type: 'transfuse',
+        detail: `transfused ${res.transferred.toFixed(1)} ${measureName} (${fromId} -> ${toId})`,
+        node: Number(channelId),
+        actorId: toId,
+      });
+    }
+    session.pushPulse({
+      channelId: Number(channelId),
+      runId,
+      kind: pulseKind,
+      measure: measureName,
+      concept: 'transfuse',
+      amount: absorbed,
+    });
+    return;
+  }
+
+  // ---- sever_tie(strength) ----
+  if (conceptName === 'sever_tie') {
+    session.recordConversionTraffic(measureId, budget, runId);
+    const rawStrength = paramAt(params, 0, 15);
+    const effStrength = clamp(0.4 + rawStrength * 0.12, 0.25, 4);
+    const res = session.world.severTie(
+      loc.entityId,
+      measureName,
+      budget,
+      effStrength,
+      undefined,
+      loc.targetEntityId,
+    );
+    const absorbed = clamp(res.absorbed, 0, budget);
+    outCtx.consume(absorbed);
+    session.recordAbsorbed(measureName, absorbed, runId);
+    if (res.severedTie !== null) {
+      const otherId =
+        res.severedTie.from === loc.entityId ? res.severedTie.to : res.severedTie.from;
+      const matchLoc = makeOccultLocusData(otherId, {
+        scope: 'entity',
+        fromEntity: loc.fromEntity ?? loc.entityId,
+        targetEntityId: loc.entityId,
+        ...(loc.rite !== undefined ? { rite: loc.rite } : {}),
+      });
+      const encoded = encodeLocus(matchLoc);
+      outCtx.setOutLocus(encoded);
+      outCtx.addMatch(encoded, 1.0);
+      session.emitRipple({
+        ttl: 0.7,
+        actorId: loc.entityId,
+        radius: 1.1,
+        kind: 'match',
+        concept: 'sever_tie',
+        label: `severed ${res.severedTie.kind}`,
+      });
+      session.pushEvent({
+        run: runId,
+        type: 'sever_tie',
+        detail: `severed ${res.severedTie.kind} tie (${res.severedTie.from} <-> ${res.severedTie.to})`,
+        node: Number(channelId),
+        actorId: loc.entityId,
+      });
+    }
+    session.pushPulse({
+      channelId: Number(channelId),
+      runId,
+      kind: pulseKind,
+      measure: measureName,
+      concept: 'sever_tie',
+      amount: absorbed,
+    });
+    return;
+  }
+
+  // ---- Instant Divination Sensors (timeout === 0) ----
+  if (DIVINATION_CONCEPTS.has(conceptName)) {
+    const divKind = conceptName as DivinationConceptName;
+    const evalRes = evaluateOccultDivination(session.world, divKind, measureName, params, loc);
+    outCtx.consume(0);
+    if (evalRes.matched) {
+      emitOccultDivinationMatches(divKind, loc, evalRes.matchedIds, evalRes.hitEntityId, outCtx);
+      session.emitRipple({
+        ttl: 0.65,
+        actorId: evalRes.hitEntityId,
+        radius: 1.05,
+        kind: 'fire',
+        concept: conceptName,
+        label: evalRes.label,
+      });
+    } else if (evalRes.masked) {
+      session.world.logEvent(loc.entityId, 'VEIL MASKED!', '#818cf8', 2.4);
+    }
+    session.pushPulse({
+      channelId: Number(channelId),
+      runId,
+      kind: pulseKind,
+      measure: measureName,
+      concept: conceptName,
+      amount: budget,
+    });
+    return;
+  }
+
+  // Unknown or non-consuming concept fallback: leave unconsumed for honest accounting.
+  outCtx.consume(0);
 }
 
 /* ========================================================================= */
-/* 5. Stateless Immutable 9-Callback OGMR v1.0.0 Adapter                     */
+/* 5. Stateless Immutable OGMR v1.0.0 Occult Adapter                         */
 /* ========================================================================= */
 
 /**
- * Creates ONE stateless immutable `Adapter<OccultSession>` for `OccultWorld`.
- * Safe to reuse across arbitrary executions and `OccultSession` instances; all
- * mutable world state is supplied per call through `session`.
+ * Builds ONE stateless immutable `Adapter<OccultSession>` implementing all 25
+ * `ogmr.occult.v1` concepts over pure 0D `OccultLocusData`.
  */
 export function createOccultAdapter(
   ctx: Context,
-  bundle: SandboxLexicon,
+  lexicon: CompiledLexicon,
 ): Adapter<OccultSession> {
-  const { conceptIds, measureNames } = bundle;
-  const mName = (id: MeasureId): SandboxMeasureName | string => measureNames.get(id) ?? `m#${id}`;
+  const mName = (id: MeasureId): string => lexicon.measureNames.get(id) ?? `m#${id}`;
+  const cName = (id: number): string | null => lexicon.conceptNames.get(id) ?? null;
 
   using ab = new AdapterBuilder<OccultSession>(ctx);
 
   // ---- 1. inChannelOpen ----
   ab.setInChannelOpen((session, info, openCtx) => {
-    const runId = Number(info.sourceTag);
+    const runId = runIdOf(session, info.sourceTag);
     const cfg = session.runConfigs.get(info.sourceTag);
     const totalBudget = cfg ? cfg.totalBudget : session.defaultBudget;
     const entryCount = Math.max(1, info.entryCount);
-    const streamTicks = cfg ? cfg.streamTicks : session.defaultStreamTicks;
+    const streamTicks = cfg ? cfg.streamTicks : 1;
     const perEntry = totalBudget / entryCount;
-    const perTick = perEntry / streamTicks;
+    const perTick = streamTicks <= 1 ? perEntry : perEntry / streamTicks;
 
     const key = chKey(info.sourceTag, info.channelId);
     session.activeRunIds.add(runId);
     session.inChannels.set(key, {
       runId,
       remaining: perEntry,
-      perTick: Math.max(perTick, 1e-9),
+      perTick: Math.max(perTick, 1e-12),
+      ticksLeft: streamTicks,
     });
 
     const loc = resolveOccultLocus(session.world, info.inLocus, cfg?.initialLocus);
@@ -1353,15 +1638,6 @@ export function createOccultAdapter(
       concept: null,
       amount: perEntry,
     });
-    if (info.entryCount > 1) {
-      session.pushEvent({
-        run: runId,
-        type: 'activate',
-        detail: `entry ${info.entryIndex + 1}/${info.entryCount} (${mName(info.measureId)}) opened at ${loc.entityId}`,
-        node: Number(info.channelId),
-        actorId: loc.entityId,
-      });
-    }
   });
 
   // ---- 2. inChannelStep ----
@@ -1374,13 +1650,15 @@ export function createOccultAdapter(
     }
     if (info.dTau <= 0) return;
 
-    const amount = Math.min(st.remaining, st.perTick, info.budget);
+    const rawSlice = st.ticksLeft <= 1 ? st.remaining : Math.min(st.remaining, st.perTick);
+    const amount = Math.min(rawSlice, info.budget);
     if (amount > 0) {
       inCtx.supply(amount);
-      session.recordInflow(mName(info.measureId), amount, st.runId);
-      st.remaining -= amount;
+      session.recordInflow(mName(info.measureId), amount, st.runId, info.measureId);
+      st.remaining = Math.max(0, st.remaining - amount);
+      st.ticksLeft = Math.max(0, st.ticksLeft - 1);
     }
-    if (st.remaining <= 1e-12) {
+    if (st.remaining <= 1e-12 || st.ticksLeft <= 0) {
       inCtx.close();
     }
   });
@@ -1389,334 +1667,43 @@ export function createOccultAdapter(
   ab.setInChannelClose((session, info) => {
     session.inChannels.delete(chKey(info.sourceTag, info.channelId));
     if (info.reason === CloseReason.CANCELLED) {
-      session.activeRunIds.delete(Number(info.sourceTag));
+      session.activeRunIds.delete(runIdOf(session, info.sourceTag));
     }
   });
 
   // ---- 4. outChannelOpen ----
   ab.setOutChannelOpen((session, info, openCtx) => {
-    const runId = Number(info.sourceTag);
+    const runId = runIdOf(session, info.sourceTag);
     const key = chKey(info.sourceTag, info.channelId);
     const measureName = mName(info.measureId);
+    const conceptName = cName(info.conceptId);
     const loc = resolveOccultLocus(session.world, info.inLocus);
 
-    // ---- thread (native 0D ritual thread) & projectile (0D sympathetic fallback) ----
-    if (info.conceptId === conceptIds.thread || info.conceptId === conceptIds.projectile) {
-      const isProjectile = info.conceptId === conceptIds.projectile;
-      const projUpkeep = isProjectile ? paramAt(info.params, PROJECTILE_PARAM.upkeepRate, 6) : 0;
+    if (!conceptName) {
+      openCtx.setOutLocus(encodeLocus(loc));
+      return;
+    }
 
-      // Continuous unthrottled projectile (e.g., flamethrower jet) streams directly across bloodline
-      if (isProjectile && info.flowKind === FlowKind.CONTINUOUS && projUpkeep <= 0) {
-        const radius = paramAt(info.params, PROJECTILE_PARAM.radius, 0.35) * 6;
-        session.jets.set(key, {
-          runId,
-          channelId: info.channelId,
-          anchorId: loc.entityId,
-          radius: clamp(radius, 1.5, 5.0),
-        });
-        openCtx.setOutLocus(encodeLocus(loc));
-        session.pushEvent({
-          run: runId,
-          type: 'activate',
-          detail: `continuous occult invocation (${measureName}) at ${loc.entityId}`,
-          node: Number(info.channelId),
-          actorId: loc.entityId,
-        });
-        return;
-      }
-
-      let steps: number;
-      let stepDelay: number;
-      let resonanceMin: number;
-      let conceal: number;
-      let hexDrift: number;
-      let sympathyAmp: number;
-      let echoLeft: number;
-      let scopeMode: number;
-      let bandwidth: number;
-
-      if (isProjectile) {
-        const dur = paramAt(info.params, PROJECTILE_PARAM.duration, 1.2);
-        const pierce = paramAt(info.params, PROJECTILE_PARAM.pierce, 0);
-        const bounce = paramAt(info.params, PROJECTILE_PARAM.bounce, 0);
-        const homing = paramAt(info.params, PROJECTILE_PARAM.homing, 0);
-        steps = clamp(Math.round(dur * 3) + Math.round(pierce) + Math.round(bounce), 2, 8);
-        stepDelay = clamp(dur / steps, 0.12, 0.8);
-        resonanceMin = 0.15;
-        conceal = clamp(homing / 15, 0, 0.85);
-        hexDrift = clamp(bounce * 0.12, 0, 0.7);
-        sympathyAmp = 1;
-        echoLeft = Math.min(4, Math.round(bounce));
-        scopeMode = THREAD_SCOPE.BLOODLINE;
-        bandwidth = clamp(projUpkeep > 0 ? projUpkeep : 14, 6, 36);
-      } else {
-        steps = Math.max(1, Math.round(paramAt(info.params, THREAD_PARAM.hops, 4)));
-        stepDelay = clamp(paramAt(info.params, THREAD_PARAM.hopDelay, 0.4), 0.05, 5);
-        resonanceMin = clamp(paramAt(info.params, THREAD_PARAM.minWeight, 0.2), 0, 1);
-        conceal = clamp(paramAt(info.params, THREAD_PARAM.stealth, 0), 0, 1);
-        const rawBias = clamp(paramAt(info.params, THREAD_PARAM.bias, 0), -1, 1);
-        hexDrift = Math.max(0, rawBias);
-        const rawEcho = clamp(paramAt(info.params, THREAD_PARAM.echo, 0), 0, 4);
-        sympathyAmp = clamp(1 + rawEcho * 0.35, 0.25, 4);
-        echoLeft = rawEcho >= 1 ? Math.round(rawEcho) : 0;
-        scopeMode = paramAt(info.params, THREAD_PARAM.scopeMode, THREAD_SCOPE.BLOODLINE);
-        bandwidth = 15;
-      }
-
-      const vizId = session.nextVizId++;
-      const threadId = `thread:${runId}:${info.channelId}`;
-      const seedMix =
-        ((session.seed * 0x9e3779b1 + runId * 211 + Number(info.channelId & 0xffffn) * 197) >>> 0) || 1;
-      const thread: RitualThreadState = {
-        vizId,
-        threadId,
-        runId,
-        channelId: info.channelId,
-        isProjectile,
-        measureName,
-        currentId: loc.entityId,
-        fromId: loc.fromEntity ?? loc.entityId,
-        nextId: null,
-        ...(loc.rite !== undefined ? { rite: loc.rite } : {}),
-        stepDelay,
-        timer: 0,
-        stepsLeft: steps,
-        resonanceMin,
-        conceal,
-        hexDrift,
-        sympathyAmp,
-        echoLeft,
-        scopeMode,
-        visited: new Set([loc.entityId]),
-        stopped: false,
-        rng: new Rng(seedMix),
-      };
-      thread.nextId = pickNextEntity(session.world, thread);
-      if (!thread.nextId) thread.stopped = true;
-      session.threads.set(key, thread);
-      session.threadRecords.set(threadId, {
-        id: threadId,
-        runId,
-        isProjectile,
-        currentEntityId: loc.entityId,
-        fromEntityId: loc.fromEntity ?? loc.entityId,
-        hopCount: 0,
-        lastHopEntityId: null,
-        lastHopFromId: null,
-        completed: false,
-        haltedEarly: false,
-        expiredNaturally: false,
-      });
-      session.latestThreadByRun.set(runId, threadId);
-      syncRitualViz(session.world, thread);
-
-      const taggedLoc: OccultLocusData = {
-        kind: 'occult',
-        entityId: loc.entityId,
-        ...(loc.fromEntity !== undefined ? { fromEntity: loc.fromEntity } : {}),
-        rite: packThreadRite(threadId, loc.rite),
-      };
-      openCtx.setBandwidth(bandwidth);
-      openCtx.setOutLocus(encodeLocus(taggedLoc));
-      session.emitRipple({
-        ttl: 0.55,
-        actorId: loc.entityId,
-        radius: 0.9,
-        kind: 'spawn',
-        concept: measureName,
-        label: isProjectile ? 'bolt->rite' : 'rite',
-      });
-      session.pushEvent({
-        run: runId,
-        type: 'carrier-spawn',
-        detail: `ritual#${vizId} (${measureName}, steps=${steps}) invoked at ${loc.entityId}`,
-        node: Number(info.channelId),
-        actorId: loc.entityId,
-      });
+    // ---- Scopers: update outLocus at open so pre-split FLOW routes with scoped locus ----
+    if (SCOPER_CONCEPTS.has(conceptName)) {
+      const scoped = applyOccultScoper(session.world, conceptName, loc);
+      openCtx.setOutLocus(encodeLocus(scoped));
       session.pushPulse({
         channelId: Number(info.channelId),
         runId,
         kind: 'out-open',
         measure: measureName,
-        concept: isProjectile ? 'projectile' : 'thread',
+        concept: conceptName,
         amount: 0,
       });
       return;
     }
 
-    // ---- emit ----
-    if (info.conceptId === conceptIds.emit) {
-      const upkeepRate = paramAt(info.params, EMIT_PARAM.upkeepRate, 0);
-      if (upkeepRate > 0) {
-        openCtx.setBandwidth(upkeepRate);
-      }
-      const radius = paramAt(info.params, EMIT_PARAM.radius, 1.5);
-      const sign = paramAt(info.params, EMIT_PARAM.sign, 1) < 0 ? -1 : 1;
-      const vizId = session.nextVizId++;
-      session.emitters.set(key, {
-        vizId,
-        runId,
-        channelId: info.channelId,
-        measureName,
-        sign,
-        radius,
-        anchorId: loc.entityId,
-        elapsed: 0,
-      });
-      openCtx.setOutLocus(encodeLocus(loc));
-      return;
-    }
-
-    // ---- modulate (`ward-seal`, `conceal`, `sympathy`) ----
-    if (info.conceptId === conceptIds.modulate) {
-      const rawKind = Math.round(paramAt(info.params, MODULATE_PARAM.kind, MOD_KIND.WARD_SEAL));
-      const radius = paramAt(info.params, MODULATE_PARAM.radius, 3.5);
-      const strength = paramAt(info.params, MODULATE_PARAM.strength, 1);
-      const upkeepRate = Math.max(0.1, paramAt(info.params, MODULATE_PARAM.upkeepRate, 20));
-      const shatterRatio = clamp(paramAt(info.params, MODULATE_PARAM.shatterRatio, 0), 0, 1);
-
-      let modKind: 'ward-seal' | 'conceal' | 'sympathy';
-      if (rawKind === MOD_KIND.CONCEAL) {
-        modKind = 'conceal';
-      } else if (
-        rawKind === MOD_KIND.WARD_SEAL ||
-        rawKind === MOD_KIND.SHIELD ||
-        rawKind === MOD_KIND.SILENCE ||
-        rawKind === MOD_KIND.FRICTION
-      ) {
-        modKind = 'ward-seal';
-      } else {
-        modKind = 'sympathy';
-      }
-
-      const scopeCfg = scopeForOccultModulate(radius);
-      const resolved = resolveOccultEntities(session.world, loc.entityId, scopeCfg.scope, scopeCfg);
-      const entities = resolved.map((r) => r.entity);
-      const handle = session.nextModHandle++;
-      const modVal =
-        modKind === 'sympathy'
-          ? clamp(strength > 0 ? 1 + strength : Math.max(0.2, 1 + strength * 0.5), 0.2, 4)
-          : clamp(Math.abs(strength), 0.1, 1);
-
-      for (const e of entities) {
-        if (modKind === 'ward-seal') e.wardSeal.set(handle, modVal);
-        else if (modKind === 'conceal') e.conceal.set(handle, modVal);
-        else e.sympathy.set(handle, modVal);
-      }
-
-      session.mods.set(key, {
-        handle,
-        runId,
-        channelId: info.channelId,
-        kind: modKind,
-        strength: modVal,
-        shatterRatio,
-        elapsed: 0,
-        anchorId: loc.entityId,
-        entities,
-      });
-
-      openCtx.setBandwidth(upkeepRate);
-      openCtx.setOutLocus(encodeLocus(loc));
-      session.emitRipple({
-        ttl: 0.8,
-        actorId: loc.entityId,
-        radius: Math.max(1, radius),
-        kind: 'modulate',
-        concept: modKind,
-        label: `${modKind} (${entities.length})`,
-      });
-      session.pushEvent({
-        run: runId,
-        type: 'modifier-apply',
-        detail: `${modKind}=${modVal.toFixed(2)} bound on ${entities.length} entity(ies) from ${loc.entityId}`,
-        node: Number(info.channelId),
-        actorId: loc.entityId,
-      });
-      session.pushPulse({
-        channelId: Number(info.channelId),
-        runId,
-        kind: 'out-open',
-        measure: measureName,
-        concept: 'modulate',
-        amount: 0,
-      });
-      return;
-    }
-
-    // ---- sensor ----
-    if (info.conceptId === conceptIds.sensor) {
-      const kind = paramAt(info.params, SENSOR_PARAM.kind, SENSOR_KIND.OMEN);
-      const radius = paramAt(info.params, SENSOR_PARAM.radius, 3.0);
-      const threshold = paramAt(info.params, SENSOR_PARAM.threshold, 1);
-      const holdMode = paramAt(info.params, SENSOR_PARAM.holdMode, 0);
-      const gain = clamp(paramAt(info.params, SENSOR_PARAM.gain, 1), 0, 1);
-
-      if (holdMode > 0.5) {
-        openCtx.setBandwidth(0);
-      }
-
-      const vizId = session.nextVizId++;
-      session.sensors.set(key, {
-        vizId,
-        runId,
-        channelId: info.channelId,
-        kind,
-        radius,
-        threshold,
-        holdMode,
-        gain,
-        anchorId: loc.entityId,
-        ready: 0,
-      });
-      openCtx.setOutLocus(encodeLocus(loc));
-      session.pushEvent({
-        run: runId,
-        type: 'activate',
-        detail: `divination sensor (${holdMode > 0.5 ? 'hold' : 'instant'}, thresh=${threshold.toFixed(1)}) at ${loc.entityId}`,
-        node: Number(info.channelId),
-        actorId: loc.entityId,
-      });
-      return;
-    }
-
-    // ---- periodic ----
-    if (info.conceptId === conceptIds.periodic) {
-      const rate = clamp(paramAt(info.params, PERIODIC_PARAM.rate, 30), 0.5, 500);
-      const cooldown = clamp(paramAt(info.params, PERIODIC_PARAM.cooldown, 0.35), 0.04, 5);
-      const radius = paramAt(info.params, PERIODIC_PARAM.radius, 2.5);
-      const sweepRate = paramAt(info.params, PERIODIC_PARAM.sweepRate, 0);
-      const orbitMode = paramAt(info.params, PERIODIC_PARAM.orbitMode, 0);
-
-      const linked = session.world.linksOf(loc.entityId).map((l) => l.entity.id);
-      const ringIds = linked.length > 0 ? [loc.entityId, ...linked] : [loc.entityId];
-      const vizId = session.nextVizId++;
-      session.periodics.set(key, {
-        vizId,
-        runId,
-        channelId: info.channelId,
-        rate,
-        cooldown,
-        radius,
-        sweepRate,
-        orbitMode,
-        anchorId: loc.entityId,
-        ringIds,
-        ringCursor: 0,
-        timer: cooldown,
-        firedOnce: false,
-      });
-      openCtx.setBandwidth(rate);
-      openCtx.setOutLocus(encodeLocus(loc));
-      return;
-    }
-
-    // ---- delay (B_eff = 0 sealed hold) ----
-    if (info.conceptId === conceptIds.delay) {
-      const duration = clamp(paramAt(info.params, DELAY_PARAM.duration, 1.0), 0.02, 20);
-      const vizId = session.nextVizId++;
-      session.delays.set(key, {
-        vizId,
+    // ---- hold(duration): B_eff = 0 sealed hold ----
+    if (conceptName === 'hold') {
+      const duration = clamp(paramAt(info.params, 0, 1.0), 0.02, 60);
+      session.holds.set(key, {
+        vizId: session.allocVizId(),
         runId,
         channelId: info.channelId,
         duration,
@@ -1728,31 +1715,253 @@ export function createOccultAdapter(
       session.pushEvent({
         run: runId,
         type: 'activate',
-        detail: `ritual delay armed (${duration.toFixed(2)}s) at ${loc.entityId}`,
+        detail: `hold armed (${duration.toFixed(2)}s) @ ${loc.entityId}`,
         node: Number(info.channelId),
         actorId: loc.entityId,
       });
       return;
     }
 
-    // ---- contact (Concept #8: IMPACT / PIERCE / BOUNCE / EXPIRE) ----
-    if (info.conceptId === conceptIds.contact) {
-      const mode = Math.round(paramAt(info.params, CONTACT_PARAM.mode, CONTACT_MODE.IMPACT));
-      const gain = clamp(paramAt(info.params, CONTACT_PARAM.gain, 1), 0, 1);
-      const isHold = mode === CONTACT_MODE.PIERCE || mode === CONTACT_MODE.BOUNCE;
-      if (isHold) {
-        // Explicit B_eff = 0 sealed hold accumulating FLOW until a tie-hop arrival!
+    // ---- pulse_repeat(count, interval): B_eff = 0 sealed timed bursts ----
+    if (conceptName === 'pulse_repeat') {
+      const count = Math.max(1, Math.floor(paramAt(info.params, 0, 3)));
+      const interval = clamp(paramAt(info.params, 1, 0.25), 0.02, 10);
+      session.repeats.set(key, {
+        vizId: session.allocVizId(),
+        runId,
+        channelId: info.channelId,
+        totalBursts: count,
+        remainingBursts: count,
+        interval,
+        timer: 0,
+        anchorId: loc.entityId,
+      });
+      openCtx.setBandwidth(0);
+      openCtx.setOutLocus(encodeLocus(loc));
+      session.pushEvent({
+        run: runId,
+        type: 'activate',
+        detail: `pulse_repeat (${count}x every ${interval.toFixed(2)}s) @ ${loc.entityId}`,
+        node: Number(info.channelId),
+        actorId: loc.entityId,
+      });
+      return;
+    }
+
+    // ---- 4 Classical Sympathetic Conduit Walkers (walk_bloodline / covenant / resonance / curse) ----
+    if (isWalkConcept(conceptName)) {
+      const tieKind = WALK_CONCEPT_TO_TIE[conceptName];
+      const maxHops = Math.max(1, Math.floor(paramAt(info.params, 0, 4)));
+      const hopDelay = clamp(Math.min(paramAt(info.params, 1, 0.14), 0.14), 0.05, 0.14);
+      const cfg = session.runConfigs.get(info.sourceTag);
+      const carriedEstimate = cfg ? cfg.totalBudget : session.defaultBudget;
+      const preferredIds =
+        conceptName === 'walk_resonance' && loc.scope === 'relic'
+          ? new Set(resolveOccultTargets(session.world, loc))
+          : undefined;
+      const visited = new Set<string>([loc.entityId]);
+      const preview = session.world.stepConduit(loc.entityId, tieKind, visited, preferredIds);
+
+      const st: ConduitWalkState = {
+        vizId: session.allocVizId(),
+        runId,
+        channelId: info.channelId,
+        conceptName,
+        tieKind,
+        measureName,
+        originId: loc.fromEntity ?? loc.entityId,
+        currentId: loc.entityId,
+        fromId: loc.fromEntity ?? loc.entityId,
+        previewNextId: preview.nextId,
+        ...(loc.rite !== undefined ? { rite: loc.rite } : {}),
+        maxHops,
+        hopDelay,
+        carriedEstimate,
+        ...(preferredIds !== undefined ? { preferredIds } : {}),
+        hopsDone: 0,
+        timer: 0,
+        visited,
+        reached: [],
+        repelledByWard: false,
+        stopped: preview.nextId === null,
+      };
+      session.walks.set(key, st);
+      syncConduitThreadViz(session.world, st);
+      openCtx.setBandwidth(0);
+      openCtx.setOutLocus(encodeLocus(loc));
+      session.emitRipple({
+        ttl: 0.55,
+        actorId: loc.entityId,
+        radius: 0.9,
+        kind: 'spawn',
+        concept: conceptName,
+        label: `${tieKind} (${maxHops} hops)`,
+      });
+      session.pushEvent({
+        run: runId,
+        type: 'carrier-spawn',
+        detail: `${conceptName} (${measureName}, maxHops=${maxHops}) launched at ${loc.entityId}`,
+        node: Number(info.channelId),
+        actorId: loc.entityId,
+      });
+      session.pushPulse({
+        channelId: Number(info.channelId),
+        runId,
+        kind: 'out-open',
+        measure: measureName,
+        concept: conceptName,
+        amount: 0,
+      });
+      return;
+    }
+
+    // ---- channel(rate): finite bandwidth when rate > 0 ----
+    if (conceptName === 'channel') {
+      const rate = paramAt(info.params, 0, 0);
+      if (rate > 0) {
+        openCtx.setBandwidth(clamp(rate, 0.01, 500));
+      }
+      session.emitters.set(key, {
+        vizId: session.allocVizId(),
+        runId,
+        channelId: info.channelId,
+        conceptName: 'channel',
+        measureName,
+        anchorId: loc.entityId,
+        elapsed: 0,
+      });
+      openCtx.setOutLocus(encodeLocus(loc));
+      return;
+    }
+
+    // ---- Reversible Persistent Bindings (5): ward, veil, summon, bind_vow, consecrate ----
+    if (BINDING_CONCEPTS.has(conceptName)) {
+      const kind = conceptName as BindingConceptName;
+      const handles: number[] = [];
+      let entityIds: string[] = [loc.entityId];
+      const upkeep = clamp(paramAt(info.params, 1, kind === 'summon' ? 12 : kind === 'ward' ? 10 : 8), 0.5, 200);
+      let outLoc: OccultLocusData = loc;
+      let strength = paramAt(info.params, 0, 1);
+      let summonId: string | undefined;
+
+      if (kind === 'ward') {
+        strength = clamp(paramAt(info.params, 0, 40), 1, 500);
+        entityIds = resolveOccultTargets(session.world, loc);
+        for (const eid of entityIds) {
+          const h = session.allocHandle();
+          session.world.setWard(h, eid, strength, measureName);
+          handles.push(h);
+        }
+      } else if (kind === 'veil') {
+        strength = clamp(paramAt(info.params, 0, 25), 1, 200);
+        entityIds = resolveOccultTargets(session.world, loc);
+        for (const eid of entityIds) {
+          const h = session.allocHandle();
+          session.world.setVeil(h, eid, strength);
+          handles.push(h);
+        }
+      } else if (kind === 'summon') {
+        const h = session.allocHandle();
+        handles.push(h);
+        strength = clamp(paramAt(info.params, 0, 30), 1, 200);
+        const anchor = session.world.entity(loc.entityId);
+        const spawned = session.world.spawnSummon(h, loc.entityId, measureName, strength);
+        summonId = spawned ? spawned.id : loc.entityId;
+        entityIds = [summonId];
+        // Radiate the summon's FLOW aura across the sanctum rather than self-saturating only the summon.
+        outLoc = makeOccultLocusData(summonId, {
+          scope: 'sanctum',
+          ...(anchor?.sanctumId !== undefined ? { groupId: anchor.sanctumId } : {}),
+          fromEntity: loc.fromEntity ?? loc.entityId,
+          targetEntityId: loc.entityId,
+          ...(loc.rite !== undefined ? { rite: loc.rite } : {}),
+        });
+      } else if (kind === 'bind_vow') {
+        const h = session.allocHandle();
+        handles.push(h);
+        strength = clamp(paramAt(info.params, 0, 0.5), 0.1, 1.0);
+        const { fromId, toId } = resolvePairEndpoints(session.world, loc);
+        entityIds = [fromId, toId];
+        const tieKind: TieKind =
+          measureName === 'blood'
+            ? 'bloodline'
+            : measureName === 'hex'
+              ? 'curse'
+              : 'covenant';
+        const weight = clamp(0.4 + strength * 0.55, 0.2, 0.98);
+        session.world.bindVow(h, fromId, toId, weight, tieKind);
+        outLoc = makeOccultLocusData(fromId, {
+          scope: 'pair',
+          targetEntityId: toId,
+          fromEntity: fromId,
+          ...(loc.rite !== undefined ? { rite: loc.rite } : {}),
+        });
+      } else if (kind === 'consecrate') {
+        const h = session.allocHandle();
+        handles.push(h);
+        const rawStr = paramAt(info.params, 0, 1.5);
+        strength = clamp(rawStr < 1 ? 1 + rawStr : rawStr, 1.05, 4.0);
+        entityIds = resolveOccultTargets(session.world, loc);
+        session.world.setConsecration(h, entityIds, measureName, strength);
+      }
+
+      const primaryHandle = handles[0] ?? session.allocHandle();
+      session.bindings.set(key, {
+        handle: primaryHandle,
+        handles,
+        entityIds,
+        vizId: session.allocVizId(),
+        runId,
+        channelId: info.channelId,
+        kind,
+        measureName,
+        strength,
+        anchorId: loc.entityId,
+        ...(summonId !== undefined ? { summonId } : {}),
+      });
+      openCtx.setBandwidth(upkeep);
+      openCtx.setOutLocus(encodeLocus(outLoc));
+      session.emitRipple({
+        ttl: 0.75,
+        actorId: summonId ?? loc.entityId,
+        radius: 1.15,
+        kind: kind === 'summon' ? 'spawn' : 'modulate',
+        concept: kind,
+        label: kind === 'summon' ? `summon:${summonId ?? loc.entityId}` : `${kind} (${strength.toFixed(1)})`,
+      });
+      session.pushEvent({
+        run: runId,
+        type: 'binding-open',
+        detail: `${kind} opened (strength=${strength.toFixed(2)}, upkeep=${upkeep.toFixed(1)}/s) @ ${summonId ?? loc.entityId}`,
+        node: Number(info.channelId),
+        actorId: summonId ?? loc.entityId,
+      });
+      session.pushPulse({
+        channelId: Number(info.channelId),
+        runId,
+        kind: 'out-open',
+        measure: measureName,
+        concept: kind,
+        amount: 0,
+      });
+      return;
+    }
+
+    // ---- Divination Sensors (3): timeout === 0 instant, timeout > 0 B_eff = 0 sealed wait ----
+    if (DIVINATION_CONCEPTS.has(conceptName)) {
+      const divKind = conceptName as DivinationConceptName;
+      const timeoutIdx = divKind === 'divine_tie' ? 0 : 1;
+      const timeout = clamp(paramAt(info.params, timeoutIdx, 0), 0, 30);
+      if (timeout > 0) {
         openCtx.setBandwidth(0);
-        const rec = findOccultThreadRecord(session, runId, loc);
-        const vizId = session.nextVizId++;
-        session.contacts.set(key, {
-          vizId,
+        session.divinations.set(key, {
+          vizId: session.allocVizId(),
           runId,
           channelId: info.channelId,
-          mode,
-          gain,
-          threadId: rec?.id ?? extractThreadIdFromRite(loc.rite) ?? session.latestThreadByRun.get(runId) ?? null,
-          lastSeenHop: rec?.hopCount ?? 0,
+          conceptName: divKind,
+          timeout,
+          elapsed: 0,
+          ready: 0,
           anchorId: loc.entityId,
         });
       }
@@ -1762,15 +1971,18 @@ export function createOccultAdapter(
         runId,
         kind: 'out-open',
         measure: measureName,
-        concept: 'contact',
+        concept: divKind,
         amount: 0,
       });
+      return;
     }
+
+    openCtx.setOutLocus(encodeLocus(loc));
   });
 
   // ---- 5. outChannelPulse ----
   ab.setOutChannelPulse((session, info, outCtx) => {
-    const runId = Number(info.sourceTag);
+    const runId = runIdOf(session, info.sourceTag);
     const measureName = mName(info.measureId);
     if (info.conceptId === CONCEPT_ID_NONE || outCtx === null) {
       session.recordUnhandled(measureName, info.budget, runId);
@@ -1784,72 +1996,29 @@ export function createOccultAdapter(
       });
       return;
     }
-
-    if (info.conceptId === conceptIds.emit) {
-      deliverOccultEmit(
-        session,
-        runId,
-        info.channelId,
-        measureName,
-        info.params,
-        info.budget,
-        info.inLocus,
-        outCtx,
-      );
-      return;
-    }
-
-    if (info.conceptId === conceptIds.sensor) {
-      const loc = resolveOccultLocus(session.world, info.inLocus);
-      const kind = paramAt(info.params, SENSOR_PARAM.kind, SENSOR_KIND.OMEN);
-      const radius = paramAt(info.params, SENSOR_PARAM.radius, 3.0);
-      const threshold = paramAt(info.params, SENSOR_PARAM.threshold, 1);
-      const gain = clamp(paramAt(info.params, SENSOR_PARAM.gain, 1), 0, 1);
-      const { value, peakEntityId } = senseOccultSignal(session.world, loc.entityId, kind, radius);
+    const conceptName = cName(info.conceptId);
+    if (!conceptName) {
       outCtx.consume(0);
-      if (value >= threshold) {
-        const hitLoc: OccultLocusData = {
-          kind: 'occult',
-          entityId: peakEntityId,
-          fromEntity: loc.entityId,
-        };
-        outCtx.setOutLocus(encodeLocus(hitLoc));
-        outCtx.addMatch(encodeLocus(hitLoc), gain);
-        session.emitRipple({
-          ttl: 0.65,
-          actorId: peakEntityId,
-          radius: 1.0,
-          kind: 'fire',
-          concept: 'sensor',
-          label: `omen>=${threshold.toFixed(0)}`,
-        });
-      }
       return;
     }
-
-    if (info.conceptId === conceptIds.contact) {
-      const mode = Math.round(paramAt(info.params, CONTACT_PARAM.mode, CONTACT_MODE.IMPACT));
-      const gain = clamp(paramAt(info.params, CONTACT_PARAM.gain, 1), 0, 1);
-      evaluateOccultContact(
-        session,
-        runId,
-        info.channelId,
-        measureName,
-        mode,
-        gain,
-        info.inLocus,
-        outCtx,
-      );
-      return;
-    }
-
-    outCtx.consume(info.budget);
-    session.recordAbsorbed(measureName, info.budget, runId);
+    settleImmediateOccultConcept(
+      session,
+      runId,
+      info.channelId,
+      conceptName,
+      info.measureId,
+      measureName,
+      info.params,
+      info.budget,
+      info.inLocus,
+      outCtx,
+      'pulse',
+    );
   });
 
   // ---- 6. outChannelStream ----
   ab.setOutChannelStream((session, info, outCtx) => {
-    const runId = Number(info.sourceTag);
+    const runId = runIdOf(session, info.sourceTag);
     const measureName = mName(info.measureId);
     if (info.conceptId === CONCEPT_ID_NONE || outCtx === null) {
       session.recordUnhandled(measureName, info.budget, runId);
@@ -1865,522 +2034,426 @@ export function createOccultAdapter(
     }
 
     const key = chKey(info.sourceTag, info.channelId);
+    const conceptName = cName(info.conceptId);
+    if (!conceptName) {
+      outCtx.consume(0);
+      return;
+    }
 
-    // ---- Continuous projectile stream in 0D ----
-    const jet = session.jets.get(key);
-    if (jet !== undefined) {
-      if (info.budget > 0) {
-        deliverOccultEmit(
-          session,
-          runId,
-          info.channelId,
-          measureName,
-          [jet.radius, SHAPE.SPHERE, 0, 0.8, 1, 0, 0, 0],
-          info.budget,
-          info.inLocus,
-          outCtx,
-          'bloodline',
-        );
+    // ---- hold(duration) ----
+    if (conceptName === 'hold') {
+      const h = session.holds.get(key);
+      if (!h) {
+        outCtx.close();
+        return;
+      }
+      if (info.dTau <= 0) return;
+      h.elapsed += info.dTau;
+      if (h.elapsed >= h.duration) {
+        outCtx.consume(0);
+        outCtx.close();
+        session.emitRipple({
+          ttl: 0.65,
+          actorId: h.anchorId,
+          radius: 1.0,
+          kind: 'rest',
+          concept: 'hold',
+          label: 'unseal',
+        });
       }
       return;
     }
 
-    // ---- thread (and ballistic projectile fallback) ----
-    if (info.conceptId === conceptIds.thread || info.conceptId === conceptIds.projectile) {
-      const th = session.threads.get(key);
-      if (!th) {
-        outCtx.consume(info.budget);
-        session.recordAbsorbed(measureName, info.budget, runId);
+    // ---- pulse_repeat(count, interval) ----
+    if (conceptName === 'pulse_repeat') {
+      const rep = session.repeats.get(key);
+      if (!rep) {
+        outCtx.close();
+        return;
+      }
+      if (info.dTau <= 0) return;
+      const loc = resolveOccultLocus(session.world, info.inLocus);
+      rep.anchorId = loc.entityId;
+      rep.timer += info.dTau;
+
+      while (rep.remainingBursts > 0 && rep.timer >= rep.interval) {
+        rep.timer -= rep.interval;
+        rep.remainingBursts--;
+        session.emitRipple({
+          ttl: 0.5,
+          actorId: rep.anchorId,
+          radius: 0.9,
+          kind: 'pulse',
+          concept: 'pulse_repeat',
+          label: `burst ${rep.totalBursts - rep.remainingBursts}/${rep.totalBursts}`,
+        });
+      }
+
+      if (rep.remainingBursts <= 0) {
+        const encoded = encodeLocus(loc);
+        const gains = makeExactEqualGains(rep.totalBursts, 0.85);
+        outCtx.consume(0);
+        outCtx.setOutLocus(encoded);
+        for (const g of gains) {
+          outCtx.addMatch(encoded, g);
+        }
+        outCtx.close();
+        session.pushEvent({
+          run: runId,
+          type: 'fire',
+          detail: `pulse_repeat released ${rep.totalBursts} burst(s) @ ${rep.anchorId}`,
+          node: Number(info.channelId),
+          actorId: rep.anchorId,
+        });
+      }
+      return;
+    }
+
+    // ---- 4 Classical Sympathetic Conduit Walkers ----
+    if (isWalkConcept(conceptName)) {
+      const st = session.walks.get(key);
+      if (!st) {
+        outCtx.close();
         return;
       }
       if (info.dTau <= 0) return;
 
-      const arrivedSteps: Array<{ entityId: string; fromEntity: string }> = [];
-      if (!th.stopped) {
-        th.timer += info.dTau;
-        while (!th.stopped && th.timer >= th.stepDelay) {
-          th.timer -= th.stepDelay;
-          if (!th.nextId || th.stepsLeft <= 0) {
-            th.stopped = true;
+      const isHostile =
+        st.tieKind === 'curse' ||
+        (isOccultMeasure(st.measureName) &&
+          HOSTILE_OCCULT_MEASURES.has(st.measureName as OccultMeasureName));
+
+      if (!st.stopped) {
+        st.timer += info.dTau;
+        while (!st.stopped && st.timer >= st.hopDelay) {
+          st.timer -= st.hopDelay;
+          const step = session.world.stepConduit(
+            st.currentId,
+            st.tieKind,
+            st.visited,
+            st.preferredIds,
+          );
+          if (step.nextId === null) {
+            st.previewNextId = null;
+            st.stopped = true;
             break;
           }
-          const prev = th.currentId;
-          const arrived = th.nextId;
+
+          const prev = st.currentId;
+          const arrived = step.nextId;
           const target = session.world.entity(arrived);
-          if (th.visited.has(arrived)) {
-            th.echoLeft = Math.max(0, th.echoLeft - 1);
+
+          // Check ward interception on hostile arrival at a warded entity using carried run mass.
+          if (isHostile && target && session.world.wardOf(target) > 0) {
+            const strike =
+              info.budget > 0 ? info.budget : clamp(st.carriedEstimate * 0.3, 18, 220);
+            const inter = session.world.interceptWard(arrived, st.measureName, strike);
+            if (inter.brokenWards.length > 0) {
+              session.pollBrokenWards();
+              session.emitRipple({
+                ttl: 0.75,
+                actorId: arrived,
+                radius: 1.2,
+                kind: 'contact',
+                concept: st.conceptName,
+                label: 'ward-shatter',
+              });
+              session.pushEvent({
+                run: runId,
+                type: 'ward-shatter',
+                detail: `${st.conceptName} shattered ward on ${arrived}`,
+                node: Number(info.channelId),
+                actorId: arrived,
+              });
+            }
+            const repelled =
+              inter.brokenWards.length === 0 || inter.remaining <= 1e-9;
+            if (repelled) {
+              st.repelledByWard = true;
+              st.wardedNodeId = arrived;
+              st.previewNextId = null;
+              st.stopped = true;
+              session.emitRipple({
+                ttl: 0.75,
+                actorId: arrived,
+                radius: 1.15,
+                kind: 'rest',
+                concept: st.conceptName,
+                label: `ward-repel @ ${arrived}`,
+              });
+              session.pushEvent({
+                run: runId,
+                type: 'ward-intercept',
+                detail: `${st.conceptName} repelled by ward on ${arrived}; backlash to ${st.originId}`,
+                node: Number(info.channelId),
+                actorId: arrived,
+              });
+              break;
+            }
           }
-          th.visited.add(arrived);
-          th.fromId = prev;
-          th.currentId = arrived;
-          th.stepsLeft--;
-          arrivedSteps.push({ entityId: arrived, fromEntity: prev });
 
-          // Strong unconcealed ward seal halts the ritual thread upon arrival
-          const ward = target ? session.world.wardOf(target) : 0;
-          if (ward > 0.6 && th.conceal < ward * 0.7) {
-            th.nextId = null;
-            th.stopped = true;
-          } else if (th.stepsLeft <= 0) {
-            th.nextId = null;
-            th.stopped = true;
-          } else {
-            th.nextId = pickNextEntity(session.world, th);
-            if (!th.nextId) th.stopped = true;
-          }
-        }
-      }
+          st.visited.add(arrived);
+          st.fromId = prev;
+          st.currentId = arrived;
+          st.hopsDone++;
 
-      syncRitualViz(session.world, th);
-      const rec = session.threadRecords.get(th.threadId);
-      if (rec) {
-        rec.currentEntityId = th.currentId;
-        rec.fromEntityId = th.fromId;
-        if (arrivedSteps.length > 0) {
-          const lastStep = arrivedSteps[arrivedSteps.length - 1]!;
-          rec.hopCount += arrivedSteps.length;
-          rec.lastHopEntityId = lastStep.entityId;
-          rec.lastHopFromId = lastStep.fromEntity;
-        }
-        if (th.stopped) {
-          rec.completed = true;
-          rec.expiredNaturally = th.stepsLeft <= 0;
-          rec.haltedEarly = th.stepsLeft > 0;
-        }
-      }
+          const reachedLoc = makeOccultLocusData(arrived, {
+            scope: 'entity',
+            fromEntity: st.originId,
+            ...(st.rite !== undefined ? { rite: st.rite } : {}),
+          });
+          st.reached.push(reachedLoc);
 
-      const curLoc: OccultLocusData = {
-        kind: 'occult',
-        entityId: th.currentId,
-        fromEntity: th.fromId,
-        rite: packThreadRite(th.threadId, th.rite),
-      };
-      outCtx.setOutLocus(encodeLocus(curLoc));
-
-      if (th.stopped) {
-        outCtx.consume(0);
-        for (const st of arrivedSteps) {
           session.emitRipple({
-            ttl: 0.65,
-            actorId: st.entityId,
+            ttl: 0.6,
+            actorId: arrived,
             radius: 0.9,
             kind: 'contact',
-            concept: measureName,
-            label: `rite -> ${st.entityId}`,
+            concept: st.conceptName,
+            label: `${st.tieKind} -> ${arrived}`,
           });
           session.pushEvent({
             run: runId,
             type: 'carrier-contact',
-            detail: `ritual#${th.vizId} reached ${st.entityId} from ${st.fromEntity}`,
+            detail: `${st.conceptName} traversed ${prev} -> ${arrived} (${st.hopsDone}/${st.maxHops})`,
             node: Number(info.channelId),
-            actorId: st.entityId,
+            actorId: arrived,
           });
+
+          if (st.hopsDone >= st.maxHops) {
+            st.previewNextId = null;
+            st.stopped = true;
+          } else {
+            const nextPreview = session.world.stepConduit(
+              st.currentId,
+              st.tieKind,
+              st.visited,
+              st.preferredIds,
+            );
+            st.previewNextId = nextPreview.nextId;
+            if (nextPreview.nextId === null) {
+              st.stopped = true;
+            }
+          }
         }
+      }
+
+      syncConduitThreadViz(session.world, st);
+
+      if (st.stopped) {
+        const finalLoc = st.repelledByWard
+          ? makeOccultLocusData(st.originId, {
+              scope: 'entity',
+              fromEntity: st.originId,
+              ...(st.wardedNodeId !== undefined ? { targetEntityId: st.wardedNodeId } : {}),
+              ...(st.rite !== undefined ? { rite: st.rite } : {}),
+            })
+          : makeOccultLocusData(st.currentId, {
+              scope: 'entity',
+              fromEntity: st.originId,
+              ...(st.rite !== undefined ? { rite: st.rite } : {}),
+            });
+        outCtx.consume(0);
+        outCtx.setOutLocus(encodeLocus(finalLoc));
+
+        if (st.reached.length > 0) {
+          const fullReach = !st.repelledByWard && st.reached.length >= st.maxHops;
+          const matchTotal = fullReach
+            ? 0.85
+            : Math.min(0.85, st.reached.length / Math.max(1, st.maxHops));
+          const gains = makeExactEqualGains(st.reached.length, matchTotal);
+          for (let i = 0; i < st.reached.length; i++) {
+            outCtx.addMatch(encodeLocus(st.reached[i]!), gains[i]!);
+          }
+        }
+
         session.emitRipple({
-          ttl: 0.75,
-          actorId: th.currentId,
+          ttl: 0.7,
+          actorId: st.repelledByWard ? st.originId : st.currentId,
           radius: 1.1,
-          kind: 'rest',
-          concept: measureName,
-          label: `unseal @ ${th.currentId}`,
+          kind: st.repelledByWard ? 'rest' : 'match',
+          concept: st.conceptName,
+          label: st.repelledByWard
+            ? `backlash @ ${st.originId}`
+            : `reached ${st.reached.length}`,
         });
         session.pushEvent({
           run: runId,
           type: 'carrier-end',
-          detail: `ritual#${th.vizId} concluded at ${th.currentId} (${th.visited.size - 1} step(s))`,
+          detail: `${st.conceptName} ended @ ${st.repelledByWard ? st.originId : st.currentId} (hops=${st.reached.length}/${st.maxHops}${st.repelledByWard ? ', ward-backlash' : ''})`,
           node: Number(info.channelId),
-          actorId: th.currentId,
+          actorId: st.repelledByWard ? st.originId : st.currentId,
         });
-        // Unseal 100% of remaining charge cleanly to REST (zero terminus MatchSpill!)
+        outCtx.close();
+      }
+      return;
+    }
+
+    // ---- Reversible Persistent Bindings (5) ----
+    if (BINDING_CONCEPTS.has(conceptName)) {
+      const b = session.bindings.get(key);
+      if (!b) {
+        outCtx.consume(0);
         outCtx.close();
         return;
       }
 
-      if (arrivedSteps.length > 0) {
-        if (th.isProjectile) {
-          // Pure decoupled projectile carrier: record hops for downstream `contact(PIERCE|BOUNCE)`,
-          // consume upkeep slice without emitting MatchSpill on projectile's absent MATCH exit.
-          outCtx.consume(info.budget);
-          session.recordAbsorbed(measureName, info.budget, runId);
-          for (const st of arrivedSteps) {
-            session.emitRipple({
-              ttl: 0.6,
-              actorId: st.entityId,
-              radius: 0.85,
-              kind: 'contact',
-              concept: measureName,
-              label: `rite -> ${st.entityId}`,
-            });
-            session.pushEvent({
-              run: runId,
-              type: 'carrier-contact',
-              detail: `bolt-ritual#${th.vizId} traversed ${st.fromEntity} -> ${st.entityId}`,
-              node: Number(info.channelId),
-              actorId: st.entityId,
-            });
+      if (b.kind === 'ward') {
+        session.pollBrokenWards();
+        let anyBroken = false;
+        for (const h of b.handles) {
+          if (session.pendingBrokenWardChannels.delete(h)) {
+            anyBroken = true;
           }
-          return;
         }
-
-        outCtx.consume(0);
-        const share = 1.0 / arrivedSteps.length;
-        for (const st of arrivedSteps) {
-          const hopLoc: OccultLocusData = {
-            kind: 'occult',
-            entityId: st.entityId,
-            fromEntity: st.fromEntity,
-            rite: packThreadRite(th.threadId, th.rite),
-          };
-          outCtx.addMatch(encodeLocus(hopLoc), share);
-          session.emitRipple({
-            ttl: 0.6,
-            actorId: st.entityId,
-            radius: 0.85,
-            kind: 'contact',
-            concept: measureName,
-            label: `rite -> ${st.entityId}`,
-          });
-          session.pushEvent({
-            run: runId,
-            type: 'carrier-contact',
-            detail: `ritual#${th.vizId} traversed ${st.fromEntity} -> ${st.entityId}`,
-            node: Number(info.channelId),
-            actorId: st.entityId,
-          });
-          session.pushPulse({
-            channelId: Number(info.channelId),
-            runId,
-            kind: 'stream',
-            measure: measureName,
-            concept: 'thread',
-            amount: info.budget * share,
-          });
-        }
-        return;
-      }
-
-      // Mid-tie propagation tick: consume upkeep slice with zero premature REST leak
-      outCtx.consume(info.budget);
-      session.recordAbsorbed(measureName, info.budget, runId);
-      return;
-    }
-
-    // ---- emit ----
-    if (info.conceptId === conceptIds.emit) {
-      const em = session.emitters.get(key);
-      if (em) em.elapsed += Math.max(0, info.dTau);
-      deliverOccultEmit(
-        session,
-        runId,
-        info.channelId,
-        measureName,
-        info.params,
-        info.budget,
-        info.inLocus,
-        outCtx,
-      );
-      return;
-    }
-
-    // ---- modulate ----
-    if (info.conceptId === conceptIds.modulate) {
-      const mod = session.mods.get(key);
-      if (!mod) {
-        outCtx.consume(info.budget);
-        session.recordAbsorbed(measureName, info.budget, runId);
-        return;
-      }
-      if (info.dTau <= 0) return;
-
-      mod.elapsed += info.dTau;
-      if (mod.shatterRatio > 0 && mod.elapsed >= Math.max(0.25, (1 - mod.shatterRatio) * 1.5)) {
-        outCtx.consume(0);
-        outCtx.close();
-        session.pushEvent({
-          run: runId,
-          type: 'modifier-revoke',
-          detail: `${mod.kind} shattered at ${mod.anchorId}, unsealing recoil`,
-          node: Number(info.channelId),
-          actorId: mod.anchorId,
-        });
-        return;
-      }
-
-      if (info.budget > 0) {
-        outCtx.consume(info.budget);
-        session.recordAbsorbed(measureName, info.budget, runId);
-        session.pushPulse({
-          channelId: Number(info.channelId),
-          runId,
-          kind: 'stream',
-          measure: measureName,
-          concept: 'modulate',
-          amount: info.budget,
-        });
-      }
-      return;
-    }
-
-    // ---- sensor ----
-    if (info.conceptId === conceptIds.sensor) {
-      const sens = session.sensors.get(key);
-      if (!sens) {
-        outCtx.close();
-        return;
-      }
-      const loc = resolveOccultLocus(session.world, info.inLocus);
-      sens.anchorId = loc.entityId;
-      const { value, peakEntityId } = senseOccultSignal(
-        session.world,
-        sens.anchorId,
-        sens.kind,
-        sens.radius,
-      );
-      sens.ready = clamp(value / Math.max(sens.threshold, 1e-6), 0, 1);
-
-      if (sens.holdMode > 0.5) {
-        if (value >= sens.threshold) {
-          const hitLoc: OccultLocusData = {
-            kind: 'occult',
-            entityId: peakEntityId,
-            fromEntity: sens.anchorId,
-          };
+        if (anyBroken) {
           outCtx.consume(0);
-          outCtx.setOutLocus(encodeLocus(hitLoc));
-          outCtx.addMatch(encodeLocus(hitLoc), sens.gain);
           outCtx.close();
           session.emitRipple({
             ttl: 0.8,
-            actorId: peakEntityId,
-            radius: 1.2,
-            kind: 'fire',
-            concept: 'sensor',
-            label: `omen (${value.toFixed(1)})`,
+            actorId: b.anchorId,
+            radius: 1.25,
+            kind: 'rest',
+            concept: 'ward',
+            label: 'ward-broken -> REST',
           });
           session.pushEvent({
             run: runId,
-            type: 'fire',
-            detail: `divination triggered at ${peakEntityId} (${value.toFixed(1)} >= ${sens.threshold.toFixed(1)})`,
+            type: 'ward-break',
+            detail: `ward on ${b.anchorId} shattered; unsealing remaining essence to REST`,
             node: Number(info.channelId),
-            actorId: peakEntityId,
+            actorId: b.anchorId,
           });
+          return;
         }
-        return;
       }
 
-      outCtx.consume(0);
-      if (value >= sens.threshold) {
-        const hitLoc: OccultLocusData = {
-          kind: 'occult',
-          entityId: peakEntityId,
-          fromEntity: sens.anchorId,
-        };
-        outCtx.setOutLocus(encodeLocus(hitLoc));
-        outCtx.addMatch(encodeLocus(hitLoc), sens.gain);
-      }
-      return;
-    }
-
-    // ---- periodic ----
-    if (info.conceptId === conceptIds.periodic) {
-      const per = session.periodics.get(key);
-      if (!per) {
+      if (info.budget > 0) {
+        session.recordConversionTraffic(info.measureId, info.budget, runId);
         outCtx.consume(info.budget);
         session.recordAbsorbed(measureName, info.budget, runId);
-        return;
-      }
-      if (info.dTau <= 0) return;
-
-      const inLoc = resolveOccultLocus(session.world, info.inLocus);
-      if (inLoc.entityId !== per.anchorId) {
-        per.anchorId = inLoc.entityId;
-        const linked = session.world.linksOf(per.anchorId).map((l) => l.entity.id);
-        per.ringIds = linked.length > 0 ? [per.anchorId, ...linked] : [per.anchorId];
-        per.ringCursor = per.ringCursor % per.ringIds.length;
-      }
-
-      per.timer += info.dTau;
-      if (per.timer >= per.cooldown || !per.firedOnce) {
-        if (per.firedOnce) per.timer -= per.cooldown;
-        else per.timer = 0;
-        per.firedOnce = true;
-
-        const targetId =
-          per.orbitMode > 0.5 || Math.abs(per.sweepRate) > 0.01
-            ? per.ringIds[per.ringCursor++ % per.ringIds.length]!
-            : per.anchorId;
-        const pulseLoc: OccultLocusData = {
-          kind: 'occult',
-          entityId: targetId,
-          fromEntity: per.anchorId,
-        };
-        outCtx.consume(0);
-        outCtx.setOutLocus(encodeLocus(pulseLoc));
-        outCtx.addMatch(encodeLocus(pulseLoc), 1.0);
-        session.emitRipple({
-          ttl: 0.55,
-          actorId: targetId,
-          radius: 0.9,
-          kind: 'fire',
-          concept: measureName,
-          label: 'rite-pulse',
-        });
         session.pushPulse({
           channelId: Number(info.channelId),
           runId,
           kind: 'stream',
           measure: measureName,
-          concept: 'periodic',
+          concept: b.kind,
           amount: info.budget,
         });
-        return;
-      }
-
-      outCtx.consume(info.budget);
-      session.recordAbsorbed(measureName, info.budget, runId);
-      return;
-    }
-
-    // ---- delay (B_eff = 0 sealed hold) ----
-    if (info.conceptId === conceptIds.delay) {
-      const d = session.delays.get(key);
-      if (!d) {
-        outCtx.close();
-        return;
-      }
-      if (info.dTau <= 0) return;
-
-      d.elapsed += info.dTau;
-      if (d.elapsed >= d.duration) {
-        outCtx.consume(0);
-        outCtx.close();
-        session.emitRipple({
-          ttl: 0.75,
-          actorId: d.anchorId,
-          radius: 1.1,
-          kind: 'fire',
-          concept: 'delay',
-          label: 'omen release',
-        });
-        session.pushEvent({
-          run: runId,
-          type: 'fire',
-          detail: `ritual delay expired (${d.duration.toFixed(2)}s) at ${d.anchorId}`,
-          node: Number(info.channelId),
-          actorId: d.anchorId,
-        });
       }
       return;
     }
 
-    // ---- contact (Concept #8: PIERCE/BOUNCE B_eff=0 sealed hold or continuous IMPACT/EXPIRE) ----
-    if (info.conceptId === conceptIds.contact) {
-      const mode = Math.round(paramAt(info.params, CONTACT_PARAM.mode, CONTACT_MODE.IMPACT));
-      const gain = clamp(paramAt(info.params, CONTACT_PARAM.gain, 1), 0, 1);
-
-      if (mode === CONTACT_MODE.PIERCE || mode === CONTACT_MODE.BOUNCE) {
-        const hold = session.contacts.get(key);
-        if (!hold) {
+    // ---- Sealed-wait Divination Sensors (timeout > 0) ----
+    if (DIVINATION_CONCEPTS.has(conceptName)) {
+      const div = session.divinations.get(key);
+      if (div) {
+        const loc = resolveOccultLocus(session.world, info.inLocus);
+        div.anchorId = loc.entityId;
+        const evalRes = evaluateOccultDivination(
+          session.world,
+          div.conceptName,
+          measureName,
+          info.params,
+          loc,
+        );
+        if (evalRes.matched) {
           outCtx.consume(0);
-          outCtx.close();
-          return;
-        }
-        const inLoc = resolveOccultLocus(session.world, info.inLocus);
-        hold.anchorId = inLoc.entityId;
-        if (!hold.threadId) {
-          hold.threadId =
-            extractThreadIdFromRite(inLoc.rite) ??
-            session.latestThreadByRun.get(runId) ??
-            null;
-        }
-        const rec = hold.threadId ? session.threadRecords.get(hold.threadId) : undefined;
-        if (rec && rec.hopCount > hold.lastSeenHop) {
-          hold.lastSeenHop = rec.hopCount;
-          const hopLoc: OccultLocusData = {
-            kind: 'occult',
-            entityId: rec.lastHopEntityId ?? rec.currentEntityId,
-            fromEntity: rec.lastHopFromId ?? rec.fromEntityId,
-            rite: packThreadRite(rec.id, inLoc.rite),
-          };
-          outCtx.consume(0);
-          outCtx.setOutLocus(encodeLocus(hopLoc));
-          outCtx.addMatch(encodeLocus(hopLoc), hold.gain);
+          emitOccultDivinationMatches(
+            div.conceptName,
+            loc,
+            evalRes.matchedIds,
+            evalRes.hitEntityId,
+            outCtx,
+          );
           outCtx.close();
           session.emitRipple({
-            ttl: 0.65,
-            actorId: hopLoc.entityId,
-            radius: 0.95,
-            kind: 'match',
-            concept: measureName,
-            label: mode === CONTACT_MODE.PIERCE ? 'pierce-rite' : 'bounce-rite',
-          });
-          session.pushPulse({
-            channelId: Number(info.channelId),
-            runId,
-            kind: 'pulse',
-            measure: measureName,
-            concept: 'contact',
-            amount: hold.gain,
+            ttl: 0.75,
+            actorId: evalRes.hitEntityId,
+            radius: 1.15,
+            kind: 'fire',
+            concept: div.conceptName,
+            label: evalRes.label,
           });
           return;
         }
-        // Close cleanly when parent thread completes so no orphaned sealed energy remains
-        if (!rec || rec.completed) {
-          outCtx.consume(0);
-          outCtx.close();
+        if (info.dTau > 0) {
+          div.elapsed += info.dTau;
+          div.ready = Math.max(
+            evalRes.readiness,
+            clamp(div.elapsed / Math.max(div.timeout, 1e-6), 0, 1),
+          );
+          if (div.elapsed >= div.timeout) {
+            if (evalRes.masked) {
+              session.world.logEvent(div.anchorId, 'VEIL MASKED!', '#818cf8', 2.4);
+            }
+            outCtx.consume(0);
+            outCtx.close();
+            session.emitRipple({
+              ttl: 0.6,
+              actorId: div.anchorId,
+              radius: 0.9,
+              kind: 'rest',
+              concept: div.conceptName,
+              label: 'timeout',
+            });
+          }
         }
         return;
       }
-
-      evaluateOccultContact(
-        session,
-        runId,
-        info.channelId,
-        measureName,
-        mode,
-        gain,
-        info.inLocus,
-        outCtx,
-      );
-      return;
     }
 
-    outCtx.consume(info.budget);
-    session.recordAbsorbed(measureName, info.budget, runId);
+    // ---- Immediate or rate-limited channel, purge, mark_true_name, transfuse, sever_tie, split_echo, scopers, instant divination ----
+    const em = session.emitters.get(key);
+    if (em && info.dTau > 0) {
+      em.elapsed += info.dTau;
+    }
+    settleImmediateOccultConcept(
+      session,
+      runId,
+      info.channelId,
+      conceptName,
+      info.measureId,
+      measureName,
+      info.params,
+      info.budget,
+      info.inLocus,
+      outCtx,
+      'stream',
+    );
   });
 
   // ---- 7. outChannelClose ----
   ab.setOutChannelClose((session, info) => {
-    const runId = Number(info.sourceTag);
+    const runId = runIdOf(session, info.sourceTag);
     const key = chKey(info.sourceTag, info.channelId);
 
-    const th = session.threads.get(key);
-    if (th) {
-      const rec = session.threadRecords.get(th.threadId);
-      if (rec && !rec.completed) {
-        rec.completed = true;
-        rec.expiredNaturally = th.stepsLeft <= 0;
-        rec.haltedEarly = th.stepsLeft > 0;
-      }
-      session.world.activeThreads.delete(th.vizId);
-      session.threads.delete(key);
+    const w = session.walks.get(key);
+    if (w) {
+      session.world.activeThreads.delete(w.vizId);
+      session.world.syncThreadArray();
+      session.walks.delete(key);
     }
 
-    session.contacts.delete(key);
-    session.jets.delete(key);
-    session.emitters.delete(key);
-    session.sensors.delete(key);
-    session.periodics.delete(key);
-    session.delays.delete(key);
-
-    const mod = session.mods.get(key);
-    if (mod) {
-      for (const e of mod.entities) {
-        if (mod.kind === 'ward-seal') e.wardSeal.delete(mod.handle);
-        else if (mod.kind === 'conceal') e.conceal.delete(mod.handle);
-        else e.sympathy.delete(mod.handle);
+    const b = session.bindings.get(key);
+    if (b) {
+      if (b.kind === 'ward') {
+        for (const h of b.handles) {
+          session.world.removeWard(h);
+          session.pendingBrokenWardChannels.delete(h);
+        }
+      } else if (b.kind === 'veil') {
+        for (const h of b.handles) {
+          session.world.removeVeil(h);
+        }
+      } else if (b.kind === 'summon') {
+        session.world.banishSummon(b.handle);
+      } else if (b.kind === 'bind_vow') {
+        session.world.unbindVow(b.handle);
+      } else if (b.kind === 'consecrate') {
+        session.world.removeConsecration(b.handle);
       }
-      session.mods.delete(key);
+      session.bindings.delete(key);
       const reasonStr =
         info.reason === CloseReason.CANCELLED
           ? 'cancelled'
@@ -2389,18 +2462,24 @@ export function createOccultAdapter(
             : 'depleted';
       session.pushEvent({
         run: runId,
-        type: 'modifier-revoke',
-        detail: `${mod.kind} revoked (${reasonStr}) from ${mod.entities.length} entity(ies)`,
+        type: 'binding-close',
+        detail: `${b.kind} released (${reasonStr}) @ ${b.summonId ?? b.anchorId}`,
         node: Number(info.channelId),
-        actorId: mod.anchorId,
+        actorId: b.summonId ?? b.anchorId,
       });
     }
+
+    session.holds.delete(key);
+    session.repeats.delete(key);
+    session.divinations.delete(key);
+    session.emitters.delete(key);
+
     session.pushPulse({
       channelId: Number(info.channelId),
       runId,
       kind: 'close',
       measure: mName(info.measureId),
-      concept: bundle.conceptNames.get(info.conceptId) ?? null,
+      concept: cName(info.conceptId),
       amount: 0,
     });
     if (info.reason === CloseReason.CANCELLED) {
@@ -2408,33 +2487,51 @@ export function createOccultAdapter(
     }
   });
 
-  // ---- 8. mergeLoci (pure 0D, permutation-symmetric & scale-invariant) ----
+  // ---- 8. mergeLoci (pure 0D, 0-homogeneous & permutation-symmetric) ----
   ab.setMergeLoci((session, entries: readonly LocusMergeEntry[], sink) => {
+    let maxWeight = 0;
+    for (const entry of entries) {
+      if (Number.isFinite(entry.weight) && entry.weight > maxWeight) {
+        maxWeight = entry.weight;
+      }
+    }
+
     const weightsByEntity = new Map<string, number>();
+    let dominantLoc: OccultLocusData | null = null;
+    let dominantWeight = -1;
+
     for (const entry of entries) {
       if (!Number.isFinite(entry.weight) || !(entry.weight > 0)) continue;
       const loc = decodeLocus(entry.locus);
       if (isOccultLocus(loc) && session.world.entity(loc.entityId)) {
-        weightsByEntity.set(
-          loc.entityId,
-          (weightsByEntity.get(loc.entityId) ?? 0) + entry.weight,
-        );
+        const w = maxWeight > 0 ? entry.weight / maxWeight : 1;
+        weightsByEntity.set(loc.entityId, (weightsByEntity.get(loc.entityId) ?? 0) + w);
+        if (
+          w > dominantWeight + 1e-12 ||
+          (Math.abs(w - dominantWeight) <= 1e-12 &&
+            dominantLoc &&
+            loc.entityId < dominantLoc.entityId)
+        ) {
+          dominantWeight = w;
+          dominantLoc = loc;
+        }
       }
     }
 
     const uniqueIds = [...weightsByEntity.keys()].sort();
     if (uniqueIds.length === 0) {
       const fallback = session.world.entityList()[0]?.id ?? 'altar';
-      sink.write(encodeLocus({ kind: 'occult', entityId: fallback }));
+      sink.write(encodeLocus(makeOccultLocusData(fallback, { scope: 'entity' })));
       return true;
     }
 
     if (uniqueIds.length === 1) {
-      sink.write(encodeLocus({ kind: 'occult', entityId: uniqueIds[0]! }));
+      const only = dominantLoc ?? makeOccultLocusData(uniqueIds[0]!, { scope: 'entity' });
+      sink.write(encodeLocus(only));
       return true;
     }
 
-    // Prefer a common resonant / altar anchor shared by all arriving sympathetic threads
+    // Prefer a common resonant / altar anchor shared by all converging sympathetic loci.
     const sets = uniqueIds.map(
       (id) => new Set([id, ...session.world.linksOf(id).map((l) => l.entity.id)]),
     );
@@ -2455,7 +2552,7 @@ export function createOccultAdapter(
       let bestWeight = -1;
       for (const id of uniqueIds) {
         const w = weightsByEntity.get(id) ?? 0;
-        if (w > bestWeight) {
+        if (w > bestWeight + 1e-12) {
           bestWeight = w;
           bestId = id;
         }
@@ -2463,18 +2560,25 @@ export function createOccultAdapter(
     }
 
     const chosen = bestId ?? uniqueIds[0]!;
-    sink.write(encodeLocus({ kind: 'occult', entityId: chosen }));
+    const merged = makeOccultLocusData(chosen, {
+      scope: dominantLoc?.scope ?? 'entity',
+      ...(dominantLoc?.fromEntity !== undefined ? { fromEntity: dominantLoc.fromEntity } : {}),
+      ...(dominantLoc?.groupId !== undefined ? { groupId: dominantLoc.groupId } : {}),
+      ...(dominantLoc?.targetEntityId !== undefined ? { targetEntityId: dominantLoc.targetEntityId } : {}),
+      ...(dominantLoc?.rite !== undefined ? { rite: dominantLoc.rite } : {}),
+    });
+    sink.write(encodeLocus(merged));
     session.emitRipple({
-      ttl: 0.75,
+      ttl: 0.7,
       actorId: chosen,
-      radius: 1.15,
+      radius: 1.1,
       kind: 'join',
       label: `merge @ ${chosen}`,
     });
     session.pushEvent({
-      run: session.currentRunId,
+      run: session.activeRunId,
       type: 'join',
-      detail: `0D merge [${uniqueIds.join(', ')}] -> ${chosen}`,
+      detail: `0D occult merge [${uniqueIds.join(', ')}] -> ${chosen}`,
       actorId: chosen,
     });
     return true;
@@ -2482,7 +2586,7 @@ export function createOccultAdapter(
 
   // ---- 9. diagnostic ----
   ab.setDiagnostic((session, diag) => {
-    const runId = Number(diag.sourceTag);
+    const runId = runIdOf(session, diag.sourceTag);
     session.diagnostics.push(diag);
     session.pushEvent({
       run: runId,
@@ -2492,12 +2596,13 @@ export function createOccultAdapter(
     });
   });
 
-  // ---- 10. cancelResidual (Core-authoritative exact per-measure cancel drain) ----
-  ab.setCancelResidual((session, info) => {
-    const runId = Number(info.sourceTag);
+  // ---- 10. cancelResidual ----
+  ab.setCancelResidual((session, info: CancelResidualInfo) => {
+    const runId = runIdOf(session, info.sourceTag);
     const measureName = mName(info.measureId);
     const decoded = decodeLocus(info.locus);
     const entityId = isOccultLocus(decoded) ? decoded.entityId : undefined;
+    session.recordConversionTraffic(info.measureId, info.amount, runId);
     session.recordCancelResidual(measureName, info.amount, runId, entityId);
   });
 

@@ -1,14 +1,15 @@
 /**
- * OGMR v1.0.0 Lexicon Serialization, Unified Graph Flattening & Live Inspection API
+ * OGMR v1.0.0 Multi-Lexicon Serialization, Unified Graph Flattening & Live Inspection API
  * (`viz/lexicons-api.ts`).
  *
- * Queries the immutable native `Lexicon` (`ogmr.sandbox.v1`) and validates arbitrary
- * unified `ogmr-graph/1.0.0` documents (direct root `nodes`, modular `subgraphs` +
- * `instances`, mixed glue nodes + instances, and recursively nested `subgraphs`)
- * directly through `GraphBuilder.loadJson()` + `build()` on `ogmr.dll`, returning
- * structured JSON/Validation error diagnostics, AUTO IN entry metadata, exact-rational
- * APSP cross-measure conversion routes, and per-world native support & node status
- * badges keyed by a unified path-scoped addressing scheme shared with `viz/session.ts`
+ * Queries all 5 layered native `Lexicon` handles (`ogmr.core.v1`, `ogmr.physical.v1`,
+ * `ogmr.alchemy.v1`, `ogmr.social.v1`, `ogmr.occult.v1`) and validates arbitrary unified
+ * `ogmr-graph/1.0.0` documents (direct root `nodes`, modular `subgraphs` + `instances`,
+ * mixed glue nodes + instances, and recursively nested `subgraphs`) directly through
+ * `GraphBuilder.loadJson()` + `build()` on `ogmr.dll`, returning structured JSON/Validation
+ * error diagnostics, AUTO IN entry metadata, exact-rational APSP cross-measure conversion
+ * routes, lexicon-world compatibility checks, and honest per-world native support & node
+ * status badges keyed by a unified path-scoped addressing scheme shared with `viz/session.ts`
  * and `viz/public/blueprint.js`.
  */
 import {
@@ -23,11 +24,28 @@ import {
   type ValidationError,
 } from '../../../bindings/node/src/index.ts';
 import {
-  SANDBOX_LEXICON_NAME,
-  type SandboxConceptName,
-  type SandboxLexicon,
+  ALCHEMY_CONCEPTS,
+  ALCHEMY_LEXICON_ID,
+  ALCHEMY_MEASURES,
+  CONCEPT_DEFAULTS,
+  CORE_LEXICON_ID,
+  DEFAULT_SPATIAL_LEXICON_ID,
+  DISCRETE_FLOOR_PARAMS,
+  isLexiconId,
+  LEXICON_DOCS,
+  LEXICON_IDS,
+  OCCULT_CONCEPTS,
+  OCCULT_LEXICON_ID,
+  OCCULT_MEASURES,
+  PHYSICAL_LEXICON_ID,
+  SOCIAL_CONCEPTS,
+  SOCIAL_LEXICON_ID,
+  SOCIAL_MEASURES,
+  type CompiledLexicon,
+  type CompiledLexiconRegistry,
 } from '../presets/lexicon.ts';
 import type {
+  LexiconId,
   V1EndpointDoc,
   V1ExitKind,
   V1GraphDoc,
@@ -123,7 +141,21 @@ export function formatJsonError(err?: JsonError): FormattedJsonError | null {
 /* 2. Unified Path-Scoped Addressing & Recursive Flattening (Core 1:1)       */
 /* ========================================================================= */
 
-const MAX_SUBGRAPH_DEPTH = 64;
+export const MAX_SUBGRAPH_DEPTH = 64;
+
+export function isCompiledLexiconRegistry(
+  value: CompiledLexiconRegistry | CompiledLexicon | null | undefined,
+): value is CompiledLexiconRegistry {
+  return Boolean(
+    value &&
+      typeof value === 'object' &&
+      'byId' in value &&
+      typeof value.byId === 'object' &&
+      value.byId !== null &&
+      'forWorld' in value &&
+      typeof value.forWorld === 'function',
+  );
+}
 
 function makeDict<T = unknown>(): Record<string, T> {
   return Object.create(null) as Record<string, T>;
@@ -535,7 +567,7 @@ function flattenScopeAux(
 }
 
 function uniqueAllowedMeasureOfConcept(
-  bundle: SandboxLexicon | undefined,
+  bundle: CompiledLexicon | undefined,
   conceptName: string,
 ): string | null {
   if (!bundle || typeof conceptName !== 'string' || !conceptName) return null;
@@ -561,7 +593,7 @@ function uniqueAllowedMeasureOfConcept(
 
 function buildFlattenedFromRaw(
   raw: { nodes: RawFlatNode[]; edges: RawFlatEdge[]; rootInstances: FlattenedRootInstance[] },
-  bundle?: SandboxLexicon,
+  bundle?: CompiledLexicon,
 ): FlattenedGraph {
   const nodes: FlattenedNode[] = raw.nodes.map((n, idx) => ({
     ...n,
@@ -617,7 +649,7 @@ function buildFlattenedFromRaw(
  */
 export function flattenGraphDoc(
   doc: V1GraphDoc,
-  bundle?: SandboxLexicon,
+  bundle?: CompiledLexicon,
 ): FlattenedGraph {
   const raw = flattenScopeAux(doc, [], [], 0, [], [], new Set(), 0, true);
   return buildFlattenedFromRaw(raw, bundle);
@@ -672,7 +704,7 @@ function resolveLexicalTargetInDoc(
 function flattenSubgraphLocal(
   doc: V1GraphDoc,
   subPath: readonly string[],
-  bundle?: SandboxLexicon,
+  bundle?: CompiledLexicon,
 ): FlattenedGraph | null {
   const chain = getScopeChainAtPath(doc, subPath);
   if (!chain || chain.length === 0) return null;
@@ -754,7 +786,7 @@ interface NativeProbeOutcome {
 }
 
 function runNativeProbeDoc(
-  bundle: SandboxLexicon,
+  bundle: CompiledLexicon,
   probeDoc: Record<string, unknown>,
 ): NativeProbeOutcome {
   const gbTest = new GraphBuilder(bundle.lexicon);
@@ -1400,7 +1432,7 @@ function findEnclosingRootAncestorsForDefPath(
 }
 
 function findFailingSubgraphProvenance(
-  bundle: SandboxLexicon,
+  bundle: CompiledLexicon,
   doc: V1GraphDoc,
   rootValErr: ValidationError,
   expectedJsonCode: number | null,
@@ -1603,7 +1635,7 @@ function findFailingSubgraphProvenance(
 }
 
 function resolveValidationErrorProvenance(
-  bundle: SandboxLexicon,
+  bundle: CompiledLexicon,
   err: ValidationError,
   doc: V1GraphDoc,
   rawJsonText?: string | null,
@@ -1654,13 +1686,18 @@ function resolveValidationErrorProvenance(
 }
 
 export function formatValidationError(
-  bundle: SandboxLexicon,
+  bundleOrRegistry: CompiledLexicon | CompiledLexiconRegistry,
   err?: ValidationError,
   doc?: V1GraphDoc | null,
   rawJsonTextOrJsonErr?: string | JsonError | null,
   jsonErr?: JsonError,
 ): FormattedValidationError | null {
   if (!err || err.code === ValidationErrorCode.NONE) return null;
+  const bundle: CompiledLexicon = isCompiledLexiconRegistry(bundleOrRegistry)
+    ? doc
+      ? bundleOrRegistry.forGraph(doc)
+      : bundleOrRegistry.alchemy
+    : bundleOrRegistry;
   const rawJsonText =
     typeof rawJsonTextOrJsonErr === 'string' ? rawJsonTextOrJsonErr : null;
   const resolvedJsonErr =
@@ -1701,110 +1738,138 @@ export function formatValidationError(
 }
 
 /* ========================================================================= */
-/* 3. Per-World Native Capability Matrix (Matching `worlds/<world>/adapter.ts`) */
+/* 3. Multi-Lexicon World Compatibility & Per-World Capability Matrix        */
 /* ========================================================================= */
+
+export const WORLD_LEXICON: Readonly<Record<WorldName, LexiconId>> = Object.freeze({
+  rpg: ALCHEMY_LEXICON_ID,
+  rigid2d: ALCHEMY_LEXICON_ID,
+  sand: ALCHEMY_LEXICON_ID,
+  kinematic3d: ALCHEMY_LEXICON_ID,
+  rapier3d: ALCHEMY_LEXICON_ID,
+  voxel3d: ALCHEMY_LEXICON_ID,
+  social: SOCIAL_LEXICON_ID,
+  occult: OCCULT_LEXICON_ID,
+});
+
+/**
+ * Checks whether a graph authored against `graphLexiconId` can execute cleanly on `world`:
+ * - `social` accepts `ogmr.social.v1` and `ogmr.core.v1`
+ * - `occult` accepts `ogmr.occult.v1` and `ogmr.core.v1`
+ * - all 6 spatial worlds accept `ogmr.physical.v1`, `ogmr.alchemy.v1`, and `ogmr.core.v1`
+ */
+export function isLexiconCompatibleWithWorld(
+  graphLexiconId: LexiconId,
+  world: WorldName | string,
+): boolean {
+  if (world === 'social') {
+    return graphLexiconId === SOCIAL_LEXICON_ID || graphLexiconId === CORE_LEXICON_ID;
+  }
+  if (world === 'occult') {
+    return graphLexiconId === OCCULT_LEXICON_ID || graphLexiconId === CORE_LEXICON_ID;
+  }
+  return (
+    graphLexiconId === PHYSICAL_LEXICON_ID ||
+    graphLexiconId === ALCHEMY_LEXICON_ID ||
+    graphLexiconId === CORE_LEXICON_ID
+  );
+}
+
+export function describeLexiconWorldIncompatibility(
+  graphLexiconId: LexiconId,
+  world: WorldName,
+): string | undefined {
+  if (isLexiconCompatibleWithWorld(graphLexiconId, world)) return undefined;
+  if (graphLexiconId === SOCIAL_LEXICON_ID) {
+    const kind = world === 'occult' ? '0D occult' : 'spatial';
+    return `Graph uses ${graphLexiconId} which is incompatible with ${kind} world '${world}'; switch to 'social'.`;
+  }
+  if (graphLexiconId === OCCULT_LEXICON_ID) {
+    const kind = world === 'social' ? '0D social' : 'spatial';
+    return `Graph uses ${graphLexiconId} which is incompatible with ${kind} world '${world}'; switch to 'occult'.`;
+  }
+  return `Graph uses ${graphLexiconId} which is incompatible with 0D world '${world}'; switch to a spatial world such as 'rpg'.`;
+}
 
 export interface WorldCapabilitySpec {
   readonly domain: DomainKind;
+  readonly lexiconId: LexiconId;
   readonly nativeMeasures: ReadonlySet<string>;
   readonly nativeConcepts: ReadonlySet<string>;
 }
 
-const SPATIAL_CONCEPTS: ReadonlySet<string> = new Set([
-  'projectile',
-  'emit',
-  'modulate',
-  'sensor',
-  'periodic',
-  'delay',
-  'contact',
-]);
-
-const GRAPH_0D_CONCEPTS: ReadonlySet<string> = new Set([
-  'thread',
-  'emit',
-  'modulate',
-  'sensor',
-  'periodic',
-  'delay',
-  'contact',
-]);
+const ALL_ALCHEMY_MEASURES: ReadonlySet<string> = new Set<string>(ALCHEMY_MEASURES);
+const ALL_ALCHEMY_CONCEPTS: ReadonlySet<string> = new Set<string>(ALCHEMY_CONCEPTS);
+const SAND_NATIVE_CONCEPTS: ReadonlySet<string> = new Set<string>(
+  ALCHEMY_CONCEPTS.filter((c) => c !== 'swap'),
+);
+const RIGID_3D_NATIVE_MEASURES: ReadonlySet<string> = new Set<string>(
+  ALCHEMY_MEASURES.filter((m) => m !== 'wood' && m !== 'poison' && m !== 'blood'),
+);
+const SOCIAL_NATIVE_MEASURES: ReadonlySet<string> = new Set<string>(SOCIAL_MEASURES);
+const SOCIAL_NATIVE_CONCEPTS: ReadonlySet<string> = new Set<string>(SOCIAL_CONCEPTS);
+const OCCULT_NATIVE_MEASURES: ReadonlySet<string> = new Set<string>(OCCULT_MEASURES);
+const OCCULT_NATIVE_CONCEPTS: ReadonlySet<string> = new Set<string>(OCCULT_CONCEPTS);
 
 export const WORLD_CAPABILITIES: Readonly<Record<WorldName, WorldCapabilitySpec>> = {
   rpg: {
     domain: 'spatial-2d',
-    nativeConcepts: SPATIAL_CONCEPTS,
-    nativeMeasures: new Set([
-      'mana', 'heat', 'frost', 'kinetic', 'cohesion', 'electricity', 'radiance',
-      'healing', 'liquid', 'solid', 'creature', 'fear', 'acid', 'poison', 'lava',
-      'oil', 'blood', 'alcohol', 'slime', 'curse', 'teleport', 'shield', 'transmute',
-    ]),
+    lexiconId: ALCHEMY_LEXICON_ID,
+    nativeConcepts: ALL_ALCHEMY_CONCEPTS,
+    nativeMeasures: ALL_ALCHEMY_MEASURES,
   },
   rigid2d: {
     domain: 'spatial-2d',
-    nativeConcepts: SPATIAL_CONCEPTS,
-    nativeMeasures: new Set([
-      'mana', 'kinetic', 'cohesion', 'heat', 'frost', 'electricity', 'solid',
-      'granular', 'liquid', 'acid', 'lava', 'healing', 'shield', 'creature',
-    ]),
+    lexiconId: ALCHEMY_LEXICON_ID,
+    nativeConcepts: ALL_ALCHEMY_CONCEPTS,
+    nativeMeasures: ALL_ALCHEMY_MEASURES,
   },
   sand: {
     domain: 'spatial-2d',
-    nativeConcepts: SPATIAL_CONCEPTS,
-    nativeMeasures: new Set([
-      'mana', 'heat', 'frost', 'kinetic', 'cohesion', 'electricity', 'solid',
-      'liquid', 'granular', 'acid', 'lava', 'oil', 'blood', 'alcohol', 'slime',
-      'shield', 'transmute',
-    ]),
+    lexiconId: ALCHEMY_LEXICON_ID,
+    nativeConcepts: SAND_NATIVE_CONCEPTS,
+    nativeMeasures: ALL_ALCHEMY_MEASURES,
   },
   kinematic3d: {
     domain: 'spatial-3d',
-    nativeConcepts: SPATIAL_CONCEPTS,
-    nativeMeasures: new Set([
-      'mana', 'kinetic', 'electricity', 'solid', 'granular', 'cohesion', 'heat',
-      'frost', 'teleport',
-    ]),
+    lexiconId: ALCHEMY_LEXICON_ID,
+    nativeConcepts: ALL_ALCHEMY_CONCEPTS,
+    nativeMeasures: RIGID_3D_NATIVE_MEASURES,
   },
   rapier3d: {
     domain: 'spatial-3d',
-    nativeConcepts: SPATIAL_CONCEPTS,
-    nativeMeasures: new Set([
-      'mana', 'kinetic', 'cohesion', 'heat', 'frost', 'electricity', 'solid',
-      'granular', 'acid', 'lava', 'healing', 'shield', 'creature',
-    ]),
+    lexiconId: ALCHEMY_LEXICON_ID,
+    nativeConcepts: ALL_ALCHEMY_CONCEPTS,
+    nativeMeasures: RIGID_3D_NATIVE_MEASURES,
   },
   voxel3d: {
     domain: 'spatial-3d',
-    nativeConcepts: SPATIAL_CONCEPTS,
-    nativeMeasures: new Set([
-      'mana', 'heat', 'frost', 'kinetic', 'cohesion', 'electricity', 'solid',
-      'liquid', 'granular', 'acid', 'lava', 'healing', 'shield', 'creature',
-      'transmute',
-    ]),
+    lexiconId: ALCHEMY_LEXICON_ID,
+    nativeConcepts: ALL_ALCHEMY_CONCEPTS,
+    nativeMeasures: ALL_ALCHEMY_MEASURES,
   },
   social: {
     domain: 'graph-0d',
-    nativeConcepts: GRAPH_0D_CONCEPTS,
-    nativeMeasures: new Set([
-      'mana', 'attention', 'trust', 'rumor', 'reputation', 'influence', 'fear',
-    ]),
+    lexiconId: SOCIAL_LEXICON_ID,
+    nativeConcepts: SOCIAL_NATIVE_CONCEPTS,
+    nativeMeasures: SOCIAL_NATIVE_MEASURES,
   },
   occult: {
     domain: 'graph-0d',
-    nativeConcepts: GRAPH_0D_CONCEPTS,
-    nativeMeasures: new Set([
-      'mana', 'spirit', 'corruption', 'resonance', 'omen', 'vitality',
-    ]),
+    lexiconId: OCCULT_LEXICON_ID,
+    nativeConcepts: OCCULT_NATIVE_CONCEPTS,
+    nativeMeasures: OCCULT_NATIVE_MEASURES,
   },
 };
 
 /* ========================================================================= */
-/* 4. Sandbox Lexicon Serialization (`GET /api/lexicons`)                    */
+/* 4. Multi-Lexicon Registry Serialization (`GET /api/lexicons`)             */
 /* ========================================================================= */
 
 export interface SerializedMeasure {
   id: number;
   name: string;
+  doc: string;
 }
 
 export interface SerializedConversion {
@@ -1818,45 +1883,120 @@ export interface SerializedParam {
   name: string;
   min: number;
   max: number;
-  defaultValue?: number;
+  defaultValue: number;
+  discreteFloor: boolean;
+  doc?: string;
 }
 
 export interface SerializedConcept {
   id: number;
   name: string;
+  doc: string;
   allowedMeasures: string[];
   params: SerializedParam[];
 }
 
 export interface SerializedRoute {
+  reachable: boolean;
+  hops: number;
   rate: number;
   retention: number;
-  hops: number;
 }
 
-export interface SerializedSandboxLexicon {
-  id: string;
+export interface SerializedLexicon {
+  id: LexiconId;
   format: 'ogmr-lexicon/1.0.0';
+  imports: LexiconId[];
+  doc: string;
   measures: SerializedMeasure[];
-  conversions: SerializedConversion[];
   concepts: SerializedConcept[];
+  conversions: SerializedConversion[];
   routes: Record<string, Record<string, SerializedRoute>>;
 }
 
+export interface SerializedLexiconRegistry {
+  default: LexiconId;
+  lexicons: Record<LexiconId, SerializedLexicon>;
+  worldLexicon: Record<WorldName, LexiconId>;
+  // Top-level convenience mirror of default lexicon for backward-compatible readers:
+  id: LexiconId;
+  format: 'ogmr-lexicon/1.0.0';
+  imports: LexiconId[];
+  doc: string;
+  measures: SerializedMeasure[];
+  concepts: SerializedConcept[];
+  conversions: SerializedConversion[];
+  routes: Record<string, Record<string, SerializedRoute>>;
+}
+
+export type SerializedSandboxLexicon = SerializedLexiconRegistry | SerializedLexicon;
+
+function collectLexiconDocLineage(rootId: LexiconId): LexiconId[] {
+  const ordered: LexiconId[] = [];
+  const visited = new Set<LexiconId>();
+  const visit = (id: LexiconId): void => {
+    if (visited.has(id)) return;
+    visited.add(id);
+    const doc = LEXICON_DOCS[id];
+    for (const imp of doc.imports ?? []) {
+      if (isLexiconId(imp)) visit(imp);
+    }
+    ordered.push(id);
+  };
+  visit(rootId);
+  return ordered;
+}
+
+function buildLineageDocMaps(rootId: LexiconId): {
+  measureDocs: Map<string, string>;
+  conceptDocs: Map<string, string>;
+  paramDocs: Map<string, Map<string, string>>;
+} {
+  const measureDocs = new Map<string, string>();
+  const conceptDocs = new Map<string, string>();
+  const paramDocs = new Map<string, Map<string, string>>();
+
+  for (const id of collectLexiconDocLineage(rootId)) {
+    const doc = LEXICON_DOCS[id];
+    for (const m of doc.measures ?? []) {
+      if (m.doc) measureDocs.set(m.name, m.doc);
+    }
+    for (const c of doc.concepts ?? []) {
+      if (c.doc) conceptDocs.set(c.name, c.doc);
+      let pMap = paramDocs.get(c.name);
+      if (!pMap) {
+        pMap = new Map<string, string>();
+        paramDocs.set(c.name, pMap);
+      }
+      for (const p of c.params ?? []) {
+        if (p.name && p.doc) pMap.set(p.name, p.doc);
+      }
+    }
+  }
+
+  return { measureDocs, conceptDocs, paramDocs };
+}
+
 /**
- * Serializes the compiled native `SandboxLexicon` (`ogmr.sandbox.v1`) directly
- * from `bundle.lexicon`, including all measures, direct conversions, polymorphic
- * concepts with bounded parameters, and the complete exact-rational APSP route table.
+ * Serializes a single compiled native `CompiledLexicon` directly from `compiled.lexicon`,
+ * including its imported hierarchy, documentation strings, measures, concepts with bounded
+ * parameters (`defaultValue` and `discreteFloor` count flags), direct conversions, and the
+ * complete exact-rational APSP route table.
  */
-export function serializeSandboxLexicon(bundle: SandboxLexicon): SerializedSandboxLexicon {
-  const lex = bundle.lexicon;
+export function serializeCompiledLexicon(compiled: CompiledLexicon): SerializedLexicon {
+  const lex = compiled.lexicon;
+  const { measureDocs, conceptDocs, paramDocs } = buildLineageDocMaps(compiled.id);
   const measures: SerializedMeasure[] = [];
   const idToMeasure = new Map<MeasureId, string>();
 
   const measureCount = lex.getMeasureCount();
   for (let i = 0; i < measureCount; i++) {
     const m = lex.getMeasureAt(i);
-    measures.push({ id: m.id, name: m.name });
+    measures.push({
+      id: m.id,
+      name: m.name,
+      doc: measureDocs.get(m.name) ?? '',
+    });
     idToMeasure.set(m.id, m.name);
   }
 
@@ -1879,22 +2019,39 @@ export function serializeSandboxLexicon(bundle: SandboxLexicon): SerializedSandb
   const conceptCount = lex.getConceptCount();
   for (let i = 0; i < conceptCount; i++) {
     const c = lex.getConceptAt(i);
-    const def = bundle.conceptDefs[c.name as SandboxConceptName];
+    const defaultsForConcept =
+      getOwn(CONCEPT_DEFAULTS, c.name) ?? getOwn(compiled.conceptDefaults, c.name);
+    const floorParams = getOwn(DISCRETE_FLOOR_PARAMS, c.name) ?? [];
+    const cParamDocs = paramDocs.get(c.name);
+
     const allowedMeasures = c.allowedMeasures
       .map((mid) => idToMeasure.get(mid))
       .filter((name): name is string => name !== undefined);
-    const params: SerializedParam[] = c.params.map((p, idx) => {
-      const defSpec = def?.params[idx];
+
+    const params: SerializedParam[] = c.params.map((p) => {
+      const defVal =
+        defaultsForConcept && hasOwn(defaultsForConcept, p.name)
+          ? defaultsForConcept[p.name]!
+          : Number.isFinite(p.min) && Number.isFinite(p.max)
+            ? p.min <= 0 && p.max >= 0
+              ? 0
+              : p.min
+            : 0;
+      const pDoc = cParamDocs?.get(p.name);
       return {
         name: p.name,
         min: p.min,
         max: p.max,
-        ...(defSpec !== undefined ? { defaultValue: defSpec.defaultValue } : {}),
+        defaultValue: defVal,
+        discreteFloor: floorParams.includes(p.name),
+        ...(pDoc ? { doc: pDoc } : {}),
       };
     });
+
     concepts.push({
       id: c.id,
       name: c.name,
+      doc: conceptDocs.get(c.name) ?? '',
       allowedMeasures,
       params,
     });
@@ -1908,23 +2065,81 @@ export function serializeSandboxLexicon(bundle: SandboxLexicon): SerializedSandb
       const route = lex.getConversionRoute(src.id, dst.id);
       if (route.reachable) {
         setOwn(row, dst.name, {
+          reachable: true,
+          hops: route.hops,
           rate: route.rate,
           retention: route.retention,
-          hops: route.hops,
         });
       }
     }
     setOwn(routes, src.name, row);
   }
 
+  const imports = (compiled.doc.imports ?? []).filter((imp): imp is LexiconId => isLexiconId(imp));
+
   return {
-    id: SANDBOX_LEXICON_NAME,
+    id: compiled.id,
     format: 'ogmr-lexicon/1.0.0',
+    imports,
+    doc: compiled.doc.doc ?? '',
     measures,
-    conversions,
     concepts,
+    conversions,
     routes,
   };
+}
+
+/**
+ * Serializes the full 5-lexicon `CompiledLexiconRegistry` for `GET /api/lexicons`,
+ * including every layered lexicon (`ogmr.core.v1`, `ogmr.physical.v1`, `ogmr.alchemy.v1`,
+ * `ogmr.social.v1`, `ogmr.occult.v1`), the `worldLexicon` mapping, and a top-level
+ * convenience mirror of the default spatial lexicon (`ogmr.alchemy.v1`).
+ */
+export function serializeLexiconRegistry(
+  registry: CompiledLexiconRegistry,
+): SerializedLexiconRegistry {
+  const lexicons = makeDict<SerializedLexicon>() as Record<LexiconId, SerializedLexicon>;
+  for (const id of LEXICON_IDS) {
+    setOwn(lexicons, id, serializeCompiledLexicon(registry.byId[id]));
+  }
+  const defaultLex = lexicons[DEFAULT_SPATIAL_LEXICON_ID];
+  const worldLexicon: Record<WorldName, LexiconId> = { ...WORLD_LEXICON };
+
+  return {
+    default: DEFAULT_SPATIAL_LEXICON_ID,
+    lexicons,
+    worldLexicon,
+    id: defaultLex.id,
+    format: defaultLex.format,
+    imports: [...defaultLex.imports],
+    doc: defaultLex.doc,
+    measures: defaultLex.measures,
+    concepts: defaultLex.concepts,
+    conversions: defaultLex.conversions,
+    routes: defaultLex.routes,
+  };
+}
+
+/**
+ * Backward-compatible alias accepting either a full `CompiledLexiconRegistry` or a single
+ * `CompiledLexicon`.
+ */
+export function serializeSandboxLexicon(
+  registryOrLex: CompiledLexiconRegistry,
+): SerializedLexiconRegistry;
+export function serializeSandboxLexicon(
+  registryOrLex: CompiledLexicon,
+): SerializedLexicon;
+export function serializeSandboxLexicon(
+  registryOrLex: CompiledLexiconRegistry | CompiledLexicon,
+): SerializedLexiconRegistry | SerializedLexicon;
+export function serializeSandboxLexicon(
+  registryOrLex: CompiledLexiconRegistry | CompiledLexicon,
+): SerializedLexiconRegistry | SerializedLexicon {
+  if (isCompiledLexiconRegistry(registryOrLex)) {
+    return serializeLexiconRegistry(registryOrLex);
+  }
+  return serializeCompiledLexicon(registryOrLex);
 }
 
 /* ========================================================================= */
@@ -1936,6 +2151,29 @@ export interface InspectedEntry {
   measureId: number;
   measure: string;
   topologyBandwidth: number | null;
+}
+
+export interface InspectedNodeSummary {
+  flatId: number;
+  defKey: string;
+  displayPath: string;
+  name: string | null;
+  concept: string | null;
+  measure: string | null;
+  threshold: number;
+  leak: number;
+  autoIn: boolean;
+}
+
+export interface InspectedEdgeSummary {
+  from: string;
+  to: string;
+  fromFlatId: number;
+  toFlatId: number;
+  exit: V1ExitKind;
+  weight: number;
+  bandwidth: number | null;
+  wireKey: string;
 }
 
 export interface InspectedRoute {
@@ -1964,13 +2202,22 @@ export interface NodeStatusBadge {
 }
 
 export interface InspectGraphResult {
-  valid: boolean;
-  errors: string[];
-  jsonError: FormattedJsonError | null;
-  validationError: FormattedValidationError | null;
-  entries: InspectedEntry[];
+  ok: boolean;
+  lexicon: LexiconId;
+  worldLexicon: LexiconId;
+  compatible: boolean;
+  compatibilityWarning?: string;
+  autoIn: InspectedEntry[];
+  nodes: InspectedNodeSummary[];
+  edges: InspectedEdgeSummary[];
   routes: InspectedRoute[];
   worldSupport: Record<string, WorldSupportInfo>;
+  jsonError: FormattedJsonError | null;
+  validationError: FormattedValidationError | null;
+  // Backward-compatible & Blueprint editor diagnostic fields
+  valid: boolean;
+  errors: string[];
+  entries: InspectedEntry[];
   nodeStatus: Record<string, NodeStatusBadge>;
 }
 
@@ -1993,6 +2240,8 @@ function evaluateNodeCapability(
   measure: string | null,
   resolvedWorld: WorldName,
   caps: WorldCapabilitySpec,
+  graphLexiconId: LexiconId,
+  compatible: boolean,
 ): { info: WorldSupportInfo; badge: NodeStatusBadge } {
   const safeNode = isPlainObject(node) ? node : ({} as V1NodeDoc);
   const concept = typeof safeNode.concept === 'string' && safeNode.concept ? safeNode.concept : null;
@@ -2002,7 +2251,26 @@ function evaluateNodeCapability(
   let label: string;
   let note: string;
 
-  if (concept === null) {
+  if (!compatible) {
+    const conceptOk = concept === null || caps.nativeConcepts.has(concept);
+    const measureOk = !measure || caps.nativeMeasures.has(measure);
+    if (conceptOk && measureOk) {
+      status = 'converted';
+      supported = false;
+      label = 'incompatible';
+      note = `Graph lexicon ${graphLexiconId} is incompatible with ${resolvedWorld} (expects ${caps.lexiconId})`;
+    } else if (!conceptOk) {
+      status = 'fallback';
+      supported = false;
+      label = 'unsupported';
+      note = `${concept} is not supported in ${resolvedWorld} (belongs to ${graphLexiconId})`;
+    } else {
+      status = 'fallback';
+      supported = false;
+      label = 'unsupported';
+      note = `${measure} is not a native measure of ${resolvedWorld} (belongs to ${graphLexiconId})`;
+    }
+  } else if (concept === null) {
     const threshold = typeof safeNode.threshold === 'number' ? safeNode.threshold : 0;
     if (!measure || caps.nativeMeasures.has(measure)) {
       status = 'native';
@@ -2013,21 +2281,21 @@ function evaluateNodeCapability(
           ? `LIF threshold=${threshold} router (${measure ?? 'inferred'})`
           : `router (${measure ?? 'inferred'})`;
     } else {
-      status = 'converted';
-      supported = true;
-      label = 'converted';
-      note = `${measure} measure routed into ${resolvedWorld}`;
+      status = 'fallback';
+      supported = false;
+      label = 'unabsorbed';
+      note = `${measure} is not absorbed by ${resolvedWorld} (returned unhandled)`;
     }
   } else if (!caps.nativeConcepts.has(concept)) {
     status = 'fallback';
     supported = false;
-    label = 'fallback';
-    note = `${concept} uses ${caps.domain === 'graph-0d' ? '0D thread' : 'spatial'} fallback in ${resolvedWorld}`;
+    label = 'unsupported';
+    note = `${concept} is not supported in ${resolvedWorld}`;
   } else if (measure && !caps.nativeMeasures.has(measure)) {
-    status = 'converted';
-    supported = true;
-    label = 'converted';
-    note = `${concept}(${measure}) maps to ${resolvedWorld} domain signals`;
+    status = 'fallback';
+    supported = false;
+    label = 'unabsorbed';
+    note = `${concept}(${measure}) is not absorbed by ${resolvedWorld} (returned unhandled)`;
   } else {
     status = 'native';
     supported = true;
@@ -2046,7 +2314,8 @@ function inspectUninstantiatedSubgraphs(
   defPath: readonly string[],
   resolvedWorld: WorldName,
   caps: WorldCapabilitySpec,
-  bundle: SandboxLexicon,
+  bundle: CompiledLexicon,
+  compatible: boolean,
   worldSupport: Record<string, WorldSupportInfo>,
   nodeStatus: Record<string, NodeStatusBadge>,
   seen: Set<V1SubgraphDoc>,
@@ -2090,7 +2359,14 @@ function inspectUninstantiatedSubgraphs(
       const rawNode = directNodes[i];
       if (!isPlainObject(rawNode)) continue;
       const n = rawNode as V1NodeDoc;
-      const { info, badge } = evaluateNodeCapability(n, localMeasures[i] ?? null, resolvedWorld, caps);
+      const { info, badge } = evaluateNodeCapability(
+        n,
+        localMeasures[i] ?? null,
+        resolvedWorld,
+        caps,
+        bundle.id,
+        compatible,
+      );
       setOwn(nodeStatus, defKey, badge);
       const dispKey = defPath.length === 0 ? nodeLabel(n, i) : `${formatDefPathDisplay(defPath)}:${nodeLabel(n, i)}`;
       if (!hasOwn(worldSupport, dispKey)) {
@@ -2109,6 +2385,7 @@ function inspectUninstantiatedSubgraphs(
         resolvedWorld,
         caps,
         bundle,
+        compatible,
         worldSupport,
         nodeStatus,
         seen,
@@ -2133,24 +2410,62 @@ function tryParseGraphDoc(graphDoc: unknown, jsonText: string): V1GraphDoc | nul
   return isPlainObject(graphDoc) ? (graphDoc as unknown as V1GraphDoc) : null;
 }
 
+function resolveInspectionLexicon(
+  registryOrLex: CompiledLexiconRegistry | CompiledLexicon,
+  resolvedWorld: WorldName,
+  parsedDoc: V1GraphDoc | null,
+): { lex: CompiledLexicon; unknownDeclaredLexicon?: string } {
+  if (!isCompiledLexiconRegistry(registryOrLex)) {
+    return { lex: registryOrLex };
+  }
+  const declared = parsedDoc?.lexicon;
+  if (typeof declared === 'string' && declared.trim().length > 0) {
+    if (isLexiconId(declared)) {
+      return { lex: registryOrLex.forGraph(parsedDoc!) };
+    }
+    return {
+      lex: registryOrLex.forWorld(resolvedWorld),
+      unknownDeclaredLexicon: declared,
+    };
+  }
+  return { lex: registryOrLex.forWorld(resolvedWorld) };
+}
+
 /**
- * Compiles and validates `graphDoc` through real `GraphBuilder.loadJson()` + `build()`
- * on `ogmr.dll`, returning native AUTO IN entries, cross-measure APSP routes, and
- * per-world native/converted/fallback support diagnostics across direct root nodes,
- * mixed glue+instance topologies, and arbitrarily nested subgraphs.
+ * Compiles and validates `rawOrDoc` through real `GraphBuilder.loadJson()` + `build()`
+ * on `ogmr.dll` against its resolved lexicon layer (`doc.lexicon`, defaulting to the
+ * active world's lexicon when omitted), returning native AUTO IN entries, flattened
+ * node/edge summaries, cross-measure APSP routes, lexicon-world compatibility status,
+ * and honest per-world support diagnostics across direct root nodes, mixed glue+instance
+ * topologies, and arbitrarily nested subgraphs.
  */
 export function inspectGraphForWorld(
-  bundle: SandboxLexicon,
+  registryOrLex: CompiledLexiconRegistry | CompiledLexicon,
   worldName: string,
-  graphDoc: unknown,
+  rawOrDoc: unknown,
 ): InspectGraphResult {
-  if (graphDoc === null || graphDoc === undefined) {
+  const resolvedWorld: WorldName = hasOwn(WORLD_CAPABILITIES, worldName)
+    ? (worldName as WorldName)
+    : 'rpg';
+  const worldLexicon = WORLD_LEXICON[resolvedWorld];
+  const fallbackLex: CompiledLexicon = isCompiledLexiconRegistry(registryOrLex)
+    ? registryOrLex.forWorld(resolvedWorld)
+    : registryOrLex;
+
+  if (rawOrDoc === null || rawOrDoc === undefined) {
     return {
+      ok: false,
       valid: false,
+      lexicon: fallbackLex.id,
+      worldLexicon,
+      compatible: isLexiconCompatibleWithWorld(fallbackLex.id, resolvedWorld),
       errors: ['Missing graph document'],
       jsonError: null,
       validationError: null,
+      autoIn: [],
       entries: [],
+      nodes: [],
+      edges: [],
       routes: [],
       worldSupport: makeDict<WorldSupportInfo>(),
       nodeStatus: makeDict<NodeStatusBadge>(),
@@ -2158,18 +2473,25 @@ export function inspectGraphForWorld(
   }
 
   let jsonText: string;
-  if (typeof graphDoc === 'string') {
-    jsonText = graphDoc;
+  if (typeof rawOrDoc === 'string') {
+    jsonText = rawOrDoc;
   } else {
     try {
-      jsonText = JSON.stringify(graphDoc);
+      jsonText = JSON.stringify(rawOrDoc);
     } catch (e) {
       return {
+        ok: false,
         valid: false,
+        lexicon: fallbackLex.id,
+        worldLexicon,
+        compatible: isLexiconCompatibleWithWorld(fallbackLex.id, resolvedWorld),
         errors: [e instanceof Error ? e.message : String(e)],
         jsonError: null,
         validationError: null,
+        autoIn: [],
         entries: [],
+        nodes: [],
+        edges: [],
         routes: [],
         worldSupport: makeDict<WorldSupportInfo>(),
         nodeStatus: makeDict<NodeStatusBadge>(),
@@ -2177,9 +2499,21 @@ export function inspectGraphForWorld(
     }
   }
 
-  const gb = new GraphBuilder(bundle.lexicon);
+  const parsedDocForLex = tryParseGraphDoc(rawOrDoc, jsonText);
+  const { lex: resolvedLex, unknownDeclaredLexicon } = resolveInspectionLexicon(
+    registryOrLex,
+    resolvedWorld,
+    parsedDocForLex,
+  );
+  const baseCompatible = isLexiconCompatibleWithWorld(resolvedLex.id, resolvedWorld);
+  const compatible = unknownDeclaredLexicon ? false : baseCompatible;
+  const compatibilityWarning = unknownDeclaredLexicon
+    ? `Unknown graph lexicon '${unknownDeclaredLexicon}'; inspected against '${resolvedLex.id}'.`
+    : describeLexiconWorldIncompatibility(resolvedLex.id, resolvedWorld);
+
+  const gb = new GraphBuilder(resolvedLex.lexicon);
   try {
-    // Validate the raw JSON string directly on native `ogmr.dll` FIRST before any JS JSON.parse
+    // Validate the raw JSON string directly on native `ogmr.dll` FIRST before any JS mutation
     // so yyjson catches syntax errors, duplicate object keys, and numeric overflow verbatim.
     gb.loadJson(jsonText);
     const graph = gb.build();
@@ -2188,7 +2522,7 @@ export function inspectGraphForWorld(
       const entryCount = graph.getEntryCount();
       for (let i = 0; i < entryCount; i++) {
         const info = graph.getEntryAt(i);
-        const measureName = bundle.measureNames.get(info.measureId) ?? `#${info.measureId}`;
+        const measureName = resolvedLex.measureNames.get(info.measureId) ?? `#${info.measureId}`;
         entries.push({
           index: i,
           measureId: info.measureId,
@@ -2197,15 +2531,52 @@ export function inspectGraphForWorld(
         });
       }
 
+      const nodes: InspectedNodeSummary[] = [];
+      const edges: InspectedEdgeSummary[] = [];
       const routes: InspectedRoute[] = [];
       const seenRoutes = new Set<string>();
       const worldSupport = makeDict<WorldSupportInfo>();
       const nodeStatus = makeDict<NodeStatusBadge>();
 
-      const parsedDoc = tryParseGraphDoc(graphDoc, jsonText);
+      const parsedDoc = parsedDocForLex;
       if (parsedDoc) {
         try {
-          const flattened = flattenGraphDoc(parsedDoc, bundle);
+          const flattened = flattenGraphDoc(parsedDoc, resolvedLex);
+          const inDegree = new Array<number>(flattened.nodes.length).fill(0);
+          for (const edge of flattened.edges) {
+            inDegree[edge.toFlatIdx] = (inDegree[edge.toFlatIdx] ?? 0) + 1;
+          }
+
+          for (let i = 0; i < flattened.nodes.length; i++) {
+            const fn = flattened.nodes[i]!;
+            const n = isPlainObject(fn.node) ? fn.node : ({} as V1NodeDoc);
+            nodes.push({
+              flatId: fn.flatId,
+              defKey: fn.defKey,
+              displayPath: fn.displayPath,
+              name: typeof n.name === 'string' && n.name ? n.name : null,
+              concept: typeof n.concept === 'string' && n.concept ? n.concept : null,
+              measure: flattened.inferredMeasures[i] ?? null,
+              threshold: typeof n.threshold === 'number' && Number.isFinite(n.threshold) ? n.threshold : 0,
+              leak: typeof n.leak === 'number' && Number.isFinite(n.leak) ? n.leak : 0,
+              autoIn: isAutoInNode(n, inDegree[i] ?? 0),
+            });
+          }
+
+          for (const edge of flattened.edges) {
+            const src = flattened.nodes[edge.fromFlatIdx];
+            const dst = flattened.nodes[edge.toFlatIdx];
+            edges.push({
+              from: src?.displayPath ?? `#${edge.fromFlatIdx + 1}`,
+              to: dst?.displayPath ?? `#${edge.toFlatIdx + 1}`,
+              fromFlatId: edge.fromFlatIdx + 1,
+              toFlatId: edge.toFlatIdx + 1,
+              exit: edge.exit,
+              weight: edge.weight,
+              bandwidth: edge.bandwidth,
+              wireKey: edge.wireKey,
+            });
+          }
 
           const pushRoute = (
             from: string,
@@ -2217,10 +2588,10 @@ export function inspectGraphForWorld(
             const dedupKey = JSON.stringify([from, to, fromMeasure, toMeasure]);
             if (seenRoutes.has(dedupKey)) return;
             try {
-              const fromId = bundle.lexicon.findMeasure(fromMeasure);
-              const toId = bundle.lexicon.findMeasure(toMeasure);
+              const fromId = resolvedLex.lexicon.findMeasure(fromMeasure);
+              const toId = resolvedLex.lexicon.findMeasure(toMeasure);
               if (fromId === MEASURE_ID_NONE || toId === MEASURE_ID_NONE) return;
-              const r = bundle.lexicon.getConversionRoute(fromId, toId);
+              const r = resolvedLex.lexicon.getConversionRoute(fromId, toId);
               if (!r.reachable) return;
               seenRoutes.add(dedupKey);
               routes.push({
@@ -2251,16 +2622,20 @@ export function inspectGraphForWorld(
           }
 
           // 2. Per-node worldSupport & nodeStatus badges across all flattened nodes
-          const resolvedWorld: WorldName = hasOwn(WORLD_CAPABILITIES, worldName)
-            ? (worldName as WorldName)
-            : 'rpg';
           const caps = WORLD_CAPABILITIES[resolvedWorld];
           const instAgg = new Map<string, { native: number; converted: number; fallback: number }>();
 
           for (let i = 0; i < flattened.nodes.length; i++) {
             const fn = flattened.nodes[i]!;
             const measure = flattened.inferredMeasures[i] ?? null;
-            const { info, badge } = evaluateNodeCapability(fn.node, measure, resolvedWorld, caps);
+            const { info, badge } = evaluateNodeCapability(
+              fn.node,
+              measure,
+              resolvedWorld,
+              caps,
+              resolvedLex.id,
+              compatible,
+            );
 
             const dispKey =
               fn.defPath.length === 0
@@ -2300,9 +2675,9 @@ export function inspectGraphForWorld(
             if (agg.fallback > 0 && agg.native + agg.converted > 0) {
               setOwn(nodeStatus, instKey, { status: 'converted', label: 'partial' });
             } else if (agg.fallback > 0) {
-              setOwn(nodeStatus, instKey, { status: 'fallback', label: 'fallback' });
+              setOwn(nodeStatus, instKey, { status: 'fallback', label: 'unsupported' });
             } else if (agg.converted > 0) {
-              setOwn(nodeStatus, instKey, { status: 'converted', label: 'converted' });
+              setOwn(nodeStatus, instKey, { status: 'converted', label: 'incompatible' });
             } else {
               setOwn(nodeStatus, instKey, { status: 'native', label: 'native' });
             }
@@ -2314,7 +2689,8 @@ export function inspectGraphForWorld(
             [],
             resolvedWorld,
             caps,
-            bundle,
+            resolvedLex,
+            compatible,
             worldSupport,
             nodeStatus,
             new Set(),
@@ -2326,11 +2702,19 @@ export function inspectGraphForWorld(
       }
 
       return {
+        ok: true,
         valid: true,
+        lexicon: resolvedLex.id,
+        worldLexicon,
+        compatible,
+        ...(compatibilityWarning ? { compatibilityWarning } : {}),
         errors: [],
         jsonError: null,
         validationError: null,
+        autoIn: entries,
         entries,
+        nodes,
+        edges,
         routes,
         worldSupport,
         nodeStatus,
@@ -2350,18 +2734,17 @@ export function inspectGraphForWorld(
             : undefined;
       let validationError: FormattedValidationError | null = null;
       if (rawValErr) {
-        const parsedDoc = tryParseGraphDoc(graphDoc, jsonText);
         try {
           validationError = formatValidationError(
-            bundle,
+            resolvedLex,
             rawValErr,
-            parsedDoc,
+            parsedDocForLex,
             jsonText,
             err.jsonError,
           );
         } catch {
           validationError = formatValidationError(
-            bundle,
+            resolvedLex,
             rawValErr,
             null,
             jsonText,
@@ -2370,22 +2753,38 @@ export function inspectGraphForWorld(
         }
       }
       return {
+        ok: false,
         valid: false,
+        lexicon: resolvedLex.id,
+        worldLexicon,
+        compatible,
+        ...(compatibilityWarning ? { compatibilityWarning } : {}),
         errors: [err.message],
         jsonError,
         validationError,
+        autoIn: [],
         entries: [],
+        nodes: [],
+        edges: [],
         routes: [],
         worldSupport: makeDict<WorldSupportInfo>(),
         nodeStatus: makeDict<NodeStatusBadge>(),
       };
     }
     return {
+      ok: false,
       valid: false,
+      lexicon: resolvedLex.id,
+      worldLexicon,
+      compatible,
+      ...(compatibilityWarning ? { compatibilityWarning } : {}),
       errors: [err instanceof Error ? err.message : String(err)],
       jsonError: null,
       validationError: null,
+      autoIn: [],
       entries: [],
+      nodes: [],
+      edges: [],
       routes: [],
       worldSupport: makeDict<WorldSupportInfo>(),
       nodeStatus: makeDict<NodeStatusBadge>(),

@@ -8,5 +8,8 @@
   "exports": "./src/index.ts",
   "engines": {
     "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --expose-gc --test test/binding.test.ts"
   }
 }

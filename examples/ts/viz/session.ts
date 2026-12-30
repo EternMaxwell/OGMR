@@ -14,16 +14,28 @@ import { randomBytes } from 'node:crypto';
 import {
   Adapter,
   Context,
+  Graph,
   GraphBuilder,
   OgmrError,
   ValidationErrorCode,
 } from '../../../bindings/node/src/index.ts';
-import type { SandboxLexicon } from '../presets/lexicon.ts';
-import type { V1GraphDoc } from '../presets/types.ts';
-import { isSpatialLocus, type SandboxLocus } from '../kits/locus.ts';
+import {
+  isLexiconId,
+  LEXICON_IDS,
+  type CompiledLexicon,
+  type CompiledLexiconRegistry,
+} from '../presets/lexicon.ts';
+import type { LexiconId, V1GraphDoc } from '../presets/types.ts';
+import {
+  isSpatialLocus,
+  makeOccultLocusData,
+  makeSocialLocusData,
+  makeSpatialLocusData,
+  type SandboxLocus,
+} from '../kits/locus.ts';
 import { clamp } from '../kits/util.ts';
-import { norm, type Vec3 } from '../kits/vec.ts';
-import type { OccultSession } from '../worlds/occult/adapter.ts';
+import { len, norm, scale, type Vec3 } from '../kits/vec.ts';
+import { createOccultAdapter, type OccultSession } from '../worlds/occult/adapter.ts';
 import type { OccultWorld } from '../worlds/occult/world.ts';
 import { TILE, type RpgWorld } from '../worlds/rpg/world.ts';
 import {
@@ -34,19 +46,24 @@ import {
   type InteractiveActionSpec,
   type LiveWorldView,
   type Scene,
+  type ViewJoin,
   type WorldEvent,
   type WorldName,
+  type WorldRipple,
 } from '../worlds/scenes.ts';
-import type { SocialSession } from '../worlds/social/adapter.ts';
+import { createSocialAdapter, type SocialSession } from '../worlds/social/adapter.ts';
 import type { SocialWorld } from '../worlds/social/world.ts';
-import type { SpatialWorldSession } from '../worlds/spatial-adapter.ts';
+import { createSpatialAdapter, type SpatialWorldSession } from '../worlds/spatial-adapter.ts';
 import { isValidWorldName } from './catalogue.ts';
 import { lookOf, type Drawable, type Panel, type WorldLook } from './draw.ts';
 import {
+  describeLexiconWorldIncompatibility,
   flattenGraphDoc,
   formatJsonError,
   formatValidationError,
   isAutoInNode,
+  isCompiledLexiconRegistry,
+  isLexiconCompatibleWithWorld,
   type FormattedJsonError,
   type FormattedValidationError,
 } from './lexicons-api.ts';
@@ -64,9 +81,10 @@ export interface SharedSceneAdapters {
 
 export interface SessionCastOptions {
   budget?: number;
-  aimPos?: [number, number];
+  aimPos?: [number, number] | [number, number, number];
   panelIdx?: number;
   actorId?: string;
+  preset?: string;
 }
 
 export interface CastResult {
@@ -148,6 +166,7 @@ export interface LiveFramePacket {
   sessionId: string;
   world: string;
   domain: DomainKind;
+  lexiconId: LexiconId;
   t: number;
   paused: boolean;
   timeScale: number;
@@ -157,6 +176,7 @@ export interface LiveFramePacket {
   caster: {
     pos?: Vec3;
     forward?: Vec3;
+    aimTarget?: Vec3;
     actorId?: string;
   };
   draw: Drawable[];
@@ -207,8 +227,16 @@ interface ExtraRipple {
   label?: string;
 }
 
-export function buildRunGraphMeta(doc: V1GraphDoc, bundle?: SandboxLexicon): RunGraphMeta {
-  const flat = flattenGraphDoc(doc, bundle);
+export function buildRunGraphMeta(
+  doc: V1GraphDoc,
+  bundle?: CompiledLexicon | CompiledLexiconRegistry,
+): RunGraphMeta {
+  const lex = bundle
+    ? isCompiledLexiconRegistry(bundle)
+      ? bundle.forGraph(doc)
+      : bundle
+    : undefined;
+  const flat = flattenGraphDoc(doc, lex);
   const inDegree = new Array<number>(flat.nodes.length).fill(0);
   const outWiresByFlatIdx = new Map<number, WirePulseTarget[]>();
   const inWiresByFlatIdx = new Map<number, WirePulseTarget[]>();
@@ -328,7 +356,7 @@ interface SubscriberState {
 export class LiveSession {
   readonly id: string;
   private readonly ctx: Context;
-  private readonly bundle: SandboxLexicon;
+  private readonly registry: CompiledLexiconRegistry;
   private readonly sharedAdapters: SharedSceneAdapters;
   private readonly onFatalDispose: (() => void) | undefined;
 
@@ -342,12 +370,14 @@ export class LiveSession {
   totalCasts = 0;
   lastTouched = Date.now();
 
-  casterPos: Vec3 = [3.9, 9, 0];
+  casterPos: Vec3 = [2 * TILE, 6 * TILE, 0];
   casterForward: Vec3 = [1, 0, 0];
   casterNormal: Vec3 = [0, 0, 1];
   casterDims: 2 | 3 = 2;
   casterActorId = 'tavern';
 
+  private aimTarget: Vec3 | null = null;
+  private moveInput: [number, number, number] = [0, 0, 0];
   private baselineMetrics: Record<string, number> = {};
   private maxImbalance = 0;
   private frameRevision = 1;
@@ -376,14 +406,14 @@ export class LiveSession {
   constructor(
     id: string,
     ctx: Context,
-    bundle: SandboxLexicon,
+    registry: CompiledLexiconRegistry,
     worldId = 'rpg',
     sharedAdapters: SharedSceneAdapters = {},
     onFatalDispose?: () => void,
   ) {
     this.id = id;
     this.ctx = ctx;
-    this.bundle = bundle;
+    this.registry = registry;
     this.sharedAdapters = sharedAdapters;
     this.onFatalDispose = onFatalDispose;
     this.worldId = isValidWorldName(worldId) ? worldId : 'rpg';
@@ -418,6 +448,8 @@ export class LiveSession {
       this.t = 0;
       this.totalCasts = 0;
       this.maxImbalance = 0;
+      this.aimTarget = null;
+      this.moveInput = [0, 0, 0];
       this.measureSigns.clear();
       this.runDocs.clear();
       this.nodePulses.clear();
@@ -433,7 +465,7 @@ export class LiveSession {
       const targetWorld: WorldName = isValidWorldName(requestedWorld) ? requestedWorld : 'rpg';
       let sc: Scene;
       try {
-        sc = createScene(targetWorld, this.ctx, this.bundle, {
+        sc = createScene(targetWorld, this.ctx, this.registry, {
           stage: true,
           ...this.sharedAdapters,
         });
@@ -467,6 +499,12 @@ export class LiveSession {
       const defLocus = sc.defaultLocus();
       if (isSpatialLocus(defLocus)) {
         this.casterPos = [defLocus.pos[0], defLocus.pos[1], defLocus.pos[2]];
+        if (sc.name === 'rpg') {
+          const caster = (sc.world as RpgWorld).entities.find((e) => e.name === 'caster');
+          if (caster && caster.hp > 0) {
+            this.casterPos = [caster.x * TILE, caster.y * TILE, 0];
+          }
+        }
         this.casterForward = norm(defLocus.forward, [1, 0, 0]);
         this.casterNormal = norm(defLocus.normal, [0, 0, 1]);
         this.casterDims = sc.domain === 'spatial-3d' ? 3 : 2;
@@ -707,6 +745,21 @@ export class LiveSession {
   private stepInternal(dt: number): void {
     if (!(dt > 0) || this.disposed || this.transitioning || !this.scene) return;
     const sc = this.scene;
+
+    // Apply smooth continuous held-key movement (`move-input`) across spatial worlds
+    if (sc.domain !== 'graph-0d') {
+      const ix = this.moveInput[0];
+      const iy = this.moveInput[1];
+      const iz = sc.domain === 'spatial-3d' ? this.moveInput[2] : 0;
+      const mag = Math.hypot(ix, iy, iz);
+      if (mag > 1e-4) {
+        const spd = this.worldId === 'sand' ? 6.5 : this.worldId === 'rpg' ? 6.0 : 8.5;
+        const dir: Vec3 = mag > 1 ? [ix / mag, iy / mag, iz / mag] : [ix, iy, iz];
+        const delta = scale(dir, spd * dt);
+        this.applyCasterDelta(delta, 0);
+      }
+    }
+
     const subSteps = dt > 1 / 25 ? 2 : 1;
     const h = dt / subSteps;
     for (let s = 0; s < subSteps; s++) {
@@ -728,10 +781,10 @@ export class LiveSession {
       }
     }
 
-    // Update signed measure hints from observed ripples
+    // Record positive measure hints from observed ripples
     for (const r of sc.getRipples()) {
-      if (r.concept && r.sign !== undefined) {
-        this.measureSigns.set(r.concept, r.sign < 0 ? -1 : 1);
+      if (r.concept) {
+        this.measureSigns.set(r.concept, 1);
       }
     }
 
@@ -798,111 +851,279 @@ export class LiveSession {
       }
     }
 
-    const gb = new GraphBuilder(this.bundle.lexicon);
-    try {
-      gb.loadJson(jsonText);
-      const graph = gb.build();
-      try {
-        const budget = clamp(Number(opts.budget ?? 300), 10, 5000);
-        let locus: SandboxLocus;
-
-        if (sc.domain === 'graph-0d') {
-          const targetId =
-            opts.actorId ||
-            this.casterActorId ||
-            (this.worldId === 'social' ? 'tavern' : 'chalice');
-          this.casterActorId = targetId;
-          locus =
-            this.worldId === 'social'
-              ? { kind: 'social', actorId: targetId, topic: 'live-cast' }
-              : { kind: 'occult', entityId: targetId, rite: 'live-rite' };
-        } else {
-          if (opts.aimPos && Array.isArray(opts.aimPos) && opts.aimPos.length === 2) {
-            this.aimAtPanel(opts.aimPos[0], opts.aimPos[1], opts.panelIdx ?? 0);
-          }
-          let sourceId: string | undefined;
-          if (this.worldId === 'rpg') {
-            const caster = (sc.world as RpgWorld).entities.find((e) => e.name === 'caster');
-            if (caster) sourceId = String(caster.id);
-          }
-          locus = {
-            kind: 'spatial',
-            pos: [this.casterPos[0], this.casterPos[1], this.casterPos[2]],
-            forward: [this.casterForward[0], this.casterForward[1], this.casterForward[2]],
-            normal: [this.casterNormal[0], this.casterNormal[1], this.casterNormal[2]],
-            ...(sourceId !== undefined ? { sourceId } : {}),
+    const worldLex: CompiledLexicon = sc.session.lexicon;
+    let validationLex: CompiledLexicon = worldLex;
+    if (parsedDoc) {
+      const declared =
+        typeof parsedDoc.lexicon === 'string' && parsedDoc.lexicon.trim().length > 0
+          ? parsedDoc.lexicon.trim()
+          : null;
+      if (declared !== null) {
+        if (!isLexiconId(declared)) {
+          return {
+            ok: false,
+            error: `Unknown graph lexicon '${declared}'; expected one of ${LEXICON_IDS.join(', ')}`,
           };
         }
-
-        const streamTicks = parsedDoc && hasContinuousJet(parsedDoc) ? 24 : 1;
-        const { runId } = sc.cast(graph, budget, { locus, streamTicks });
-        this.totalCasts++;
-
-        if (parsedDoc) {
-          for (const [m, s] of extractMeasureSigns(parsedDoc, this.bundle)) {
-            this.measureSigns.set(m, s);
-          }
-          const meta = buildRunGraphMeta(parsedDoc, this.bundle);
-          this.runDocs.set(runId, meta);
-          if (this.runDocs.size > 64) {
-            const oldestKey = this.runDocs.keys().next().value;
-            if (oldestKey !== undefined) this.runDocs.delete(oldestKey);
-          }
-          for (const entryNode of meta.autoInNodes) {
-            this.recordPulseForNode(entryNode, 'in');
-            this.recordWirePulses(
-              meta.outWiresByFlatIdx.get(entryNode.flatIdx),
-              'in',
-            );
-          }
-        }
-
-        this.frameRevision++;
-        this.broadcast();
-        return { ok: true, runId };
-      } finally {
-        graph.release();
+        validationLex = this.registry.forGraph(parsedDoc);
+      } else {
+        validationLex = worldLex;
       }
-    } catch (err) {
-      if (err instanceof OgmrError) {
-        const jsonError = formatJsonError(err.jsonError);
-        let lastErr = undefined;
-        try {
-          lastErr = gb.getLastError();
-        } catch {
-          // ignore
-        }
-        const rawVal =
-          err.validationError && err.validationError.code !== ValidationErrorCode.NONE
-            ? err.validationError
-            : lastErr && lastErr.code !== ValidationErrorCode.NONE
-              ? lastErr
-              : undefined;
-        const validationError = formatValidationError(
-          this.bundle,
-          rawVal,
-          parsedDoc,
-          jsonText,
-          err.jsonError,
-        );
+
+      if (!isLexiconCompatibleWithWorld(validationLex.id, this.worldId)) {
         return {
           ok: false,
-          error: err.message,
-          jsonError,
-          validationError,
+          error:
+            describeLexiconWorldIncompatibility(validationLex.id, this.worldId) ??
+            `Graph lexicon '${validationLex.id}' is incompatible with world '${this.worldId}'`,
         };
       }
+    }
+
+    const compileWithErrorFormat = (
+      lex: CompiledLexicon,
+    ): { ok: true; graph: Graph } | { ok: false; result: CastResult } => {
+      const gb = new GraphBuilder(lex.lexicon);
+      try {
+        gb.loadJson(jsonText);
+        return { ok: true, graph: gb.build() };
+      } catch (err) {
+        if (err instanceof OgmrError) {
+          const jsonError = formatJsonError(err.jsonError);
+          let lastErr = undefined;
+          try {
+            lastErr = gb.getLastError();
+          } catch {
+            // ignore
+          }
+          const rawVal =
+            err.validationError && err.validationError.code !== ValidationErrorCode.NONE
+              ? err.validationError
+              : lastErr && lastErr.code !== ValidationErrorCode.NONE
+                ? lastErr
+                : undefined;
+          const validationError = formatValidationError(
+            lex,
+            rawVal,
+            parsedDoc,
+            jsonText,
+            err.jsonError,
+          );
+          return {
+            ok: false,
+            result: {
+              ok: false,
+              error: err.message,
+              jsonError,
+              validationError,
+            },
+          };
+        }
+        return {
+          ok: false,
+          result: {
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+          },
+        };
+      } finally {
+        gb.release();
+      }
+    };
+
+    // 1. Strict layer validation against the graph's exact declared `doc.lexicon`
+    if (validationLex.id !== worldLex.id) {
+      const strictCheck = compileWithErrorFormat(validationLex);
+      if (!strictCheck.ok) {
+        return strictCheck.result;
+      }
+      strictCheck.graph.release();
+    }
+
+    // 2. Build execution Graph on the world's runtime lexicon for 1:1 Adapter ID parity
+    const compiled = compileWithErrorFormat(worldLex);
+    if (!compiled.ok) {
+      return compiled.result;
+    }
+
+    const graph = compiled.graph;
+    try {
+      const budget = clamp(Number(opts.budget ?? 300), 10, 5000);
+      let locus: SandboxLocus;
+
+      if (sc.domain === 'graph-0d') {
+        let presetActorId = '';
+        if (!opts.actorId && typeof opts.preset === 'string' && opts.preset) {
+          if (this.worldId === 'social' && (sc.world as SocialWorld).actor(opts.preset)) {
+            presetActorId = opts.preset;
+          } else if (this.worldId === 'occult' && (sc.world as OccultWorld).entity(opts.preset)) {
+            presetActorId = opts.preset;
+          }
+        }
+        const targetId =
+          opts.actorId ||
+          presetActorId ||
+          this.casterActorId ||
+          (this.worldId === 'social' ? 'tavern' : 'chalice');
+        this.casterActorId = targetId;
+        locus =
+          this.worldId === 'social'
+            ? makeSocialLocusData(targetId, {
+                scope: 'actor',
+                fromActor: targetId,
+                topic: 'live-cast',
+              })
+            : makeOccultLocusData(targetId, {
+                scope: 'entity',
+                fromEntity: targetId,
+                rite: 'live-rite',
+              });
+      } else {
+        if (opts.aimPos && Array.isArray(opts.aimPos)) {
+          if (opts.aimPos.length === 3) {
+            this.aimAt3D(
+              Number(opts.aimPos[0]),
+              Number(opts.aimPos[1]),
+              Number(opts.aimPos[2]),
+            );
+          } else if (opts.aimPos.length === 2) {
+            this.aimAtPanel(
+              Number(opts.aimPos[0]),
+              Number(opts.aimPos[1]),
+              opts.panelIdx ?? 0,
+            );
+          }
+        } else if (opts.preset && typeof opts.preset === 'string') {
+          this.applyAimPreset(opts.preset);
+        }
+        let sourceId: string | undefined;
+        if (this.worldId === 'rpg') {
+          const caster = (sc.world as RpgWorld).entities.find((e) => e.name === 'caster');
+          if (caster) sourceId = String(caster.id);
+        }
+        locus = makeSpatialLocusData(
+          [this.casterPos[0], this.casterPos[1], this.casterPos[2]],
+          [this.casterForward[0], this.casterForward[1], this.casterForward[2]],
+          [this.casterNormal[0], this.casterNormal[1], this.casterNormal[2]],
+          ...(sourceId !== undefined ? [{ sourceId }] : []),
+        );
+      }
+
+      const streamTicks = parsedDoc && hasContinuousJet(parsedDoc, validationLex) ? 24 : 1;
+      const { runId } = sc.cast(graph, budget, { locus, streamTicks });
+      this.totalCasts++;
+
+      if (parsedDoc) {
+        for (const [m, s] of extractMeasureSigns(parsedDoc, validationLex)) {
+          this.measureSigns.set(m, s);
+        }
+        const meta = buildRunGraphMeta(parsedDoc, validationLex);
+        this.runDocs.set(runId, meta);
+        if (this.runDocs.size > 64) {
+          const oldestKey = this.runDocs.keys().next().value;
+          if (oldestKey !== undefined) this.runDocs.delete(oldestKey);
+        }
+        for (const entryNode of meta.autoInNodes) {
+          this.recordPulseForNode(entryNode, 'in');
+          this.recordWirePulses(
+            meta.outWiresByFlatIdx.get(entryNode.flatIdx),
+            'in',
+          );
+        }
+      }
+
+      this.frameRevision++;
+      this.broadcast();
+      return { ok: true, runId };
+    } catch (err) {
       return {
         ok: false,
         error: err instanceof Error ? err.message : String(err),
       };
     } finally {
-      gb.release();
+      graph.release();
+    }
+  }
+
+  private clampSpatialPos(pos: Vec3, panelIdx = 0, margin = 0.5): Vec3 {
+    const panel = this.look.panels[panelIdx] ?? this.look.panels[0];
+    if (!panel || panel.isGraph) {
+      return [pos[0], pos[1], pos[2]];
+    }
+    if (this.scene?.domain === 'spatial-3d' && panel.bounds3d) {
+      const [x0, x1, y0, y1, z0, z1] = panel.bounds3d;
+      const mx = Math.min(margin, Math.max(0, (x1 - x0) * 0.25));
+      const my = Math.min(margin, Math.max(0, (y1 - y0) * 0.25));
+      const mz = Math.min(margin, Math.max(0, (z1 - z0) * 0.25));
+      return [
+        clamp(pos[0], x0 + mx, x1 - mx),
+        clamp(pos[1], y0 + my, y1 - my),
+        clamp(pos[2], z0 + mz, z1 - mz),
+      ];
+    }
+    const [u0, u1, v0, v1] = panel.bounds;
+    const mu = Math.min(margin, Math.max(0, (u1 - u0) * 0.25));
+    const mv = Math.min(margin, Math.max(0, (v1 - v0) * 0.25));
+    const out: [number, number, number] = [pos[0], pos[1], pos[2]];
+    out[panel.u] = clamp(pos[panel.u], u0 + mu, u1 - mu);
+    out[panel.v] = clamp(pos[panel.v], v0 + mv, v1 - mv);
+    return out;
+  }
+
+  private applyCasterDelta(delta: Vec3, panelIdx = 0): void {
+    if (!this.scene || this.scene.domain === 'graph-0d') return;
+    if (this.worldId === 'rpg') {
+      const w = this.scene.world as RpgWorld;
+      const caster = w.entities.find((e) => e.name === 'caster');
+      if (caster && caster.hp > 0) {
+        const curX = caster.x;
+        const curY = caster.y;
+        const nextX = clamp(curX + delta[0] / TILE, 0.8, w.w - 0.8);
+        const nextY = clamp(curY + delta[1] / TILE, 0.8, w.h - 0.8);
+        if (!w.isWall(nextX, curY)) {
+          caster.x = nextX;
+        }
+        if (!w.isWall(caster.x, nextY)) {
+          caster.y = nextY;
+        }
+        this.casterPos = [caster.x * TILE, caster.y * TILE, 0];
+        return;
+      }
+    }
+    const next: Vec3 = [
+      this.casterPos[0] + delta[0],
+      this.casterPos[1] + delta[1],
+      this.casterPos[2] + delta[2],
+    ];
+    this.casterPos = this.clampSpatialPos(next, panelIdx, 0.5);
+  }
+
+  aimAt3D(x: number, y: number, z: number): void {
+    if (this.disposed || !this.scene || this.scene.domain === 'graph-0d') return;
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return;
+    this.lastTouched = Date.now();
+    const is3d = this.scene.domain === 'spatial-3d';
+    const targetZ = is3d ? z : this.casterPos[2];
+    this.aimTarget = [x, y, targetZ];
+    const diff: Vec3 = [
+      x - this.casterPos[0],
+      y - this.casterPos[1],
+      targetZ - this.casterPos[2],
+    ];
+    if (len(diff) > 1e-4) {
+      const fwd = norm(diff, this.casterForward);
+      this.casterForward = fwd;
+      this.casterNormal = is3d
+        ? Math.abs(fwd[2]) > 0.98
+          ? [1, 0, 0]
+          : [0, 0, 1]
+        : [0, 0, 1];
     }
   }
 
   aimAtPanel(u: number, v: number, panelIdx = 0): void {
     if (this.disposed || !this.scene) return;
+    if (!Number.isFinite(u) || !Number.isFinite(v)) return;
     const panel = this.look.panels[panelIdx] ?? this.look.panels[0];
     if (!panel || panel.isGraph) return;
     const target: [number, number, number] = [
@@ -912,44 +1133,110 @@ export class LiveSession {
     ];
     target[panel.u] = u;
     target[panel.v] = v;
+    this.aimTarget = target;
     const diff: Vec3 = [
       target[0] - this.casterPos[0],
       target[1] - this.casterPos[1],
       target[2] - this.casterPos[2],
     ];
-    if (Math.hypot(diff[0], diff[1], diff[2]) > 1e-4) {
-      this.casterForward = norm(diff, this.casterForward);
+    if (len(diff) > 1e-4) {
+      const fwd = norm(diff, this.casterForward);
+      this.casterForward = fwd;
+      this.casterNormal =
+        this.scene.domain === 'spatial-3d'
+          ? Math.abs(fwd[2]) > 0.98
+            ? [1, 0, 0]
+            : [0, 0, 1]
+          : [0, 0, 1];
     }
   }
 
-  moveCaster(du: number, dv: number, panelIdx = 0): void {
+  applyAimPreset(preset: string): void {
     if (this.disposed || !this.scene) return;
+    if (typeof preset !== 'string' || !preset.trim()) return;
+    this.lastTouched = Date.now();
+    const locus = this.scene.defaultLocus(preset.trim());
+    if (isSpatialLocus(locus)) {
+      const fwd = norm(locus.forward, this.casterForward);
+      this.casterForward = fwd;
+      this.casterNormal =
+        this.scene.domain === 'spatial-3d'
+          ? Math.abs(fwd[2]) > 0.98
+            ? [1, 0, 0]
+            : [0, 0, 1]
+          : norm(locus.normal, [0, 0, 1]);
+      const aimDist = 8;
+      this.aimTarget = [
+        this.casterPos[0] + fwd[0] * aimDist,
+        this.casterPos[1] + fwd[1] * aimDist,
+        this.casterPos[2] + fwd[2] * aimDist,
+      ];
+    } else if (locus.kind === 'social') {
+      this.casterActorId = locus.actorId;
+    } else if (locus.kind === 'occult') {
+      this.casterActorId = locus.entityId;
+    }
+  }
+
+  moveCaster(du: number, dv: number, panelIdx = 0, dz = 0): void {
+    if (this.disposed || !this.scene || this.scene.domain === 'graph-0d') return;
     this.lastTouched = Date.now();
     const panel = this.look.panels[panelIdx] ?? this.look.panels[0];
     if (!panel || panel.isGraph) return;
-    const [u0, u1, v0, v1] = panel.bounds;
-    const next: [number, number, number] = [
-      this.casterPos[0],
-      this.casterPos[1],
-      this.casterPos[2],
-    ];
-    next[panel.u] = clamp(next[panel.u] + du, u0 + 0.5, u1 - 0.5);
-    next[panel.v] = clamp(next[panel.v] + dv, v0 + 0.5, v1 - 0.5);
-    this.casterPos = next;
-
-    if (this.worldId === 'rpg') {
-      const w = this.scene.world as RpgWorld;
-      const caster = w.entities.find((e) => e.name === 'caster');
-      if (caster && caster.hp > 0) {
-        const tx = clamp(next[0] / TILE, 0.8, w.w - 0.8);
-        const ty = clamp(next[1] / TILE, 0.8, w.h - 0.8);
-        if (!w.walls.has(`${Math.floor(tx)},${Math.floor(ty)}`)) {
-          caster.x = tx;
-          caster.y = ty;
-        }
-        this.casterPos = [caster.x * TILE, caster.y * TILE, 0];
-      }
+    const delta: [number, number, number] = [0, 0, 0];
+    const safeDu = Number.isFinite(du) ? du : 0;
+    const safeDv = Number.isFinite(dv) ? dv : 0;
+    const safeDz = Number.isFinite(dz) ? dz : 0;
+    delta[panel.u] += safeDu;
+    delta[panel.v] += safeDv;
+    if (this.scene.domain === 'spatial-3d' && safeDz !== 0) {
+      const thirdAxis = (3 - panel.u - panel.v) as 0 | 1 | 2;
+      delta[thirdAxis] += safeDz;
     }
+    this.applyCasterDelta(delta, panelIdx);
+    this.frameRevision++;
+    this.broadcast();
+  }
+
+  moveCaster3D(dx: number, dy: number, dz: number): void {
+    if (this.disposed || !this.scene || this.scene.domain === 'graph-0d') return;
+    this.lastTouched = Date.now();
+    const delta: Vec3 = [
+      Number.isFinite(dx) ? dx : 0,
+      Number.isFinite(dy) ? dy : 0,
+      this.scene.domain === 'spatial-3d' && Number.isFinite(dz) ? dz : 0,
+    ];
+    this.applyCasterDelta(delta, 0);
+    this.frameRevision++;
+    this.broadcast();
+  }
+
+  spawnAt3D(x: number, y: number, z: number): void {
+    if (this.disposed || !this.scene) return;
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return;
+    this.lastTouched = Date.now();
+    if (this.scene.domain === 'graph-0d') {
+      this.spawnAt(0, 0, 0);
+      return;
+    }
+    const clamped = this.clampSpatialPos([x, y, z], 0, 0.35);
+    this.scene.spawnAt(clamped);
+    const labelMap: Record<string, string> = {
+      rpg: '+Goblin',
+      rigid2d: '+Crate',
+      sand: '+Sand',
+      kinematic3d: '+Mass',
+      rapier3d: '+Crate',
+      voxel3d: '+Mob',
+    };
+    this.extraRipples.push({
+      t: this.t,
+      ttl: 0.45,
+      pos: [clamped[0], clamped[1], clamped[2]],
+      radius: 0.9,
+      kind: 'spawn',
+      label: labelMap[this.worldId] ?? '+Spawn',
+    });
     this.frameRevision++;
     this.broadcast();
   }
@@ -1049,15 +1336,51 @@ export class LiveSession {
       if (this.disposed || !this.scene) return { ok: false };
     } else if (action === 'world-action' && typeof cmd.id === 'string') {
       this.scene.act(cmd.id, cmd);
+    } else if (action === 'move-input') {
+      const rx = Number(cmd.dx ?? 0);
+      const ry = Number(cmd.dy ?? 0);
+      const rz = Number(cmd.dz ?? 0);
+      this.moveInput = [
+        Number.isFinite(rx) ? clamp(rx, -1, 1) : 0,
+        Number.isFinite(ry) ? clamp(ry, -1, 1) : 0,
+        Number.isFinite(rz) ? clamp(rz, -1, 1) : 0,
+      ];
+      return { ok: true };
     } else if (action === 'move') {
-      this.moveCaster(Number(cmd.du ?? 0), Number(cmd.dv ?? 0), Number(cmd.panel ?? 0));
+      if (
+        cmd.dx !== undefined ||
+        cmd.dy !== undefined ||
+        (cmd.dz !== undefined && cmd.du === undefined && cmd.dv === undefined)
+      ) {
+        this.moveCaster3D(Number(cmd.dx ?? 0), Number(cmd.dy ?? 0), Number(cmd.dz ?? 0));
+      } else {
+        this.moveCaster(
+          Number(cmd.du ?? 0),
+          Number(cmd.dv ?? 0),
+          Number(cmd.panel ?? 0),
+          Number(cmd.dz ?? 0),
+        );
+      }
       return { ok: true };
     } else if (action === 'aim') {
-      this.aimAtPanel(Number(cmd.u ?? 0), Number(cmd.v ?? 0), Number(cmd.panel ?? 0));
+      if (Array.isArray(cmd.pos) && cmd.pos.length === 3) {
+        this.aimAt3D(Number(cmd.pos[0]), Number(cmd.pos[1]), Number(cmd.pos[2]));
+      } else {
+        this.aimAtPanel(Number(cmd.u ?? 0), Number(cmd.v ?? 0), Number(cmd.panel ?? 0));
+      }
+      this.frameRevision++;
+      if (this.paused) this.broadcast();
+      return { ok: true };
+    } else if (action === 'aim-preset' && typeof cmd.preset === 'string') {
+      this.applyAimPreset(cmd.preset);
     } else if (action === 'select-actor' && typeof cmd.actorId === 'string') {
       this.casterActorId = cmd.actorId;
     } else if (action === 'spawn') {
-      this.spawnAt(Number(cmd.u ?? 0), Number(cmd.v ?? 0), Number(cmd.panel ?? 0));
+      if (Array.isArray(cmd.pos) && cmd.pos.length === 3) {
+        this.spawnAt3D(Number(cmd.pos[0]), Number(cmd.pos[1]), Number(cmd.pos[2]));
+      } else {
+        this.spawnAt(Number(cmd.u ?? 0), Number(cmd.v ?? 0), Number(cmd.panel ?? 0));
+      }
       return { ok: true };
     } else if (action === 'cancel-all') {
       this.scene.cancelAll();
@@ -1095,14 +1418,19 @@ export class LiveSession {
         return pt ? { ...g, pos: pt } : { ...g };
       }),
       joins: (rawView.joins ?? []).map((j) => {
-        const pt = resolveCoord(j.pos, j.actorId, coords);
+        const jActorId = (j as ViewJoin & { actorId?: string }).actorId;
+        const pt = resolveCoord(j.pos, jActorId, coords);
         return pt ? { ...j, pos: pt } : { ...j };
       }),
+      ...(rawView.beams ? { beams: rawView.beams.map((b) => ({ ...b })) } : {}),
+      ...(rawView.tethers ? { tethers: rawView.tethers.map((t) => ({ ...t })) } : {}),
+      ...(rawView.waves ? { waves: rawView.waves.map((w) => ({ ...w })) } : {}),
     };
 
     const ripples: LiveRipplePacket[] = [];
     for (const r of sc.getRipples()) {
-      const pt = resolveCoord(r.pos, r.actorId, coords);
+      const rActorId = (r as WorldRipple & { actorId?: string }).actorId;
+      const pt = resolveCoord(r.pos, rActorId, coords);
       if (!pt) continue;
       const age = Math.max(0, this.t - r.t);
       if (age > r.ttl) continue;
@@ -1205,6 +1533,7 @@ export class LiveSession {
       sessionId: this.id,
       world: this.worldId,
       domain: sc.domain,
+      lexiconId: sc.lexiconId,
       t: this.t,
       paused: this.paused,
       timeScale: this.timeScale,
@@ -1214,7 +1543,11 @@ export class LiveSession {
       caster:
         sc.domain === 'graph-0d'
           ? { actorId: this.casterActorId }
-          : { pos: this.casterPos, forward: this.casterForward },
+          : {
+              pos: this.casterPos,
+              forward: this.casterForward,
+              ...(this.aimTarget ? { aimTarget: this.aimTarget } : {}),
+            },
       draw: this.look.draw(),
       view,
       ripples,
@@ -1276,6 +1609,8 @@ export class LiveSession {
     }
 
     capture(() => {
+      this.aimTarget = null;
+      this.moveInput = [0, 0, 0];
       this.runDocs.clear();
       this.nodePulses.clear();
       this.wirePulses.clear();
@@ -1298,20 +1633,53 @@ export class LiveSession {
 
 export class SessionManager {
   private readonly ctx: Context;
-  private readonly bundle: SandboxLexicon;
+  private readonly registry: CompiledLexiconRegistry;
   private readonly sharedAdapters: SharedSceneAdapters;
+  private readonly ownedAdapters: Array<Adapter<unknown>> = [];
   private readonly sessions = new Map<string, LiveSession>();
   private readonly gcTimer: ReturnType<typeof setInterval>;
   private readonly maxSessions = 32;
 
   constructor(
     ctx: Context,
-    bundle: SandboxLexicon,
+    registry: CompiledLexiconRegistry,
     sharedAdapters: SharedSceneAdapters = {},
   ) {
     this.ctx = ctx;
-    this.bundle = bundle;
-    this.sharedAdapters = sharedAdapters;
+    this.registry = registry;
+    try {
+      const spatialAdapter =
+        sharedAdapters.spatialAdapter ?? createSpatialAdapter(ctx, registry.alchemy);
+      if (!sharedAdapters.spatialAdapter) {
+        this.ownedAdapters.push(spatialAdapter as Adapter<unknown>);
+      }
+      const socialAdapter =
+        sharedAdapters.socialAdapter ?? createSocialAdapter(ctx, registry.social);
+      if (!sharedAdapters.socialAdapter) {
+        this.ownedAdapters.push(socialAdapter as Adapter<unknown>);
+      }
+      const occultAdapter =
+        sharedAdapters.occultAdapter ?? createOccultAdapter(ctx, registry.occult);
+      if (!sharedAdapters.occultAdapter) {
+        this.ownedAdapters.push(occultAdapter as Adapter<unknown>);
+      }
+      this.sharedAdapters = {
+        spatialAdapter,
+        socialAdapter,
+        occultAdapter,
+      };
+    } catch (err) {
+      for (let i = this.ownedAdapters.length - 1; i >= 0; i--) {
+        try {
+          this.ownedAdapters[i]!.release();
+        } catch {
+          // Preserve construction failure
+        }
+      }
+      this.ownedAdapters.length = 0;
+      throw err;
+    }
+
     this.gcTimer = setInterval(() => {
       const now = Date.now();
       for (const [id, s] of [...this.sessions.entries()]) {
@@ -1354,7 +1722,7 @@ export class SessionManager {
     const session = new LiveSession(
       id,
       this.ctx,
-      this.bundle,
+      this.registry,
       worldId,
       this.sharedAdapters,
       () => {
@@ -1397,6 +1765,17 @@ export class SessionManager {
         }
       }
     }
+    for (let i = this.ownedAdapters.length - 1; i >= 0; i--) {
+      try {
+        this.ownedAdapters[i]!.release();
+      } catch (err) {
+        if (!hasErr) {
+          hasErr = true;
+          firstErr = err;
+        }
+      }
+    }
+    this.ownedAdapters.length = 0;
     if (hasErr) {
       throw firstErr;
     }

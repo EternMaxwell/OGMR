@@ -240,7 +240,7 @@ Required synchronous JSON output callback passed to ogmrLexiconDumpJson and ogmr
 
 ## 3. Scoped Callback Contexts and C11 Clamping Delta
 
-C11 function and diagnostic-code projections of [interface.md](interface.md#42-scoped-callback-permissions) §4.2 and [runtime.md](runtime.md#input-clamping-and-diagnostics) §4. The eleven scoped callback operations listed below reject `NULL` or a live token from another `OgmrContext` with `OGMR_STATUS_INVALID_ARGUMENT`, and reject expired or wrong-scope tokens with `OGMR_STATUS_INVALID_STATE`.
+C11 function and diagnostic-code projections of [interface.md](interface.md#53-scoped-callback-permission-matrix) §5.3 and [runtime.md](runtime.md#input-clamping-and-diagnostics) §4. The eleven scoped callback operations listed below reject `NULL` or a live token from another `OgmrContext` with `OGMR_STATUS_INVALID_ARGUMENT`, and reject expired or wrong-scope tokens with `OGMR_STATUS_INVALID_STATE`.
 
 ### 3.1 Scoped Callback Context Mapping
 
@@ -1049,7 +1049,7 @@ Registers a named concept in `builder` with an optional measure whitelist and va
 OGMR_API OgmrStatus OGMR_CALL ogmrLexiconBuilderLoadJson(OgmrLexiconBuilder builder, uint32_t importCount, const OgmrLexicon* imports, OgmrStringView json, OgmrJsonError* outError);
 ```
 
-Parses and validates an `ogmr-lexicon/1.0.0` UTF-8 JSON document (`OGMR_STRLEN` permitted; see `spec/interface.md` Section 3 and `spec/schemas/`), optionally importing `imports` first, and atomically replaces staged content on success. Resets the previous `GetLastError` diagnostic on entry; temporary parse buffers use the `OgmrContext` allocator and are freed before return. On failure, leaves prior staged authored content and Context ID allocator state unchanged, populates `*outError` (`OgmrJsonError`, if non-NULL), and records any semantic validation failure in `ogmrLexiconBuilderGetLastError`.
+Parses and validates an `ogmr-lexicon/1.0.0` UTF-8 JSON document (`OGMR_STRLEN` permitted; see `spec/interface.md` Section 4 and `spec/schemas/`), optionally importing `imports` first, and atomically replaces staged content on success. Resets the previous `GetLastError` diagnostic on entry; temporary parse buffers use the `OgmrContext` allocator and are freed before return. On failure, leaves prior staged authored content and Context ID allocator state unchanged, populates `*outError` (`OgmrJsonError`, if non-NULL), and records any semantic validation failure in `ogmrLexiconBuilderGetLastError`.
 
 **Preconditions**
 
@@ -1379,7 +1379,7 @@ Queries the compiled canonical optimal conversion route from `fromId` to `toId`.
 OGMR_API OgmrStatus OGMR_CALL ogmrLexiconDumpJson(OgmrLexicon lexicon, OgmrStringSinkFn sink, void* userdata);
 ```
 
-Serializes `lexicon` to canonical `ogmr-lexicon/1.0.0` UTF-8 JSON (see `spec/interface.md` Section 3 and `spec/schemas/`) using its `OgmrContext` allocator, delivers the borrowed UTF-8 slice synchronously to `OgmrStringSinkFn` `sink(userdata, text)`, and frees all temporary buffers before returning.
+Serializes `lexicon` to canonical `ogmr-lexicon/1.0.0` UTF-8 JSON (see `spec/interface.md` Section 4 and `spec/schemas/`) using its `OgmrContext` allocator, delivers the borrowed UTF-8 slice synchronously to `OgmrStringSinkFn` `sink(userdata, text)`, and frees all temporary buffers before returning.
 
 **Preconditions**
 
@@ -1513,7 +1513,7 @@ Adds a direct directed internal channel (`instanceId == 0`) connecting any two u
 OGMR_API OgmrStatus OGMR_CALL ogmrGraphBuilderLoadJson(OgmrGraphBuilder builder, uint32_t graphCount, const OgmrNamedGraph* graphs, OgmrStringView json, OgmrJsonError* outError);
 ```
 
-Parses and validates an `ogmr-graph/1.0.0` UTF-8 JSON document (`OGMR_STRLEN` permitted; see `spec/interface.md` Section 3 and `spec/schemas/`), resolving external subgraph references from `graphs` (`OgmrNamedGraph` entries must have unique non-empty names and may alias the same `OgmrGraph` handle), and atomically replaces staged content on success. Resets the previous `GetLastError` diagnostic on entry; temporary parse buffers use the `OgmrContext` allocator and are freed before return. On failure, leaves prior staged authored content unchanged, populates `*outError` (`OgmrJsonError`, if non-NULL), and records any semantic validation failure in `ogmrGraphBuilderGetLastError` (zeroing `instanceId` and `nodeId` when the error occurred inside an inline nested subgraph rather than at a root-graph node).
+Parses and validates an `ogmr-graph/1.0.0` UTF-8 JSON document (`OGMR_STRLEN` permitted; see `spec/interface.md` Section 4 and `spec/schemas/`), resolving external subgraph references from `graphs` (`OgmrNamedGraph` entries must have unique non-empty names and may alias the same `OgmrGraph` handle), and atomically replaces staged content on success. Resets the previous `GetLastError` diagnostic on entry; temporary parse buffers use the `OgmrContext` allocator and are freed before return. On failure, leaves prior staged authored content unchanged, populates `*outError` (`OgmrJsonError`, if non-NULL), and records any semantic validation failure in `ogmrGraphBuilderGetLastError` (zeroing `instanceId` and `nodeId` when the error occurred inside an inline nested subgraph rather than at a root-graph node).
 
 **Preconditions**
 
@@ -1814,7 +1814,7 @@ Writes read-only metadata (`measureId` and Core-derived `topologyBandwidth`) for
 OGMR_API OgmrStatus OGMR_CALL ogmrGraphDumpJson(OgmrGraph graph, OgmrStringSinkFn sink, void* userdata);
 ```
 
-Serializes `graph` to canonical flat `ogmr-graph/1.0.0` UTF-8 JSON (see `spec/interface.md` Section 3 and `spec/schemas/`) using its `OgmrContext` allocator, delivers the borrowed UTF-8 slice synchronously to `OgmrStringSinkFn` `sink(userdata, text)`, and frees all temporary buffers before returning.
+Serializes `graph` to canonical flat `ogmr-graph/1.0.0` UTF-8 JSON (see `spec/interface.md` Section 4 and `spec/schemas/`) using its `OgmrContext` allocator, delivers the borrowed UTF-8 slice synchronously to `OgmrStringSinkFn` `sink(userdata, text)`, and frees all temporary buffers before returning.
 
 **Preconditions**
 

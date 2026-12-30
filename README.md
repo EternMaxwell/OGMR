@@ -28,39 +28,43 @@ Start from the specification index in English ([spec/README.md](spec/README.md))
 |---|---|
 | [`spec/`](spec/) | Four-tier bilingual specification, Draft 2020-12 JSON schemas (`spec/schemas/`), and conformance vectors (`spec/vectors/`) |
 | [`formal/`](formal/) | Lean 4 formalization, executable reference oracle (`ogmr_verify`), and spec/header generator (`ogmr_spec_gen`) |
-| [`native/`](native/) | C++23 runtime (`src/`), generated C11 header (`include/ogmr/ogmr.h`), vendored cold-path `yyjson`, CMake presets, and GTest / C11 ABI / Lean differential test suites |
+| [`native/`](native/) | C++23 runtime (`src/`), generated C11 header (`include/ogmr/ogmr.h`), vendored cold-path `yyjson`, and GTest / C11 ABI / Lean differential test suites |
 | [`bindings/node/`](bindings/node/) | Standalone zero-dependency C++23 Node-API addon and TypeScript wrapper (`package.json`, `src/index.ts`, `test/binding.test.ts`) |
 | [`examples/ts/`](examples/ts/) | Self-contained TypeScript showcase project: world-authoring helpers (`kits/`), 8 host worlds (`worlds/`), multi-world preset catalog, Noita wand compiler & behavioral audit (`presets/`), and Blueprint Studio (`viz/`) |
-| [`scripts/verify_release_gates.ps1`](scripts/verify_release_gates.ps1) | Six-gate release verifier covering Lean, CMake workflows, C11/C++23 header matrix, shared-library export parity, Node/TypeScript suites, and JSON schema/hygiene checks |
 
 ## Prerequisites
 
-- **Native runtime (`native/`)**: CMake `>= 3.25` for workflow presets (`>= 3.20` for direct configuration), Ninja, and a C11/C++23 compiler (MSVC via Visual Studio Developer Shell on Windows; see `native/CMakePresets.json`).
+- **Native runtime (`native/`)**: CMake `>= 3.20` and a C11/C++23 compiler (any CMake generator, e.g. Ninja, Make, or Visual Studio).
 - **Node-API binding (`bindings/node/`)**: Node.js `>= 24` (zero npm dependencies required to run the standalone binding test suite).
 - **TypeScript examples, audits & Studio (`examples/ts/`)**: Node.js `>= 24` and `npm --prefix examples/ts install`.
-- **Formal suite & release verifier (`formal/`, `scripts/verify_release_gates.ps1`)**: Lean 4 toolchain matching `formal/lean-toolchain` (`leanprover/lean4:v4.36.0`) and PowerShell (`pwsh`).
+- **Formal suite (`formal/`)**: Lean 4 toolchain matching `formal/lean-toolchain` (`leanprover/lean4:v4.36.0`).
 
 ## Build, Test & Verify
 
-### Native CMake Workflows
+### Native C++23 Runtime (`native/`)
 
-Run from `native/` (presets in `native/CMakePresets.json`: `dev`, `release-static`, `release-shared`, `release-debug`, `release-asan`):
-
-```powershell
-# Incremental static build and native tests
-cmake --workflow --preset dev
-
-# Shared library build and native tests (outputs shared library under native/build/shared/)
-cmake --workflow --preset release-shared
+```sh
+# Configure, build, and test (pass -G <generator> and any build directory you prefer)
+cmake -S native -B native/build -DCMAKE_BUILD_TYPE=Release
+cmake --build native/build --config Release
+ctest --test-dir native/build -C Release --output-on-failure
 ```
+
+Available CMake options in `native/CMakeLists.txt`:
+
+- `-DOGMR_BUILD_SHARED=ON` — build `ogmr` as a shared library (`.dll` / `.so` / `.dylib`) instead of a static archive
+- `-DOGMR_BUILD_TESTS=OFF` — skip building the GTest conformance suites
+- `-DOGMR_CHECK_SPECGEN_FRESHNESS=ON` — verify generated specs, `ogmr.h`, and `ogmr_abi_check.c` against Lean 4
+- `-DOGMR_STRICT_RELEASE_GATES=ON` — enable warnings-as-errors, freshness checks, and mandatory Lean oracle differential tests
 
 ### Node-API Binding, TypeScript Examples & Blueprint Studio
 
-```powershell
+```sh
 # Build the native Node-API addon and run standalone zero-dependency binding tests
-cmake -S bindings/node -B bindings/node/build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build bindings/node/build
-node --expose-gc --test bindings/node/test/binding.test.ts
+# (set OGMR_NODE_ADDON to point to a custom build directory outside bindings/node/build)
+cmake -S bindings/node -B bindings/node/build -DCMAKE_BUILD_TYPE=Release
+cmake --build bindings/node/build --config Release
+npm --prefix bindings/node test
 
 # Install TypeScript showcase dependencies, run strict typecheck, and execute binding + Studio + 4-tier behavioral audits
 npm --prefix examples/ts install
@@ -71,12 +75,13 @@ npm --prefix examples/ts test
 npm --prefix examples/ts run viz
 ```
 
-### Release Verification
+### Formal Verification & Spec Generation
 
-```powershell
-# Six-gate verifier (release-static + release-shared; or `npm --prefix examples/ts run verify`)
-pwsh -NoProfile -File scripts/verify_release_gates.ps1
+Run from `formal/`:
 
-# Extended verifier including release-debug and release-asan (or `npm --prefix examples/ts run verify:full`)
-pwsh -NoProfile -File scripts/verify_release_gates.ps1 -Full
+```sh
+# Build Lean 4 proofs, verify generated specs/ogmr.h/ogmr_abi_check.c freshness, and run oracle verification
+lake build
+lake exe ogmr_spec_gen --check
+lake exe ogmr_verify
 ```

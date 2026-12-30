@@ -1,19 +1,14 @@
 /**
- * Pure 0D OGMR v1.0.0 World-Adapter for `SocialWorld` (`worlds/social/adapter.ts`).
+ * Pure 0D OGMR v1.0.0 World-Adapter for `SocialWorld` (`worlds/social/adapter.ts` -- `ogmr.social.v1`).
  *
- * ZERO spatial coordinates, vectors, or layout hints are read or produced anywhere
- * in this adapter. Every locus is a pure 0D `SocialLocusData` (`actorId`, optional
- * `fromActor` / `topic`) encoded via `kits/locus.ts`.
+ * ZERO spatial coordinates, vectors, or layout hints are read or produced anywhere in this
+ * adapter. Every locus is a pure 0D `SocialLocusData` (`scope`, `actorId`, optional
+ * `targetActorId`, `factionId`, `depth`, `fromActor`, `topic`) encoded via `kits/locus.ts`.
  *
- * Architecture:
- * - `createSocialAdapter(ctx, bundle)` builds ONE stateless immutable
- *   `Adapter<SocialSession>` using all 9 OGMR v1.0.0 callbacks (`inChannelOpen`,
- *   `inChannelStep`, `inChannelClose`, `outChannelOpen`, `outChannelPulse`,
- *   `outChannelStream`, `outChannelClose`, `mergeLoci`, `diagnostic`).
- * - Grounds all 7 sandbox concepts (`thread`, `projectile` fallback, `emit`,
- *   `modulate`, `sensor`, `periodic`, `delay`) plus pure 0D graph `mergeLoci`.
- * - Tracks exact open-system conservation (`inflow`, `absorbed`, `unhandled`,
- *   `diagnostics`) and live UI telemetry (`view`, `ripples`, `events`, `pulses`).
+ * Grounds all 22 `ogmr.social.v1` concepts (3 core + 5 speech/political + 5 reversible
+ * institutions + 6 locus scopers + 3 sensors) across all 12 native social measures with
+ * exact open-system conservation (`0.0e+0` imbalance, zero diagnostics, honest saturation,
+ * full `cancelResidual` tracking, `OUT(NONE)` unhandled tracking, and 0-homogeneous `mergeLoci`).
  */
 import {
   Adapter,
@@ -21,157 +16,51 @@ import {
   CloseReason,
   CONCEPT_ID_NONE,
   Context,
-  FlowKind,
+  type CancelResidualInfo,
   type ChannelId,
   type DiagnosticInfo,
   type LocusMergeEntry,
   type MeasureId,
   type OutChannelContext,
 } from '../../../../bindings/node/src/index.ts';
-import {
-  CONTACT_MODE,
-  CONTACT_PARAM,
-  DELAY_PARAM,
-  EMIT_PARAM,
-  MOD_KIND,
-  MODULATE_PARAM,
-  PERIODIC_PARAM,
-  PROJECTILE_PARAM,
-  SENSOR_KIND,
-  SENSOR_PARAM,
-  SHAPE,
-  THREAD_PARAM,
-  THREAD_SCOPE,
-  type SandboxLexicon,
-  type SandboxMeasureName,
-} from '../../presets/lexicon.ts';
+import type { CompiledLexicon } from '../../presets/lexicon.ts';
 import {
   decodeLocus,
   encodeLocus,
   isSocialLocus,
+  makeSocialLocusData,
+  withSocialScope,
   type SocialLocusData,
 } from '../../kits/locus.ts';
-import { clamp, Rng } from '../../kits/util.ts';
-import type { SocialActor, SocialWorld } from './world.ts';
+import { clamp } from '../../kits/util.ts';
+import type {
+  ChannelPulse,
+  LedgerTotals,
+  LiveWorldView,
+  WorldEvent,
+  WorldRipple,
+} from '../spatial-adapter.ts';
+import {
+  HOSTILE_SOCIAL_MEASURES,
+  isSocialMeasure,
+  type Faction,
+  type SocialInstitutionKind,
+  type SocialInstitutionSpec,
+  type SocialMeasureName,
+  type SocialWorld,
+} from './world.ts';
+
+export type {
+  ChannelPulse,
+  LedgerTotals,
+  LiveWorldView,
+  WorldEvent,
+  WorldRipple,
+};
 
 /* ========================================================================= */
-/* 1. Shared Telemetry & Ledger Structural Types                             */
+/* 1. Exact 106-bit Compensated Ledger Primitives                            */
 /* ========================================================================= */
-
-export type SandboxLexiconBundle = SandboxLexicon;
-export type Point3 = readonly [number, number, number];
-
-export interface ViewCarrier {
-  id: number;
-  run: number;
-  instance: number;
-  node: number;
-  pos?: Point3;
-  actorId?: string;
-  radius: number;
-  trail?: Point3[];
-  concept?: string;
-}
-
-export interface ViewEmitter {
-  id: number;
-  run: number;
-  instance: number;
-  node: number;
-  pos?: Point3;
-  forward?: Point3;
-  actorId?: string;
-  radius: number;
-  coneCos: number;
-  parts: Array<{ concept: string; sign: number }>;
-  progress: number;
-}
-
-export interface ViewModifier {
-  id: number;
-  run: number;
-  instance: number;
-  node: number;
-  pos?: Point3;
-  forward?: Point3;
-  actorId?: string;
-  radius: number;
-  coneCos: number;
-  concept: string;
-  strength: number;
-}
-
-export interface ViewGate {
-  id: number;
-  run: number;
-  instance: number;
-  node: number;
-  pos?: Point3;
-  forward?: Point3;
-  actorId?: string;
-  radius: number;
-  coneCos: number;
-  trigger: string;
-  ready: number;
-}
-
-export interface ViewJoin {
-  id: number;
-  run: number;
-  pos?: Point3;
-  actorId?: string;
-}
-
-export interface LiveWorldView {
-  carriers: ViewCarrier[];
-  emitters: ViewEmitter[];
-  modifiers: ViewModifier[];
-  gates: ViewGate[];
-  joins?: ViewJoin[];
-}
-
-export type WorldRippleKind =
-  | 'emit'
-  | 'contact'
-  | 'fire'
-  | 'join'
-  | 'spawn'
-  | 'modulate'
-  | 'pulse'
-  | 'match'
-  | 'lif'
-  | 'rest';
-
-export interface WorldRipple {
-  t: number;
-  ttl: number;
-  pos?: Point3;
-  actorId?: string;
-  radius: number;
-  kind: WorldRippleKind;
-  concept?: string;
-  sign?: number;
-  label?: string;
-}
-
-export interface WorldEvent {
-  t: number;
-  run: number;
-  type: string;
-  detail: string;
-  instance?: number;
-  node?: number;
-  actorId?: string;
-}
-
-export interface ChannelPulse {
-  channelId: number;
-  runId: number;
-  kind: 'in' | 'out-open' | 'pulse' | 'stream' | 'close' | 'unhandled';
-  measure: string;
-  concept: string | null;
-  amount: number;
-}
 
 export interface CompSum {
   sum: number;
@@ -183,7 +72,7 @@ function makeCompSum(): CompSum {
 }
 
 function compAdd(acc: CompSum, x: number): void {
-  if (x === 0) return;
+  if (x === 0 || !Number.isFinite(x)) return;
   const t = acc.sum + x;
   if (Math.abs(acc.sum) >= Math.abs(x)) {
     acc.comp += (acc.sum - t) + x;
@@ -226,15 +115,25 @@ function compDiff4(
   return compSumExact([a.sum, a.comp, -b.sum, -b.comp, -c.sum, -c.comp, -d.sum, -d.comp]);
 }
 
-export interface LedgerTotals {
-  inflow: Record<string, number>;
-  absorbed: Record<string, number>;
-  unhandled: Record<string, number>;
-  held?: number;
-  cancelled?: number;
-  cancelledByMeasure?: Record<string, number>;
-  diagnostics: number;
-  maxImbalance?: number;
+function compDiff5(
+  a: Readonly<CompSum>,
+  b: Readonly<CompSum>,
+  c: Readonly<CompSum>,
+  d: Readonly<CompSum>,
+  e: Readonly<CompSum>,
+): number {
+  return compSumExact([
+    a.sum,
+    a.comp,
+    -b.sum,
+    -b.comp,
+    -c.sum,
+    -c.comp,
+    -d.sum,
+    -d.comp,
+    -e.sum,
+    -e.comp,
+  ]);
 }
 
 interface RunLedgerBucket {
@@ -242,360 +141,563 @@ interface RunLedgerBucket {
   absorbed: CompSum;
   unhandled: CompSum;
   cancelled: CompSum;
+  conversionLoss: CompSum;
+  entryMeasures: Set<MeasureId>;
 }
 
-/* ========================================================================= */
-/* 2. Social Signal Mapping & 0D Scope Resolution                            */
-/* ========================================================================= */
-
-type SocialSignalKey = 'attention' | 'trust' | 'fear' | 'rumor' | 'reputation' | 'influence';
-
-interface SignalSpec {
-  readonly key: SocialSignalKey;
-  readonly min: number;
-  readonly max: number;
-  /** Default polarity adjustment when bridging cross-domain measures. */
-  readonly polarity?: 1 | -1;
-}
-
-const SIGNAL_SPECS: Record<SocialSignalKey, { min: number; max: number }> = {
-  attention: { min: 0, max: 200 },
-  trust: { min: -100, max: 100 },
-  fear: { min: 0, max: 200 },
-  rumor: { min: 0, max: 200 },
-  reputation: { min: -100, max: 100 },
-  influence: { min: 0, max: 200 },
+export type SocialLedgerSnapshot = LedgerTotals & {
+  held: number;
+  cancelled: number;
+  cancelledByMeasure: Record<string, number>;
+  dissipated: Record<string, number>;
+  maxImbalance: number;
 };
 
 /**
- * Maps every `ogmr.sandbox.v1` measure cleanly into a 0D `SocialWorld` signal
- * so native social graphs and cross-domain physical/occult graphs both produce
- * faithful social state deltas.
+ * Computes exact Core conversion rate-shrinkage per unit of destination measure
+ * along each optimal conversion path `(fromId -> toId)` in the compiled lexicon.
  */
-function mapMeasureToSocialSignal(name: SandboxMeasureName | string): SignalSpec {
-  switch (name) {
-    case 'attention':
-    case 'mana':
-    case 'alcohol':
-    case 'liquid':
-    case 'granular':
-    case 'oil':
-    case 'slime':
-    case 'creature':
-      return { key: 'attention', ...SIGNAL_SPECS.attention };
-    case 'trust':
-    case 'healing':
-    case 'vitality':
-    case 'cohesion':
-    case 'solid':
-      return { key: 'trust', ...SIGNAL_SPECS.trust };
-    case 'reputation':
-    case 'radiance':
-    case 'shield':
-    case 'frost':
-      return { key: 'reputation', ...SIGNAL_SPECS.reputation };
-    case 'influence':
-      return { key: 'influence', ...SIGNAL_SPECS.influence };
-    case 'rumor':
-    case 'omen':
-    case 'spirit':
-    case 'resonance':
-    case 'transmute':
-    case 'teleport':
-      return { key: 'rumor', ...SIGNAL_SPECS.rumor };
-    case 'fear':
-    case 'heat':
-    case 'curse':
-    case 'corruption':
-    case 'lava':
-    case 'acid':
-    case 'poison':
-    case 'blood':
-    case 'electricity':
-    case 'kinetic':
-    default:
-      return { key: 'fear', ...SIGNAL_SPECS.fear };
+function buildConversionShrinkTable(lexicon: CompiledLexicon): Map<string, { rate: number; shrinkPerOut: number }> {
+  const out = new Map<string, { rate: number; shrinkPerOut: number }>();
+  const adj = new Map<MeasureId, Array<{ to: MeasureId; rate: number; loss: number }>>();
+  const allIds = new Set<MeasureId>();
+
+  for (const id of lexicon.measureNames.keys()) {
+    allIds.add(id);
   }
-}
-
-type SocialScopeKind = 'direct' | 'hops' | 'faction' | 'broadcast';
-
-function resolveSocialActors(
-  world: SocialWorld,
-  actorId: string,
-  scope: SocialScopeKind,
-  opts: { depth?: number; decay?: number; affinity?: number } = {},
-): Array<{ actor: SocialActor; w: number }> {
-  const start = world.actor(actorId) ?? world.actorList()[0];
-  if (!start) return [];
-
-  if (scope === 'broadcast') {
-    return world.actorList().map((actor) => ({
-      actor,
-      w: actor.id === start.id ? 1 : 0.7,
-    }));
+  for (const c of lexicon.doc.conversions ?? []) {
+    const fromId = lexicon.measures[c.from];
+    const toId = lexicon.measures[c.to];
+    if (fromId === undefined || toId === undefined) continue;
+    allIds.add(fromId);
+    allIds.add(toId);
+    let edges = adj.get(fromId);
+    if (!edges) {
+      edges = [];
+      adj.set(fromId, edges);
+    }
+    edges.push({ to: toId, rate: c.rate, loss: c.loss ?? 0 });
   }
 
-  if (scope === 'faction') {
-    const affinity = clamp(opts.affinity ?? 0.5, 0, 1);
-    return world.actorList().flatMap((actor) => {
-      if (actor.faction === start.faction) return [{ actor, w: 1 }];
-      if (affinity < 0.45) {
-        const edge = world.neighbors(start.id).find((n) => n.actor.id === actor.id);
-        if (edge && edge.trust >= affinity) {
-          return [{ actor, w: (1 - affinity) * edge.trust }];
+  for (const src of allIds) {
+    const bestRate = new Map<MeasureId, number>([[src, 1]]);
+    const bestShrink = new Map<MeasureId, number>([[src, 0]]);
+    const visited = new Set<MeasureId>();
+
+    while (visited.size < allIds.size) {
+      let cur: MeasureId | null = null;
+      let curRate = -1;
+      for (const [id, r] of bestRate.entries()) {
+        if (!visited.has(id) && r > curRate) {
+          curRate = r;
+          cur = id;
         }
       }
-      return [];
-    });
-  }
+      if (cur === null || curRate <= 0) break;
+      visited.add(cur);
 
-  if (scope === 'hops') {
-    const maxDepth = Math.max(0, Math.round(opts.depth ?? 1));
-    const decay = clamp(opts.decay ?? 0.6, 0.1, 1);
-    const best = new Map<string, number>([[start.id, 1]]);
-    const queue: Array<{ id: string; depth: number; weight: number }> = [
-      { id: start.id, depth: 0, weight: 1 },
-    ];
-    while (queue.length > 0) {
-      const cur = queue.shift()!;
-      if (cur.depth >= maxDepth) continue;
-      for (const n of world.neighbors(cur.id)) {
-        const nw = cur.weight * decay * Math.max(0.2, n.trust);
-        if (nw > (best.get(n.actor.id) ?? 0)) {
-          best.set(n.actor.id, nw);
-          queue.push({ id: n.actor.id, depth: cur.depth + 1, weight: nw });
+      const curShrink = bestShrink.get(cur) ?? 0;
+      for (const e of adj.get(cur) ?? []) {
+        const nextRate = curRate * e.rate;
+        if (!(nextRate > 0)) continue;
+        const nextShrink = curShrink + curRate * Math.max(0, 1 - e.rate - e.loss);
+        const prev = bestRate.get(e.to) ?? 0;
+        if (nextRate > prev + 1e-15) {
+          bestRate.set(e.to, nextRate);
+          bestShrink.set(e.to, nextShrink);
         }
       }
     }
-    return [...best.entries()]
-      .map(([id, w]) => ({ actor: world.actor(id)!, w }))
-      .filter((x) => Boolean(x.actor));
+
+    for (const [dst, rate] of bestRate.entries()) {
+      if (dst === src || !(rate > 0)) continue;
+      const shrink = bestShrink.get(dst) ?? 0;
+      out.set(`${src}:${dst}`, { rate, shrinkPerOut: shrink / rate });
+    }
   }
 
-  return [{ actor: start, w: 1 }];
-}
-
-function scopeForEmit(
-  shape: number,
-  radius: number,
-  falloff: number,
-): { scope: SocialScopeKind; depth: number; decay: number; affinity: number } {
-  const s = Math.round(shape);
-  if (s === SHAPE.POINT || radius <= 1.2) {
-    return { scope: 'direct', depth: 0, decay: 0.6, affinity: 0.5 };
-  }
-  if (radius >= 6.0) {
-    return { scope: 'broadcast', depth: 3, decay: 0.7, affinity: 0.3 };
-  }
-  if (s === SHAPE.CONE || s === SHAPE.WALL || radius >= 3.5) {
-    return {
-      scope: 'faction',
-      depth: 2,
-      decay: clamp(1 / (1 + falloff * 0.4), 0.3, 0.9),
-      affinity: clamp(0.35 + falloff * 0.15, 0.2, 0.7),
-    };
-  }
-  return {
-    scope: 'hops',
-    depth: clamp(Math.round(radius / 1.5), 1, 3),
-    decay: clamp(1 / (1 + falloff * 0.5), 0.25, 0.95),
-    affinity: 0.5,
-  };
-}
-
-function scopeForModulate(radius: number): { scope: SocialScopeKind; depth: number } {
-  if (radius <= 1.2) return { scope: 'direct', depth: 0 };
-  if (radius >= 6.0) return { scope: 'broadcast', depth: 3 };
-  if (radius >= 3.5) return { scope: 'faction', depth: 2 };
-  return { scope: 'hops', depth: clamp(Math.round(radius), 1, 3) };
-}
-
-function scopeForThreadMode(scopeMode: number): SocialScopeKind {
-  switch (Math.round(scopeMode)) {
-    case THREAD_SCOPE.DIRECT:
-      return 'direct';
-    case THREAD_SCOPE.FACTION:
-      return 'faction';
-    case THREAD_SCOPE.BROADCAST:
-      return 'broadcast';
-    case THREAD_SCOPE.HOPS:
-    case THREAD_SCOPE.BLOODLINE:
-    default:
-      return 'hops';
-  }
+  return out;
 }
 
 /* ========================================================================= */
-/* 3. Per-World Mutable Session State (`SocialSession`)                      */
+/* 2. Internal State & Pure-0D Helpers                                       */
 /* ========================================================================= */
-
-export interface SocialRunConfig {
-  readonly runId: number;
-  readonly totalBudget: number;
-  readonly entryCount: number;
-  readonly streamTicks: number;
-  readonly initialLocus?: SocialLocusData;
-}
-
-export interface SocialSessionOptions {
-  seed?: number;
-  defaultBudget?: number;
-  defaultStreamTicks?: number;
-}
-
-interface InSupplyState {
-  runId: number;
-  remaining: number;
-  perTick: number;
-}
-
-export interface SocialThreadRecord {
-  readonly id: string;
-  readonly runId: number;
-  readonly isProjectile: boolean;
-  currentActorId: string;
-  fromActorId: string;
-  hopCount: number;
-  lastHopActorId: string | null;
-  lastHopFromId: string | null;
-  completed: boolean;
-  haltedEarly: boolean;
-  expiredNaturally: boolean;
-}
-
-interface RumorThreadState {
-  vizId: number;
-  threadId: string;
-  runId: number;
-  channelId: ChannelId;
-  isProjectile: boolean;
-  measureName: string;
-  currentId: string;
-  fromId: string;
-  nextId: string | null;
-  topic?: string;
-  hopDelay: number;
-  timer: number;
-  hopsLeft: number;
-  minWeight: number;
-  stealth: number;
-  bias: number;
-  echoLeft: number;
-  scopeMode: number;
-  visited: Set<string>;
-  stopped: boolean;
-  rng: Rng;
-}
-
-interface ActiveSocialContact {
-  vizId: number;
-  runId: number;
-  channelId: ChannelId;
-  mode: number;
-  gain: number;
-  threadId: string | null;
-  lastSeenHop: number;
-  anchorId: string;
-}
-
-interface ActiveSocialMod {
-  handle: number;
-  runId: number;
-  channelId: ChannelId;
-  kind: 'silence' | 'amplify';
-  strength: number;
-  shatterRatio: number;
-  elapsed: number;
-  anchorId: string;
-  actors: SocialActor[];
-}
-
-interface ActiveSocialSensor {
-  vizId: number;
-  runId: number;
-  channelId: ChannelId;
-  kind: number;
-  radius: number;
-  threshold: number;
-  holdMode: number;
-  gain: number;
-  anchorId: string;
-  ready: number;
-}
-
-interface ActiveSocialPeriodic {
-  vizId: number;
-  runId: number;
-  channelId: ChannelId;
-  rate: number;
-  cooldown: number;
-  radius: number;
-  sweepRate: number;
-  orbitMode: number;
-  anchorId: string;
-  ringIds: string[];
-  ringCursor: number;
-  timer: number;
-  firedOnce: boolean;
-}
-
-interface ActiveSocialDelay {
-  vizId: number;
-  runId: number;
-  channelId: ChannelId;
-  duration: number;
-  elapsed: number;
-  anchorId: string;
-}
-
-interface ActiveSocialEmitter {
-  vizId: number;
-  runId: number;
-  channelId: ChannelId;
-  measureName: string;
-  sign: number;
-  radius: number;
-  anchorId: string;
-  elapsed: number;
-}
-
-interface ContinuousJetState {
-  runId: number;
-  channelId: ChannelId;
-  anchorId: string;
-  radius: number;
-}
 
 const MAX_RIPPLES = 240;
 const MAX_EVENTS = 400;
 const MAX_PULSES = 512;
 
-const chKey = (sourceTag: bigint, channelId: ChannelId): string => `${sourceTag}:${channelId}`;
+interface SocialRunConfig {
+  readonly runId: number;
+  readonly totalBudget: number;
+  readonly initialLocus: SocialLocusData;
+  readonly streamTicks: number;
+}
+
+interface InSupplyState {
+  readonly runId: number;
+  remaining: number;
+  readonly perTick: number;
+  ticksLeft: number;
+}
+
+interface HoldState {
+  readonly vizId: number;
+  readonly runId: number;
+  readonly channelId: ChannelId;
+  readonly duration: number;
+  elapsed: number;
+  anchorId: string;
+}
+
+interface PulseRepeatState {
+  readonly vizId: number;
+  readonly runId: number;
+  readonly channelId: ChannelId;
+  readonly totalBursts: number;
+  remainingBursts: number;
+  readonly interval: number;
+  timer: number;
+  anchorId: string;
+}
+
+interface PropagateState {
+  readonly vizId: number;
+  readonly runId: number;
+  readonly channelId: ChannelId;
+  readonly measureName: string;
+  readonly originId: string;
+  currentId: string;
+  fromId: string;
+  previewNextId: string | null;
+  readonly topic?: string;
+  readonly maxHops: number;
+  readonly minTrust: number;
+  readonly hopDelay: number;
+  hopsDone: number;
+  timer: number;
+  readonly visited: Set<string>;
+  readonly reached: SocialLocusData[];
+  blockedByCensor: boolean;
+  stopped: boolean;
+}
+
+interface ActiveInstitutionState {
+  readonly handle: number;
+  readonly vizId: number;
+  readonly runId: number;
+  readonly channelId: ChannelId;
+  readonly kind: SocialInstitutionKind;
+  readonly measureName: string;
+  readonly strength: number;
+  readonly anchorId: string;
+  readonly actorIds: string[];
+}
+
+interface ActiveSensorState {
+  readonly vizId: number;
+  readonly runId: number;
+  readonly channelId: ChannelId;
+  readonly conceptName: 'sense_measure' | 'sense_leader' | 'sense_swing';
+  readonly timeout: number;
+  elapsed: number;
+  ready: number;
+  anchorId: string;
+}
+
+interface ActiveEmitterState {
+  readonly vizId: number;
+  readonly runId: number;
+  readonly channelId: ChannelId;
+  readonly conceptName: string;
+  readonly measureName: string;
+  anchorId: string;
+  elapsed: number;
+}
+
+interface GraphRippleInput {
+  ttl: number;
+  actorId?: string;
+  radius: number;
+  kind: WorldRipple['kind'];
+  concept?: string;
+  sign?: number;
+  label?: string;
+}
+
+interface GraphEventInput {
+  run: number;
+  type: string;
+  detail: string;
+  instance?: number;
+  node?: number;
+  actorId?: string;
+}
+
+function chKey(sourceTag: bigint, channelId: ChannelId): string {
+  return `${sourceTag}:${channelId}`;
+}
+
+function paramAt(params: readonly number[], index: number, fallback: number): number {
+  const v = params[index];
+  return v !== undefined && Number.isFinite(v) ? v : fallback;
+}
+
+function runIdOf(session: SocialSession, sourceTag: bigint): number {
+  return sourceTag !== 0n ? Number(sourceTag) : session.activeRunId;
+}
+
+const DYADIC_UNIT = 1125899906842624; // 2^50 exact in IEEE-754 binary64
+
+/**
+ * Produces `n` equal positive match gains quantized on the exact binary64 dyadic
+ * grid `u / 2^50` (`0 <= u <= 2^50`), guaranteeing zero IEEE-754 rounding error
+ * per gain and exact rational sum `sum(u_i) / 2^50 === capUnits / 2^50 <= 1.0`.
+ */
+function makeExactEqualGains(n: number, totalFraction = 1): number[] {
+  const count = Math.floor(n);
+  if (
+    !Number.isFinite(count) ||
+    count <= 0 ||
+    !Number.isFinite(totalFraction) ||
+    totalFraction <= 0
+  ) {
+    return [];
+  }
+  const capUnits = Math.min(DYADIC_UNIT, Math.floor(Math.min(1, totalFraction) * DYADIC_UNIT));
+  if (capUnits <= 0) return [];
+  const base = Math.floor(capUnits / count);
+  const rem = capUnits - base * count;
+  const out: number[] = [];
+  for (let i = 0; i < count; i++) {
+    const u = base + (i < rem ? 1 : 0);
+    out.push(u / DYADIC_UNIT);
+  }
+  return out;
+}
+
+/**
+ * Produces `count` geometrically decaying gains (`g_{k+1} / g_k ~ decay`) quantized
+ * on the exact binary64 dyadic grid `u / 2^50` so every gain is exact in IEEE-754
+ * binary64 and the exact rational sum is guaranteed `<= min(1, targetTotal) <= 1.0`
+ * (leaving `1 - sum` cleanly for `REST` without ever triggering `MATCH_GAIN_CLAMPED`).
+ */
+function makeExactGeometricGains(count: number, decay: number, targetTotal = 0.9): number[] {
+  const n = Math.max(1, Math.floor(count));
+  const r = clamp(decay, 0.1, 0.95);
+  const cap = clamp(targetTotal, 0.1, 1.0);
+  const capUnits = Math.min(DYADIC_UNIT, Math.floor(cap * DYADIC_UNIT));
+  if (capUnits <= 0) return [];
+  const raw: number[] = [];
+  let rawSum = 0;
+  let cur = 1;
+  for (let i = 0; i < n; i++) {
+    raw.push(cur);
+    rawSum += cur;
+    cur *= r;
+  }
+  if (!(rawSum > 0) || !Number.isFinite(rawSum)) return [];
+
+  let usedUnits = 0;
+  const units: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const remUnits = capUnits - usedUnits;
+    if (remUnits <= 0) break;
+    const u = Math.min(remUnits, Math.floor((raw[i]! / rawSum) * capUnits));
+    if (u <= 0) continue;
+    usedUnits += u;
+    units.push(u);
+  }
+  const slack = capUnits - usedUnits;
+  if (slack > 0 && units.length > 0) {
+    units[0] = units[0]! + slack;
+  }
+  const out: number[] = [];
+  for (let i = 0; i < units.length; i++) {
+    out.push(units[i]! / DYADIC_UNIT);
+  }
+  return out;
+}
+
+function resolveSocialLocus(
+  world: SocialWorld,
+  bytes: Uint8Array,
+  fallback?: SocialLocusData,
+): SocialLocusData {
+  const decoded = decodeLocus(bytes);
+  if (isSocialLocus(decoded)) {
+    const actorId = world.actor(decoded.actorId)
+      ? decoded.actorId
+      : fallback && world.actor(fallback.actorId)
+        ? fallback.actorId
+        : world.actorList()[0]?.id ?? decoded.actorId;
+    return {
+      ...decoded,
+      actorId,
+    };
+  }
+  if (fallback && world.actor(fallback.actorId)) {
+    return { ...fallback };
+  }
+  const firstId = world.actorList()[0]?.id ?? 'tavern';
+  return makeSocialLocusData(firstId, { scope: 'actor', fromActor: firstId });
+}
+
+const BRIDGE_SCOPE_MARKER = '__bridge__';
+
+function resolveSocialTargets(world: SocialWorld, loc: SocialLocusData): string[] {
+  if (loc.scope === 'edge' && loc.factionId === BRIDGE_SCOPE_MARKER) {
+    return world.resolveScope('bridge', loc.actorId);
+  }
+  if (loc.scope === 'edge') {
+    return world.resolveScope('edge', loc.actorId, loc.targetActorId);
+  }
+  if (loc.scope === 'faction' || loc.scope === 'rivals') {
+    return world.resolveScope(loc.scope, loc.actorId, loc.factionId);
+  }
+  if (loc.scope === 'neighbors') {
+    return world.resolveScope('neighbors', loc.actorId, undefined, loc.depth ?? 1);
+  }
+  return world.resolveScope(loc.scope, loc.actorId);
+}
+
+function applySocialScoper(
+  world: SocialWorld,
+  conceptName: string,
+  params: readonly number[],
+  loc: SocialLocusData,
+): SocialLocusData {
+  const originSpeaker = loc.fromActor ?? loc.actorId;
+  const currentActor = world.actor(loc.actorId);
+
+  switch (conceptName) {
+    case 'scope_neighbors': {
+      const depth = Math.max(1, Math.floor(paramAt(params, 0, 1)));
+      return withSocialScope(loc, 'neighbors', { depth, fromActor: originSpeaker });
+    }
+    case 'scope_faction': {
+      const factionId = currentActor?.faction ?? loc.factionId;
+      return withSocialScope(loc, 'faction', {
+        ...(factionId !== undefined ? { factionId } : {}),
+        fromActor: originSpeaker,
+      });
+    }
+    case 'scope_rivals': {
+      const factionId = currentActor?.faction ?? loc.factionId;
+      return withSocialScope(loc, 'rivals', {
+        ...(factionId !== undefined ? { factionId } : {}),
+        fromActor: originSpeaker,
+      });
+    }
+    case 'scope_city': {
+      return withSocialScope(loc, 'city', { fromActor: originSpeaker });
+    }
+    case 'scope_bridge': {
+      // Preserve multi-actor bridge scope losslessly across binary SocialLocusData encoding.
+      return withSocialScope(loc, 'edge', {
+        factionId: BRIDGE_SCOPE_MARKER,
+        fromActor: originSpeaker,
+      });
+    }
+    case 'bind_speaker': {
+      const speakerId = world.actor(originSpeaker) ? originSpeaker : loc.actorId;
+      const speaker = world.actor(speakerId);
+      return makeSocialLocusData(speakerId, {
+        scope: 'actor',
+        fromActor: speakerId,
+        ...(speaker ? { factionId: speaker.faction } : {}),
+        ...(loc.topic !== undefined ? { topic: loc.topic } : {}),
+      });
+    }
+    default:
+      return loc;
+  }
+}
+
+function pickPactEndpoints(
+  world: SocialWorld,
+  loc: SocialLocusData,
+  actorIds: readonly string[],
+): { fromId: string; toId: string } {
+  const fromId = world.actor(loc.actorId) ? loc.actorId : actorIds[0] ?? 'tavern';
+  if (loc.targetActorId && loc.targetActorId !== fromId && world.actor(loc.targetActorId)) {
+    return { fromId, toId: loc.targetActorId };
+  }
+  if (loc.fromActor && loc.fromActor !== fromId && world.actor(loc.fromActor)) {
+    return { fromId: loc.fromActor, toId: fromId };
+  }
+  const secondFromScope = actorIds.find((id) => id !== fromId && world.actor(id));
+  if (secondFromScope) {
+    return { fromId, toId: secondFromScope };
+  }
+  const bridge = world.resolveScope('bridge', fromId).find((id) => id !== fromId);
+  if (bridge) {
+    return { fromId, toId: bridge };
+  }
+  const fromActor = world.actor(fromId);
+  const crossFaction = world
+    .actorList()
+    .find((a) => a.id !== fromId && a.faction !== fromActor?.faction);
+  const fallback = crossFaction?.id ?? world.actorList().find((a) => a.id !== fromId)?.id ?? fromId;
+  return { fromId, toId: fallback };
+}
+
+function evaluateSocialSensor(
+  world: SocialWorld,
+  conceptName: 'sense_measure' | 'sense_leader' | 'sense_swing',
+  measureName: string,
+  params: readonly number[],
+  loc: SocialLocusData,
+): { matched: boolean; peakActorId: string; matchedIds: string[]; readiness: number; label: string } {
+  const actorIds = resolveSocialTargets(world, loc);
+
+  if (conceptName === 'sense_measure') {
+    const threshold = paramAt(params, 0, 10);
+    if (!isSocialMeasure(measureName)) {
+      return {
+        matched: false,
+        peakActorId: loc.actorId,
+        matchedIds: [],
+        readiness: 0,
+        label: 'unsupported',
+      };
+    }
+    const res = world.senseMeasure(actorIds, measureName, threshold);
+    let peakActorId = res.matchedIds[0] ?? loc.actorId;
+    let peakVal = -1;
+    for (const id of res.matchedIds.length > 0 ? res.matchedIds : actorIds) {
+      const a = world.actor(id);
+      if (a && a.stats[measureName] > peakVal) {
+        peakVal = a.stats[measureName];
+        peakActorId = a.id;
+      }
+    }
+    return {
+      matched: res.triggered,
+      peakActorId,
+      matchedIds: res.matchedIds,
+      readiness: clamp(res.max / Math.max(threshold, 1e-6), 0, 1),
+      label: `${measureName}>=${threshold.toFixed(0)}`,
+    };
+  }
+
+  if (conceptName === 'sense_leader') {
+    const res = world.senseLeader(actorIds);
+    return {
+      matched: res.leaderId !== null,
+      peakActorId: res.leaderId ?? loc.actorId,
+      matchedIds: res.leaderId ? [res.leaderId] : [],
+      readiness: res.leaderId !== null ? 1 : 0,
+      label: res.leaderId ? `leader:${res.leaderId}` : 'no-leader',
+    };
+  }
+
+  // sense_swing
+  const res = world.senseSwing(actorIds);
+  const swingTarget = res.swingIds[0] ?? res.lowestConvictionId ?? loc.actorId;
+  return {
+    matched: res.triggered,
+    peakActorId: swingTarget,
+    matchedIds: res.swingIds,
+    readiness: res.triggered ? 1 : clamp(res.score / 100, 0, 0.9),
+    label: res.triggered ? `swing:${swingTarget}` : 'no-swing',
+  };
+}
+
+function emitSocialSensorMatches(
+  world: SocialWorld,
+  loc: SocialLocusData,
+  matchedIds: readonly string[],
+  peakActorId: string,
+  outCtx: OutChannelContext,
+): void {
+  const targets = matchedIds.length > 0 ? [...matchedIds] : [peakActorId];
+  const gains = makeExactEqualGains(targets.length, 1.0);
+  const originSpeaker = loc.fromActor ?? loc.actorId;
+
+  for (let i = 0; i < targets.length; i++) {
+    const targetId = targets[i]!;
+    const targetActor = world.actor(targetId);
+    let peerId: string | undefined;
+    if (targets.length >= 2) {
+      peerId =
+        targets.find((id) => id !== targetId && world.actor(id)?.faction !== targetActor?.faction) ??
+        targets[(i + 1) % targets.length];
+    }
+    const hitLoc = makeSocialLocusData(targetId, {
+      scope: 'actor',
+      fromActor: originSpeaker,
+      ...(peerId !== undefined && peerId !== targetId ? { targetActorId: peerId } : {}),
+      ...(loc.topic !== undefined ? { topic: loc.topic } : {}),
+    });
+    const encoded = encodeLocus(hitLoc);
+    if (i === 0 || targetId === peakActorId) {
+      outCtx.setOutLocus(encoded);
+    }
+    outCtx.addMatch(encoded, gains[i]!);
+  }
+}
+
+function syncPropagationThreadViz(world: SocialWorld, st: PropagateState): void {
+  if (st.stopped || !st.previewNextId) {
+    world.activeThreads.delete(st.vizId);
+  } else {
+    world.activeThreads.set(st.vizId, {
+      id: st.vizId,
+      fromId: st.currentId,
+      toId: st.previewNextId,
+      progress: clamp(st.timer / Math.max(st.hopDelay, 1e-4), 0, 1),
+      hops: st.hopsDone,
+      stealth: 0,
+      measure: st.measureName,
+    });
+  }
+  world.syncThreadArray();
+}
+
+const SCOPER_CONCEPTS: ReadonlySet<string> = new Set([
+  'scope_neighbors',
+  'scope_faction',
+  'scope_rivals',
+  'scope_city',
+  'scope_bridge',
+  'bind_speaker',
+]);
+
+const INSTITUTION_CONCEPTS: ReadonlySet<string> = new Set([
+  'censor',
+  'amplify',
+  'forge_pact',
+  'ostracize',
+  'polarize',
+]);
+
+const SENSOR_CONCEPTS: ReadonlySet<string> = new Set([
+  'sense_measure',
+  'sense_leader',
+  'sense_swing',
+]);
+
+/* ========================================================================= */
+/* 3. Per-World Mutable `SocialSession`                                      */
+/* ========================================================================= */
 
 export class SocialSession {
   readonly world: SocialWorld;
-  readonly seed: number;
-  defaultBudget: number;
-  defaultStreamTicks: number;
+  readonly lexicon: CompiledLexicon;
 
-  t = 0;
-  currentRunId = 0;
-  nextModHandle = 1;
-  nextVizId = 1;
+  time = 0;
+  activeRunId = 1;
+  defaultBudget = 100;
 
   readonly runConfigs = new Map<bigint, SocialRunConfig>();
   readonly inChannels = new Map<string, InSupplyState>();
-  readonly threads = new Map<string, RumorThreadState>();
-  readonly threadRecords = new Map<string, SocialThreadRecord>();
-  readonly latestThreadByRun = new Map<number, string>();
-  readonly contacts = new Map<string, ActiveSocialContact>();
-  readonly jets = new Map<string, ContinuousJetState>();
-  readonly mods = new Map<string, ActiveSocialMod>();
-  readonly sensors = new Map<string, ActiveSocialSensor>();
-  readonly periodics = new Map<string, ActiveSocialPeriodic>();
-  readonly delays = new Map<string, ActiveSocialDelay>();
-  readonly emitters = new Map<string, ActiveSocialEmitter>();
+  readonly holds = new Map<string, HoldState>();
+  readonly repeats = new Map<string, PulseRepeatState>();
+  readonly propagations = new Map<string, PropagateState>();
+  readonly institutions = new Map<string, ActiveInstitutionState>();
+  readonly sensors = new Map<string, ActiveSensorState>();
+  readonly emitters = new Map<string, ActiveEmitterState>();
 
   readonly inflow = new Map<string, number>();
   readonly absorbed = new Map<string, number>();
@@ -606,43 +708,95 @@ export class SocialSession {
   readonly compTotalUnhandled: CompSum = makeCompSum();
   readonly compTotalCancelled: CompSum = makeCompSum();
   readonly compFallbackCancelled: CompSum = makeCompSum();
+  readonly compTotalConversionLoss: CompSum = makeCompSum();
   readonly runLedgers = new Map<number, RunLedgerBucket>();
   readonly activeRunIds = new Set<number>();
   readonly diagnostics: DiagnosticInfo[] = [];
   maxImbalance = 0;
 
-  getCompCancelled(): CompSum {
-    return compMerge(this.compTotalCancelled, this.compFallbackCancelled);
-  }
-
-  get cancelled(): number {
-    return compValue(this.getCompCancelled());
-  }
-
+  private readonly conversionShrink: Map<string, { rate: number; shrinkPerOut: number }>;
   private readonly rawRipples: WorldRipple[] = [];
   private readonly rawEvents: WorldEvent[] = [];
   private readonly rawPulses: ChannelPulse[] = [];
+  private nextVizId = 1;
+  private nextHandleId = 1;
 
-  constructor(world: SocialWorld, opts: SocialSessionOptions = {}) {
+  constructor(world: SocialWorld, lexicon: CompiledLexicon) {
     this.world = world;
-    this.seed = opts.seed ?? 1;
-    this.defaultBudget = opts.defaultBudget ?? 300;
-    this.defaultStreamTicks = Math.max(1, Math.round(opts.defaultStreamTicks ?? 1));
+    this.lexicon = lexicon;
+    this.conversionShrink = buildConversionShrinkTable(lexicon);
+  }
+
+  allocVizId(): number {
+    return this.nextVizId++;
+  }
+
+  allocHandle(): number {
+    return this.nextHandleId++;
   }
 
   registerRun(
     runId: number,
-    totalBudget: number,
-    opts: { entryCount?: number; streamTicks?: number; initialLocus?: SocialLocusData } = {},
+    budget: number,
+    locus: SocialLocusData,
+    streamTicks = 1,
   ): void {
+    const cleanBudget = Number.isFinite(budget) && budget > 0 ? budget : 0;
+    const cleanTicks = Math.max(1, Math.round(Number.isFinite(streamTicks) ? streamTicks : 1));
     this.runConfigs.set(BigInt(runId), {
       runId,
-      totalBudget: Math.max(0, totalBudget),
-      entryCount: Math.max(1, Math.round(opts.entryCount ?? 1)),
-      streamTicks: Math.max(1, Math.round(opts.streamTicks ?? 1)),
-      ...(opts.initialLocus ? { initialLocus: opts.initialLocus } : {}),
+      totalBudget: cleanBudget,
+      initialLocus: { ...locus },
+      streamTicks: cleanTicks,
     });
+    this.runLedgers.delete(runId);
     this.activeRunIds.add(runId);
+  }
+
+  unregisterRun(runId: number, cancelled = false, cancelThrew = false): void {
+    this.activeRunIds.delete(runId);
+    const b = this.runLedgers.get(runId);
+    if (b) {
+      this.runLedgers.delete(runId);
+      const diff = compDiff4(b.inflow, b.absorbed, b.unhandled, b.cancelled);
+      const netResidual = compDiff5(
+        b.inflow,
+        b.absorbed,
+        b.unhandled,
+        b.cancelled,
+        b.conversionLoss,
+      );
+      const coreDrained = compValue(b.cancelled);
+      if (cancelled && (cancelThrew || coreDrained === 0) && netResidual > 0) {
+        compAdd(this.compFallbackCancelled, netResidual);
+      } else if (diff < 0 && -diff > this.maxImbalance) {
+        this.maxImbalance = -diff;
+      }
+    }
+    this.runConfigs.delete(BigInt(runId));
+  }
+
+  hasActiveChannels(runId: number): boolean {
+    for (const s of this.inChannels.values()) if (s.runId === runId) return true;
+    for (const s of this.holds.values()) if (s.runId === runId) return true;
+    for (const s of this.repeats.values()) if (s.runId === runId) return true;
+    for (const s of this.propagations.values()) if (s.runId === runId) return true;
+    for (const s of this.institutions.values()) if (s.runId === runId) return true;
+    for (const s of this.sensors.values()) if (s.runId === runId) return true;
+    for (const s of this.emitters.values()) if (s.runId === runId) return true;
+    return false;
+  }
+
+  stepVisuals(dt: number): void {
+    if (!(dt > 0) || !Number.isFinite(dt)) return;
+    this.time += dt;
+    for (let i = this.rawRipples.length - 1; i >= 0; i--) {
+      const r = this.rawRipples[i]!;
+      if (this.time - r.t >= r.ttl) {
+        this.rawRipples.splice(i, 1);
+      }
+    }
+    this.world.syncThreadArray();
   }
 
   private ensureRunLedger(runId: number): RunLedgerBucket {
@@ -653,16 +807,99 @@ export class SocialSession {
         absorbed: makeCompSum(),
         unhandled: makeCompSum(),
         cancelled: makeCompSum(),
+        conversionLoss: makeCompSum(),
+        entryMeasures: new Set<MeasureId>(),
       };
       this.runLedgers.set(runId, b);
     }
     return b;
   }
 
+  recordInflow(
+    measure: string,
+    amount: number,
+    runId = this.activeRunId,
+    measureId?: MeasureId,
+  ): void {
+    if (!(amount > 0) || !Number.isFinite(amount)) return;
+    this.inflow.set(measure, (this.inflow.get(measure) ?? 0) + amount);
+    compAdd(this.compTotalInflow, amount);
+    this.activeRunIds.add(runId);
+    const b = this.ensureRunLedger(runId);
+    compAdd(b.inflow, amount);
+    if (measureId !== undefined) {
+      b.entryMeasures.add(measureId);
+    }
+  }
+
+  recordConversionTraffic(outMeasureId: MeasureId, amount: number, runId = this.activeRunId): void {
+    if (!(amount > 0) || !Number.isFinite(amount)) return;
+    const b = this.runLedgers.get(runId);
+    if (!b || b.entryMeasures.size === 0 || b.entryMeasures.has(outMeasureId)) return;
+    let bestRate = -1;
+    let bestShrinkPerOut = 0;
+    for (const fromId of b.entryMeasures) {
+      const entry = this.conversionShrink.get(`${fromId}:${outMeasureId}`);
+      if (entry && entry.rate > bestRate) {
+        bestRate = entry.rate;
+        bestShrinkPerOut = entry.shrinkPerOut;
+      }
+    }
+    if (bestShrinkPerOut > 0) {
+      const loss = amount * bestShrinkPerOut;
+      compAdd(b.conversionLoss, loss);
+      compAdd(this.compTotalConversionLoss, loss);
+    }
+  }
+
+  recordAbsorbed(measure: string, amount: number, runId = this.activeRunId): void {
+    if (!(amount > 0) || !Number.isFinite(amount)) return;
+    this.absorbed.set(measure, (this.absorbed.get(measure) ?? 0) + amount);
+    compAdd(this.compTotalAbsorbed, amount);
+    this.activeRunIds.add(runId);
+    compAdd(this.ensureRunLedger(runId).absorbed, amount);
+  }
+
+  recordUnhandled(measure: string, amount: number, runId = this.activeRunId): void {
+    if (!(amount > 0) || !Number.isFinite(amount)) return;
+    this.unhandled.set(measure, (this.unhandled.get(measure) ?? 0) + amount);
+    compAdd(this.compTotalUnhandled, amount);
+    this.activeRunIds.add(runId);
+    compAdd(this.ensureRunLedger(runId).unhandled, amount);
+  }
+
+  recordCancelResidual(
+    measure: string,
+    amount: number,
+    runId = this.activeRunId,
+    actorId?: string,
+  ): void {
+    if (!(amount > 0) || !Number.isFinite(amount)) return;
+    let mAcc = this.compCancelledByMeasure.get(measure);
+    if (!mAcc) {
+      mAcc = makeCompSum();
+      this.compCancelledByMeasure.set(measure, mAcc);
+    }
+    compAdd(mAcc, amount);
+    compAdd(this.compTotalCancelled, amount);
+    this.activeRunIds.delete(runId);
+    compAdd(this.ensureRunLedger(runId).cancelled, amount);
+    this.pushEvent({
+      run: runId,
+      type: 'cancel-residual',
+      detail: `cancelled ${amount.toFixed(3)} ${measure}${actorId ? ` @ ${actorId}` : ''}`,
+      ...(actorId !== undefined ? { actorId } : {}),
+    });
+  }
+
   getRunResidual(runId: number): number {
+    if (!this.hasActiveChannels(runId)) return 0;
     const b = this.runLedgers.get(runId);
     if (!b) return 0;
-    return Math.max(0, compDiff4(b.inflow, b.absorbed, b.unhandled, b.cancelled));
+    return Math.max(
+      0,
+      compDiff5(b.inflow, b.absorbed, b.unhandled, b.cancelled, b.conversionLoss),
+    );
   }
 
   getRunExcess(runId: number): number {
@@ -695,138 +932,38 @@ export class SocialSession {
       inflow: { ...this.compTotalInflow },
       absorbed: { ...this.compTotalAbsorbed },
       unhandled: { ...this.compTotalUnhandled },
-      cancelled: { ...this.compTotalCancelled },
+      cancelled: compMerge(this.compTotalCancelled, this.compFallbackCancelled),
     };
   }
 
-  markRunFinished(runId: number): void {
-    this.activeRunIds.delete(runId);
-    const b = this.runLedgers.get(runId);
-    if (!b) return;
-    this.runLedgers.delete(runId);
-    const excess = Math.max(0, -compDiff4(b.inflow, b.absorbed, b.unhandled, b.cancelled));
-    if (excess > this.maxImbalance) this.maxImbalance = excess;
-  }
-
-  markRunCancelled(runId: number, cancelThrew = false): void {
-    this.activeRunIds.delete(runId);
-    const b = this.runLedgers.get(runId);
-    if (!b) return;
-    this.runLedgers.delete(runId);
-    const diff = compDiff4(b.inflow, b.absorbed, b.unhandled, b.cancelled);
-    const coreDrained = compValue(b.cancelled);
-    if ((cancelThrew || coreDrained === 0) && diff > 0) {
-      compAdd(this.compFallbackCancelled, diff);
-    } else if (diff < 0 && -diff > this.maxImbalance) {
-      this.maxImbalance = -diff;
-    }
-  }
-
-  unregisterRun(runId: number, cancelled = false, cancelThrew = false): void {
-    if (cancelled) this.markRunCancelled(runId, cancelThrew);
-    else this.markRunFinished(runId);
-    this.runConfigs.delete(BigInt(runId));
-    this.latestThreadByRun.delete(runId);
-    for (const [id, rec] of [...this.threadRecords.entries()]) {
-      if (rec.runId === runId) this.threadRecords.delete(id);
-    }
-  }
-
-  stepWorld(dt: number): void {
-    if (!(dt > 0)) return;
-    this.world.step(dt);
-    this.t += dt;
-    this.pruneTelemetry();
-  }
-
-  private pruneTelemetry(): void {
-    for (let i = this.rawRipples.length - 1; i >= 0; i--) {
-      const r = this.rawRipples[i]!;
-      if (this.t - r.t >= r.ttl) this.rawRipples.splice(i, 1);
-    }
-  }
-
-  clearPulses(): void {
-    this.rawPulses.length = 0;
-  }
-
-  recordInflow(measure: string, amount: number, runId = this.currentRunId): void {
-    if (!(amount > 0)) return;
-    this.inflow.set(measure, (this.inflow.get(measure) ?? 0) + amount);
-    compAdd(this.compTotalInflow, amount);
-    this.activeRunIds.add(runId);
-    const b = this.ensureRunLedger(runId);
-    compAdd(b.inflow, amount);
-  }
-
-  recordAbsorbed(measure: string, amount: number, runId = this.currentRunId): void {
-    if (!(amount > 0)) return;
-    this.absorbed.set(measure, (this.absorbed.get(measure) ?? 0) + amount);
-    compAdd(this.compTotalAbsorbed, amount);
-    this.activeRunIds.add(runId);
-    const b = this.ensureRunLedger(runId);
-    compAdd(b.absorbed, amount);
-  }
-
-  recordUnhandled(measure: string, amount: number, runId = this.currentRunId): void {
-    if (!(amount > 0)) return;
-    this.unhandled.set(measure, (this.unhandled.get(measure) ?? 0) + amount);
-    compAdd(this.compTotalUnhandled, amount);
-    this.activeRunIds.add(runId);
-    const b = this.ensureRunLedger(runId);
-    compAdd(b.unhandled, amount);
-  }
-
-  recordCancelResidual(
-    measure: string,
-    amount: number,
-    runId = this.currentRunId,
-    actorId?: string,
-  ): void {
-    if (!(amount > 0) || !Number.isFinite(amount)) return;
-    let mAcc = this.compCancelledByMeasure.get(measure);
-    if (!mAcc) {
-      mAcc = makeCompSum();
-      this.compCancelledByMeasure.set(measure, mAcc);
-    }
-    compAdd(mAcc, amount);
-    compAdd(this.compTotalCancelled, amount);
-    this.activeRunIds.delete(runId);
-    const b = this.ensureRunLedger(runId);
-    compAdd(b.cancelled, amount);
-    this.pushEvent({
-      run: runId,
-      type: 'cancel-residual',
-      detail: `cancelled ${amount.toFixed(3)} ${measure}${actorId ? ` @ ${actorId}` : ''}`,
-      ...(actorId !== undefined ? { actorId } : {}),
-    });
-  }
-
-  totalInflow(): number {
-    return compValue(this.compTotalInflow);
-  }
-
-  totalAbsorbed(): number {
-    return compValue(this.compTotalAbsorbed);
-  }
-
-  totalUnhandled(): number {
-    return compValue(this.compTotalUnhandled);
-  }
-
-  totalCancelled(): number {
-    return compValue(this.getCompCancelled());
-  }
-
-  emitRipple(r: Omit<WorldRipple, 't'>): void {
-    this.rawRipples.push({ ...r, t: this.t });
+  emitRipple(r: GraphRippleInput): void {
+    const ripple = {
+      t: this.time,
+      ttl: r.ttl,
+      radius: r.radius,
+      kind: r.kind,
+      ...(r.actorId !== undefined ? { actorId: r.actorId } : {}),
+      ...(r.concept !== undefined ? { concept: r.concept } : {}),
+      ...(r.sign !== undefined ? { sign: r.sign } : {}),
+      ...(r.label !== undefined ? { label: r.label } : {}),
+    } as WorldRipple;
+    this.rawRipples.push(ripple);
     if (this.rawRipples.length > MAX_RIPPLES) {
       this.rawRipples.splice(0, this.rawRipples.length - MAX_RIPPLES);
     }
   }
 
-  pushEvent(ev: Omit<WorldEvent, 't'>): void {
-    this.rawEvents.push({ ...ev, t: this.t });
+  pushEvent(ev: GraphEventInput): void {
+    const event = {
+      t: this.time,
+      run: ev.run,
+      type: ev.type,
+      detail: ev.detail,
+      ...(ev.instance !== undefined ? { instance: ev.instance } : {}),
+      ...(ev.node !== undefined ? { node: ev.node } : {}),
+      ...(ev.actorId !== undefined ? { actorId: ev.actorId } : {}),
+    } as WorldEvent;
+    this.rawEvents.push(event);
     if (this.rawEvents.length > MAX_EVENTS) {
       this.rawEvents.splice(0, this.rawEvents.length - MAX_EVENTS);
     }
@@ -840,20 +977,20 @@ export class SocialSession {
   }
 
   getView(): LiveWorldView {
-    const carriers: ViewCarrier[] = [];
-    for (const th of this.threads.values()) {
+    const carriers: LiveWorldView['carriers'] = [];
+    for (const p of this.propagations.values()) {
       carriers.push({
-        id: th.vizId,
-        run: th.runId,
+        id: p.vizId,
+        run: p.runId,
         instance: 1,
-        node: Number(th.channelId),
-        actorId: th.currentId,
-        radius: 0.12,
-        concept: th.measureName,
+        node: Number(p.channelId),
+        actorId: p.currentId,
+        radius: 0.14,
+        concept: p.measureName,
       });
     }
 
-    const emitters: ViewEmitter[] = [];
+    const emitters: LiveWorldView['emitters'] = [];
     for (const em of this.emitters.values()) {
       emitters.push({
         id: em.vizId,
@@ -861,29 +998,60 @@ export class SocialSession {
         instance: 1,
         node: Number(em.channelId),
         actorId: em.anchorId,
-        radius: em.radius,
+        radius: 1.0,
         coneCos: -1,
-        parts: [{ concept: em.measureName, sign: em.sign }],
-        progress: clamp(em.elapsed / 2, 0, 1),
+        parts: [{ concept: em.measureName, sign: 1 }],
+        progress: clamp(em.elapsed / 1.5, 0, 1),
       });
     }
 
-    const modifiers: ViewModifier[] = [];
-    for (const m of this.mods.values()) {
+    const modifiers: LiveWorldView['modifiers'] = [];
+    for (const inst of this.institutions.values()) {
       modifiers.push({
-        id: m.handle,
-        run: m.runId,
+        id: inst.vizId,
+        run: inst.runId,
         instance: 1,
-        node: Number(m.channelId),
-        actorId: m.anchorId,
-        radius: 1.5,
+        node: Number(inst.channelId),
+        actorId: inst.anchorId,
+        radius: 1.35,
         coneCos: -1,
-        concept: m.kind,
-        strength: m.strength,
+        concept: inst.kind,
+        strength: inst.strength,
       });
     }
 
-    const gates: ViewGate[] = [];
+    const gates: LiveWorldView['gates'] = [];
+    for (const h of this.holds.values()) {
+      gates.push({
+        id: h.vizId,
+        run: h.runId,
+        instance: 1,
+        node: Number(h.channelId),
+        actorId: h.anchorId,
+        radius: 0.9,
+        coneCos: -1,
+        trigger: 'hold',
+        ready: clamp(h.elapsed / Math.max(h.duration, 1e-4), 0, 1),
+      });
+    }
+    for (const r of this.repeats.values()) {
+      gates.push({
+        id: r.vizId,
+        run: r.runId,
+        instance: 1,
+        node: Number(r.channelId),
+        actorId: r.anchorId,
+        radius: 0.95,
+        coneCos: -1,
+        trigger: 'pulse_repeat',
+        ready: clamp(
+          (r.totalBursts - r.remainingBursts + clamp(r.timer / Math.max(r.interval, 1e-4), 0, 1)) /
+            Math.max(r.totalBursts, 1),
+          0,
+          1,
+        ),
+      });
+    }
     for (const s of this.sensors.values()) {
       gates.push({
         id: s.vizId,
@@ -891,56 +1059,10 @@ export class SocialSession {
         instance: 1,
         node: Number(s.channelId),
         actorId: s.anchorId,
-        radius: s.radius,
-        coneCos: -1,
-        trigger: s.holdMode > 0.5 ? 'watch-hold' : 'sense',
-        ready: s.ready,
-      });
-    }
-    for (const p of this.periodics.values()) {
-      gates.push({
-        id: p.vizId,
-        run: p.runId,
-        instance: 1,
-        node: Number(p.channelId),
-        actorId: p.anchorId,
-        radius: p.radius,
-        coneCos: -1,
-        trigger: p.orbitMode > 0.5 ? 'orbit-wave' : 'periodic',
-        ready: clamp(p.timer / Math.max(p.cooldown, 1e-4), 0, 1),
-      });
-    }
-    for (const d of this.delays.values()) {
-      gates.push({
-        id: d.vizId,
-        run: d.runId,
-        instance: 1,
-        node: Number(d.channelId),
-        actorId: d.anchorId,
         radius: 1.0,
         coneCos: -1,
-        trigger: 'delay',
-        ready: clamp(d.elapsed / Math.max(d.duration, 1e-4), 0, 1),
-      });
-    }
-    for (const c of this.contacts.values()) {
-      gates.push({
-        id: c.vizId,
-        run: c.runId,
-        instance: 1,
-        node: Number(c.channelId),
-        actorId: c.anchorId,
-        radius: 0.9,
-        coneCos: -1,
-        trigger:
-          c.mode === CONTACT_MODE.PIERCE
-            ? 'contact-pierce'
-            : c.mode === CONTACT_MODE.BOUNCE
-              ? 'contact-bounce'
-              : c.mode === CONTACT_MODE.EXPIRE
-                ? 'contact-expire'
-                : 'contact-impact',
-        ready: 0.5,
+        trigger: s.conceptName,
+        ready: s.ready,
       });
     }
 
@@ -948,7 +1070,7 @@ export class SocialSession {
   }
 
   getRipples(): WorldRipple[] {
-    return this.rawRipples.filter((r) => this.t - r.t < r.ttl);
+    return this.rawRipples.filter((r) => this.time - r.t < r.ttl);
   }
 
   getEvents(): WorldEvent[] {
@@ -959,7 +1081,11 @@ export class SocialSession {
     return this.rawPulses.slice();
   }
 
-  getLedger(activeRuns?: number): LedgerTotals {
+  drainPulses(): ChannelPulse[] {
+    return this.rawPulses.splice(0, this.rawPulses.length);
+  }
+
+  getLedger(): SocialLedgerSnapshot {
     const toObj = (m: Map<string, number>): Record<string, number> => {
       const rec: Record<string, number> = {};
       for (const [k, v] of m) rec[k] = v;
@@ -970,15 +1096,13 @@ export class SocialSession {
     const unhandled = toObj(this.unhandled);
     const heldAcc = makeCompSum();
     let perRunMaxExcess = 0;
-    if (activeRuns === undefined || activeRuns > 0) {
-      for (const runId of this.activeRunIds) {
-        const rHeld = this.getRunResidual(runId);
-        if (rHeld > 0) compAdd(heldAcc, rHeld);
-        const rExcess = this.getRunExcess(runId);
-        if (rExcess > perRunMaxExcess) perRunMaxExcess = rExcess;
-      }
+    for (const runId of this.activeRunIds) {
+      const rHeld = this.getRunResidual(runId);
+      if (rHeld > 0) compAdd(heldAcc, rHeld);
+      const rExcess = this.getRunExcess(runId);
+      if (rExcess > perRunMaxExcess) perRunMaxExcess = rExcess;
     }
-    const compCancelled = this.getCompCancelled();
+    const compCancelled = compMerge(this.compTotalCancelled, this.compFallbackCancelled);
     const globalExcess = Math.max(
       0,
       -compDiff4(
@@ -990,6 +1114,7 @@ export class SocialSession {
     );
     const excess = Math.max(perRunMaxExcess, globalExcess);
     if (excess > this.maxImbalance) this.maxImbalance = excess;
+    const convLoss = compValue(this.compTotalConversionLoss);
     return {
       inflow,
       absorbed,
@@ -997,364 +1122,382 @@ export class SocialSession {
       held: compValue(heldAcc),
       cancelled: compValue(compCancelled),
       cancelledByMeasure: this.getCancelledByMeasure(),
+      dissipated: convLoss > 1e-9 ? { conversion: convLoss } : {},
       diagnostics: this.diagnostics.length,
       maxImbalance: this.maxImbalance,
     };
+  }
+
+  reset(): void {
+    for (const inst of this.institutions.values()) {
+      this.world.removeInstitution(inst.handle);
+    }
+    for (const p of this.propagations.values()) {
+      this.world.activeThreads.delete(p.vizId);
+    }
+    this.world.syncThreadArray();
+
+    this.runConfigs.clear();
+    this.inChannels.clear();
+    this.holds.clear();
+    this.repeats.clear();
+    this.propagations.clear();
+    this.institutions.clear();
+    this.sensors.clear();
+    this.emitters.clear();
+
+    this.inflow.clear();
+    this.absorbed.clear();
+    this.unhandled.clear();
+    this.compCancelledByMeasure.clear();
+    this.compTotalInflow.sum = 0;
+    this.compTotalInflow.comp = 0;
+    this.compTotalAbsorbed.sum = 0;
+    this.compTotalAbsorbed.comp = 0;
+    this.compTotalUnhandled.sum = 0;
+    this.compTotalUnhandled.comp = 0;
+    this.compTotalCancelled.sum = 0;
+    this.compTotalCancelled.comp = 0;
+    this.compFallbackCancelled.sum = 0;
+    this.compFallbackCancelled.comp = 0;
+    this.compTotalConversionLoss.sum = 0;
+    this.compTotalConversionLoss.comp = 0;
+    this.runLedgers.clear();
+    this.activeRunIds.clear();
+    this.diagnostics.length = 0;
+    this.rawRipples.length = 0;
+    this.rawEvents.length = 0;
+    this.rawPulses.length = 0;
+    this.maxImbalance = 0;
+    this.time = 0;
+    this.activeRunId = 1;
   }
 }
 
 export function createSocialSession(
   world: SocialWorld,
-  opts?: SocialSessionOptions,
+  lexicon: CompiledLexicon,
 ): SocialSession {
-  return new SocialSession(world, opts);
+  return new SocialSession(world, lexicon);
 }
 
 /* ========================================================================= */
-/* 4. Internal Pure-0D Mechanics Helpers                                     */
+/* 4. Immediate Action Settlement (Shared by Pulse & Stream)                 */
 /* ========================================================================= */
 
-const THREAD_ID_PREFIX_RE = /^(thread:\d+:\d+)(?:\|(.*))?$/;
-
-function packThreadTopic(threadId: string, topic?: string): string {
-  if (!topic) return threadId;
-  const m = THREAD_ID_PREFIX_RE.exec(topic);
-  const raw = m ? (m[2] ?? '') : topic;
-  return raw ? `${threadId}|${raw}` : threadId;
-}
-
-function extractThreadIdFromTopic(topic?: string): string | null {
-  if (!topic) return null;
-  const m = THREAD_ID_PREFIX_RE.exec(topic);
-  return m ? m[1]! : null;
-}
-
-function findThreadRecord(
-  session: SocialSession,
-  runId: number,
-  loc: SocialLocusData,
-): SocialThreadRecord | undefined {
-  const fromTopic = extractThreadIdFromTopic(loc.topic);
-  if (fromTopic) {
-    const rec = session.threadRecords.get(fromTopic);
-    if (rec) return rec;
-  }
-  const latestId = session.latestThreadByRun.get(runId);
-  return latestId ? session.threadRecords.get(latestId) : undefined;
-}
-
-function evaluateSocialContact(
+function settleImmediateSocialConcept(
   session: SocialSession,
   runId: number,
   channelId: ChannelId,
+  conceptName: string,
+  measureId: MeasureId,
   measureName: string,
-  mode: number,
-  gain: number,
-  inLocusBytes: Uint8Array,
-  outCtx: OutChannelContext,
-): void {
-  const loc = resolveSocialLocus(session.world, inLocusBytes);
-  const rec = findThreadRecord(session, runId, loc);
-  outCtx.consume(0);
-
-  let matched = false;
-  let hitActorId = loc.actorId;
-  let hitFromActor = loc.fromActor;
-
-  if (mode === CONTACT_MODE.EXPIRE) {
-    matched = rec !== undefined ? rec.completed && rec.expiredNaturally : true;
-    hitActorId = rec?.currentActorId ?? loc.actorId;
-    hitFromActor = rec?.fromActorId ?? loc.fromActor;
-  } else if (mode === CONTACT_MODE.IMPACT) {
-    matched = rec !== undefined ? rec.hopCount > 0 : true;
-    hitActorId = rec?.lastHopActorId ?? rec?.currentActorId ?? loc.actorId;
-    hitFromActor = rec?.lastHopFromId ?? rec?.fromActorId ?? loc.fromActor;
-  } else {
-    matched = rec !== undefined ? rec.hopCount > 0 : false;
-    hitActorId = rec?.lastHopActorId ?? loc.actorId;
-    hitFromActor = rec?.lastHopFromId ?? loc.fromActor;
-  }
-
-  const outLoc: SocialLocusData = {
-    kind: 'social',
-    actorId: hitActorId,
-    ...(hitFromActor !== undefined ? { fromActor: hitFromActor } : {}),
-    ...(loc.topic !== undefined ? { topic: loc.topic } : {}),
-  };
-  outCtx.setOutLocus(encodeLocus(outLoc));
-
-  if (matched && gain > 0) {
-    outCtx.addMatch(encodeLocus(outLoc), gain);
-    session.emitRipple({
-      ttl: 0.65,
-      actorId: hitActorId,
-      radius: 1.0,
-      kind: 'match',
-      concept: measureName,
-      label: mode === CONTACT_MODE.EXPIRE ? 'expire' : 'impact',
-    });
-    session.pushPulse({
-      channelId: Number(channelId),
-      runId,
-      kind: 'pulse',
-      measure: measureName,
-      concept: 'contact',
-      amount: gain,
-    });
-  }
-}
-
-function paramAt(params: readonly number[], index: number, fallback: number): number {
-  const v = params[index];
-  return v !== undefined && Number.isFinite(v) ? v : fallback;
-}
-
-function resolveSocialLocus(
-  world: SocialWorld,
-  bytes: Uint8Array,
-  fallback?: SocialLocusData,
-): SocialLocusData {
-  const decoded = decodeLocus(bytes);
-  if (isSocialLocus(decoded)) {
-    const validActor = world.actor(decoded.actorId)
-      ? decoded.actorId
-      : (world.actorList()[0]?.id ?? 'tavern');
-    return {
-      kind: 'social',
-      actorId: validActor,
-      ...(decoded.fromActor !== undefined ? { fromActor: decoded.fromActor } : {}),
-      ...(decoded.topic !== undefined ? { topic: decoded.topic } : {}),
-    };
-  }
-  if (fallback && world.actor(fallback.actorId)) {
-    return fallback;
-  }
-  return { kind: 'social', actorId: world.actorList()[0]?.id ?? 'tavern' };
-}
-
-function pickNextActor(world: SocialWorld, t: RumorThreadState): string | null {
-  const cur = world.actor(t.currentId);
-  if (!cur) return null;
-
-  // Censorship check when attempting to leave the current actor
-  const sil = world.silenceOf(cur);
-  if (sil > 0.1 && t.stealth < sil && t.rng.next() < sil - t.stealth) {
-    return null;
-  }
-
-  const candidates = world.neighbors(cur.id, t.minWeight).filter((n) => {
-    if (t.visited.has(n.actor.id)) {
-      return t.echoLeft > 0 && world.neighbors(n.actor.id).length >= 3;
-    }
-    return true;
-  });
-  if (candidates.length === 0) return null;
-
-  const scored = candidates.map((c) => {
-    let score = 0.25 + c.trust;
-    const sameFaction = c.actor.faction === cur.faction;
-    const scopeKind = scopeForThreadMode(t.scopeMode);
-    if (scopeKind === 'faction') {
-      score *= sameFaction ? 1.8 : 0.45;
-    } else if (scopeKind === 'broadcast') {
-      score *= sameFaction ? 0.65 : 1.75;
-    }
-    if (t.bias > 0) {
-      score *= sameFaction ? 1 + 2.5 * t.bias : Math.max(0.05, 1 - 0.85 * t.bias);
-    } else if (t.bias < 0) {
-      score *= sameFaction ? Math.max(0.05, 1 + 0.85 * t.bias) : 1 + 2.5 * -t.bias;
-    }
-    if (c.actor.faction === 'watch' && t.stealth > 0.2) {
-      score *= Math.max(0.08, 1 - 0.85 * t.stealth);
-    }
-    if (t.visited.has(c.actor.id)) score *= 0.35;
-    return { id: c.actor.id, score: Math.max(1e-4, score) };
-  });
-
-  const total = scored.reduce((s, x) => s + x.score, 0);
-  let pick = t.rng.next() * total;
-  for (const s of scored) {
-    pick -= s.score;
-    if (pick <= 0) return s.id;
-  }
-  return scored[scored.length - 1]!.id;
-}
-
-function syncThreadViz(world: SocialWorld, t: RumorThreadState): void {
-  if (t.stopped) {
-    world.activeThreads.delete(t.vizId);
-    return;
-  }
-  world.activeThreads.set(t.vizId, {
-    id: t.vizId,
-    fromId: t.currentId,
-    toId: t.nextId ?? t.currentId,
-    progress: clamp(t.timer / Math.max(t.hopDelay, 1e-4), 0, 1),
-    hops: Math.max(0, t.visited.size - 1),
-    stealth: t.stealth,
-  });
-}
-
-function deliverSocialEmit(
-  session: SocialSession,
-  runId: number,
-  channelId: ChannelId,
-  measureName: SandboxMeasureName | string,
   params: readonly number[],
   budget: number,
   inLocusBytes: Uint8Array,
   outCtx: OutChannelContext,
-  overrideScope?: SocialScopeKind,
+  pulseKind: 'pulse' | 'stream',
 ): void {
-  if (!(budget > 0)) return;
   const loc = resolveSocialLocus(session.world, inLocusBytes);
-  const spec = mapMeasureToSocialSignal(measureName);
-  const radius = paramAt(params, EMIT_PARAM.radius, 1.5);
-  const shape = paramAt(params, EMIT_PARAM.shape, SHAPE.SPHERE);
-  const falloff = paramAt(params, EMIT_PARAM.falloff, 1);
-  const rawSign = paramAt(params, EMIT_PARAM.sign, 1);
-  const sign = rawSign < 0 ? -1 : 1;
 
-  const resolvedScope = overrideScope
-    ? { scope: overrideScope, depth: 1, decay: 0.65, affinity: 0.5 }
-    : scopeForEmit(shape, radius, falloff);
-  const targets = resolveSocialActors(session.world, loc.actorId, resolvedScope.scope, resolvedScope);
-  if (targets.length === 0) {
+  // ---- Scopers (forward 100% with updated outLocus, zero consumption) ----
+  if (SCOPER_CONCEPTS.has(conceptName)) {
+    const scoped = applySocialScoper(session.world, conceptName, params, loc);
+    outCtx.setOutLocus(encodeLocus(scoped));
     outCtx.consume(0);
-    return;
-  }
-  const wsum = targets.reduce((s, x) => s + x.w, 0);
-  if (!(wsum > 0)) {
-    outCtx.consume(0);
+    session.pushPulse({
+      channelId: Number(channelId),
+      runId,
+      kind: pulseKind,
+      measure: measureName,
+      concept: conceptName,
+      amount: budget,
+    });
     return;
   }
 
-  let absorbed = 0;
-  for (const { actor, w } of targets) {
-    const share = (budget * w) / wsum;
-    const resistance =
-      spec.key === 'rumor' && sign > 0 ? 1 - 0.5 * session.world.silenceOf(actor) : 1;
-    const amp = session.world.amplifyOf(actor);
-    const cur = actor[spec.key];
-    const desired = cur + sign * share * amp * resistance;
-    const next = clamp(desired, spec.min, spec.max);
-    const moved = Math.abs(next - cur);
-    actor[spec.key] = next;
-    const effGain = amp * resistance;
-    const used = effGain > 1e-9 ? Math.min(share, moved / effGain) : 0;
-    absorbed += used;
-  }
-
-  const consumed = clamp(absorbed, 0, budget);
-  outCtx.consume(consumed);
-  session.recordAbsorbed(measureName, consumed, runId);
-  outCtx.setOutLocus(encodeLocus(loc));
-
-  if (consumed > 1e-4) {
+  // ---- split_echo(count, decay) ----
+  if (conceptName === 'split_echo') {
+    const count = Math.max(1, Math.floor(paramAt(params, 0, 3)));
+    const decay = clamp(paramAt(params, 1, 0.65), 0.1, 0.95);
+    const gains = makeExactGeometricGains(count, decay, 0.9);
+    const encoded = encodeLocus(loc);
+    outCtx.setOutLocus(encoded);
+    outCtx.consume(0);
+    for (const g of gains) {
+      outCtx.addMatch(encoded, g);
+    }
     session.emitRipple({
-      ttl: 0.7,
+      ttl: 0.55,
       actorId: loc.actorId,
-      radius: Math.max(0.6, radius),
-      kind: 'emit',
-      concept: spec.key,
-      sign,
-      label: `${sign < 0 ? '-' : '+'}${spec.key}`,
+      radius: 0.95,
+      kind: 'match',
+      concept: 'split_echo',
+      label: `echo x${count}`,
     });
     session.pushPulse({
       channelId: Number(channelId),
       runId,
-      kind: 'pulse',
+      kind: pulseKind,
       measure: measureName,
-      concept: 'emit',
-      amount: consumed,
+      concept: 'split_echo',
+      amount: budget,
     });
+    return;
   }
-}
 
-function senseSocialSignal(
-  world: SocialWorld,
-  anchorId: string,
-  sensorKind: number,
-  radius: number,
-): { value: number; peakActorId: string } {
-  const scopeCfg = scopeForModulate(radius);
-  const targets = resolveSocialActors(world, anchorId, scopeCfg.scope, {
-    depth: scopeCfg.depth,
-    decay: 0.85,
-  });
-  if (targets.length === 0) return { value: 0, peakActorId: anchorId };
-
-  const readActor = (a: SocialActor): number => {
-    switch (Math.round(sensorKind)) {
-      case SENSOR_KIND.RUMOR:
-      case SENSOR_KIND.OMEN:
-        return a.rumor;
-      case SENSOR_KIND.BURNING:
-      case SENSOR_KIND.POISONED:
-      case SENSOR_KIND.BLOODY:
-        return a.fear;
-      case SENSOR_KIND.LOW_HP:
-        return Math.max(0, 50 - a.trust);
-      case SENSOR_KIND.WET:
-      case SENSOR_KIND.OILED:
-      case SENSOR_KIND.SLIMED:
-        return a.attention;
-      case SENSOR_KIND.FROZEN:
-        return world.silenceOf(a) * 100;
-      case SENSOR_KIND.PROXIMITY:
-      default:
-        return Math.max(a.rumor, a.fear, a.attention);
+  // ---- express(rate) ----
+  if (conceptName === 'express') {
+    session.recordConversionTraffic(measureId, budget, runId);
+    const actorIds = resolveSocialTargets(session.world, loc);
+    const res = session.world.express(actorIds, measureName, budget, { runId });
+    const absorbed = clamp(res.absorbed, 0, budget);
+    outCtx.consume(absorbed);
+    session.recordAbsorbed(measureName, absorbed, runId);
+    const focusId = res.affected[0] ?? loc.actorId;
+    if (absorbed > 0) {
+      session.emitRipple({
+        ttl: 0.6,
+        actorId: focusId,
+        radius: Math.min(1.5, 0.65 + res.affected.length * 0.1),
+        kind: 'emit',
+        concept: measureName,
+        label: `+${absorbed.toFixed(1)} ${measureName}`,
+      });
+      session.pushEvent({
+        run: runId,
+        type: 'emit',
+        detail: `express ${absorbed.toFixed(1)} ${measureName} -> ${res.affected.length} actor(s)${res.saturated ? ' (saturated)' : ''}`,
+        node: Number(channelId),
+        actorId: focusId,
+      });
     }
-  };
-
-  let sum = 0;
-  let peakVal = -1;
-  let peakActorId = targets[0]!.actor.id;
-  for (const { actor, w } of targets) {
-    const v = readActor(actor);
-    sum += v * w;
-    if (v > peakVal) {
-      peakVal = v;
-      peakActorId = actor.id;
-    }
+    session.pushPulse({
+      channelId: Number(channelId),
+      runId,
+      kind: pulseKind,
+      measure: measureName,
+      concept: 'express',
+      amount: absorbed,
+    });
+    return;
   }
-  return { value: sum, peakActorId };
+
+  // ---- debate(pressure) ----
+  if (conceptName === 'debate') {
+    session.recordConversionTraffic(measureId, budget, runId);
+    const rawPressure = paramAt(params, 0, 12);
+    const effPressure = clamp(0.4 + rawPressure * 0.12, 0.2, 4);
+    const actorIds = resolveSocialTargets(session.world, loc);
+    const res = session.world.debate(actorIds, measureName, budget, effPressure);
+    const absorbed = clamp(res.absorbed, 0, budget);
+    outCtx.consume(absorbed);
+    session.recordAbsorbed(measureName, absorbed, runId);
+    if (res.debunked > 0) {
+      const targetId = res.affected[0] ?? loc.actorId;
+      const matchLoc = makeSocialLocusData(targetId, {
+        scope: 'actor',
+        fromActor: loc.fromActor ?? loc.actorId,
+        ...(loc.topic !== undefined ? { topic: loc.topic } : {}),
+      });
+      const encoded = encodeLocus(matchLoc);
+      outCtx.setOutLocus(encoded);
+      outCtx.addMatch(encoded, 1.0);
+      session.emitRipple({
+        ttl: 0.65,
+        actorId: targetId,
+        radius: 1.05,
+        kind: 'match',
+        concept: 'debate',
+        label: `debunk -${res.debunked.toFixed(1)}`,
+      });
+      session.pushEvent({
+        run: runId,
+        type: 'debate',
+        detail: `debate cleared ${res.debunked.toFixed(1)} hostile narrative across ${res.affected.length} actor(s)`,
+        node: Number(channelId),
+        actorId: targetId,
+      });
+    }
+    session.pushPulse({
+      channelId: Number(channelId),
+      runId,
+      kind: pulseKind,
+      measure: measureName,
+      concept: 'debate',
+      amount: absorbed,
+    });
+    return;
+  }
+
+  // ---- leak(virality) ----
+  if (conceptName === 'leak') {
+    session.recordConversionTraffic(measureId, budget, runId);
+    const virality = paramAt(params, 0, 2);
+    const actorIds = resolveSocialTargets(session.world, loc);
+    const res = session.world.leak(actorIds, measureName, budget, virality);
+    const absorbed = clamp(res.absorbed, 0, budget);
+    outCtx.consume(absorbed);
+    session.recordAbsorbed(measureName, absorbed, runId);
+    if (res.leaked > 0) {
+      const targetId = res.affected[0] ?? loc.actorId;
+      const matchLoc = makeSocialLocusData(targetId, {
+        scope: 'actor',
+        fromActor: loc.fromActor ?? loc.actorId,
+        ...(loc.topic !== undefined ? { topic: loc.topic } : {}),
+      });
+      const encoded = encodeLocus(matchLoc);
+      outCtx.setOutLocus(encoded);
+      outCtx.addMatch(encoded, 1.0);
+      session.emitRipple({
+        ttl: 0.65,
+        actorId: targetId,
+        radius: 1.05,
+        kind: 'match',
+        concept: 'leak',
+        label: `leak +${res.leaked.toFixed(1)}`,
+      });
+      session.pushEvent({
+        run: runId,
+        type: 'leak',
+        detail: `covert leak injected ${res.leaked.toFixed(1)} into ${res.affected.length} actor(s)`,
+        node: Number(channelId),
+        actorId: targetId,
+      });
+    }
+    session.pushPulse({
+      channelId: Number(channelId),
+      runId,
+      kind: pulseKind,
+      measure: measureName,
+      concept: 'leak',
+      amount: absorbed,
+    });
+    return;
+  }
+
+  // ---- mobilize(threshold) ----
+  if (conceptName === 'mobilize') {
+    session.recordConversionTraffic(measureId, budget, runId);
+    const threshold = paramAt(params, 0, 20);
+    const actorIds = resolveSocialTargets(session.world, loc);
+    const originActor = session.world.actor(loc.fromActor ?? loc.actorId);
+    const sourceFaction: Faction | undefined =
+      loc.scope === 'rivals' && loc.factionId
+        ? (loc.factionId as Faction)
+        : originActor?.faction;
+    const res = session.world.mobilize(actorIds, measureName, budget, threshold, sourceFaction);
+    const absorbed = clamp(res.absorbed, 0, budget);
+    outCtx.consume(absorbed);
+    session.recordAbsorbed(measureName, absorbed, runId);
+
+    const matchedIds = res.flippedIds.length > 0 ? res.flippedIds : res.ralliedIds;
+    if (matchedIds.length > 0) {
+      const gains = makeExactEqualGains(matchedIds.length);
+      for (let i = 0; i < matchedIds.length; i++) {
+        const targetId = matchedIds[i]!;
+        const targetLoc = makeSocialLocusData(targetId, {
+          scope: 'actor',
+          fromActor: loc.fromActor ?? loc.actorId,
+          ...(sourceFaction !== undefined ? { factionId: sourceFaction } : {}),
+          ...(loc.topic !== undefined ? { topic: loc.topic } : {}),
+        });
+        const encoded = encodeLocus(targetLoc);
+        if (i === matchedIds.length - 1) outCtx.setOutLocus(encoded);
+        outCtx.addMatch(encoded, gains[i]!);
+        session.emitRipple({
+          ttl: 0.75,
+          actorId: targetId,
+          radius: 1.15,
+          kind: 'fire',
+          concept: 'mobilize',
+          label: res.flippedIds.includes(targetId) ? `flipped -> ${sourceFaction ?? 'ally'}` : 'rallied',
+        });
+      }
+      session.pushEvent({
+        run: runId,
+        type: 'mobilize',
+        detail: `mobilize flipped=${res.flippedIds.length} rallied=${res.ralliedIds.length} (${absorbed.toFixed(1)} ${measureName})`,
+        node: Number(channelId),
+        actorId: matchedIds[0],
+      });
+    }
+    session.pushPulse({
+      channelId: Number(channelId),
+      runId,
+      kind: pulseKind,
+      measure: measureName,
+      concept: 'mobilize',
+      amount: absorbed,
+    });
+    return;
+  }
+
+  // ---- Instant Social Sensors (timeout === 0) ----
+  if (SENSOR_CONCEPTS.has(conceptName)) {
+    const sensorKind = conceptName as 'sense_measure' | 'sense_leader' | 'sense_swing';
+    const evalRes = evaluateSocialSensor(session.world, sensorKind, measureName, params, loc);
+    outCtx.consume(0);
+    if (evalRes.matched) {
+      emitSocialSensorMatches(session.world, loc, evalRes.matchedIds, evalRes.peakActorId, outCtx);
+      session.emitRipple({
+        ttl: 0.65,
+        actorId: evalRes.peakActorId,
+        radius: 1.0,
+        kind: 'fire',
+        concept: conceptName,
+        label: evalRes.label,
+      });
+    }
+    session.pushPulse({
+      channelId: Number(channelId),
+      runId,
+      kind: pulseKind,
+      measure: measureName,
+      concept: conceptName,
+      amount: budget,
+    });
+    return;
+  }
+
+  // Unknown or non-consuming concept fallback: leave unconsumed so REST/unhandled tracks honestly.
+  outCtx.consume(0);
 }
 
 /* ========================================================================= */
-/* 5. Stateless Immutable 9-Callback OGMR v1.0.0 Adapter                     */
+/* 5. Stateless Immutable OGMR v1.0.0 Social Adapter                         */
 /* ========================================================================= */
 
 /**
- * Creates ONE stateless immutable `Adapter<SocialSession>` for `SocialWorld`.
- * Safe to reuse across arbitrary executions and `SocialSession` instances; all
- * mutable world state is supplied per call through `session`.
+ * Builds ONE stateless immutable `Adapter<SocialSession>` implementing all 22
+ * `ogmr.social.v1` concepts over pure 0D `SocialLocusData`.
  */
 export function createSocialAdapter(
   ctx: Context,
-  bundle: SandboxLexicon,
+  lexicon: CompiledLexicon,
 ): Adapter<SocialSession> {
-  const { conceptIds, measureNames } = bundle;
-  const mName = (id: MeasureId): SandboxMeasureName | string => measureNames.get(id) ?? `m#${id}`;
+  const mName = (id: MeasureId): string => lexicon.measureNames.get(id) ?? `m#${id}`;
+  const cName = (id: number): string | null => lexicon.conceptNames.get(id) ?? null;
 
   using ab = new AdapterBuilder<SocialSession>(ctx);
 
   // ---- 1. inChannelOpen ----
   ab.setInChannelOpen((session, info, openCtx) => {
-    const runId = Number(info.sourceTag);
+    const runId = runIdOf(session, info.sourceTag);
     const cfg = session.runConfigs.get(info.sourceTag);
     const totalBudget = cfg ? cfg.totalBudget : session.defaultBudget;
     const entryCount = Math.max(1, info.entryCount);
-    const streamTicks = cfg ? cfg.streamTicks : session.defaultStreamTicks;
+    const streamTicks = cfg ? cfg.streamTicks : 1;
     const perEntry = totalBudget / entryCount;
-    const perTick = perEntry / streamTicks;
+    const perTick = streamTicks <= 1 ? perEntry : perEntry / streamTicks;
 
     const key = chKey(info.sourceTag, info.channelId);
     session.activeRunIds.add(runId);
     session.inChannels.set(key, {
       runId,
       remaining: perEntry,
-      perTick: Math.max(perTick, 1e-9),
+      perTick: Math.max(perTick, 1e-12),
+      ticksLeft: streamTicks,
     });
 
     const loc = resolveSocialLocus(session.world, info.inLocus, cfg?.initialLocus);
@@ -1367,15 +1510,6 @@ export function createSocialAdapter(
       concept: null,
       amount: perEntry,
     });
-    if (info.entryCount > 1) {
-      session.pushEvent({
-        run: runId,
-        type: 'activate',
-        detail: `entry ${info.entryIndex + 1}/${info.entryCount} (${mName(info.measureId)}) opened at ${loc.actorId}`,
-        node: Number(info.channelId),
-        actorId: loc.actorId,
-      });
-    }
   });
 
   // ---- 2. inChannelStep ----
@@ -1388,13 +1522,15 @@ export function createSocialAdapter(
     }
     if (info.dTau <= 0) return;
 
-    const amount = Math.min(st.remaining, st.perTick, info.budget);
+    const rawSlice = st.ticksLeft <= 1 ? st.remaining : Math.min(st.remaining, st.perTick);
+    const amount = Math.min(rawSlice, info.budget);
     if (amount > 0) {
       inCtx.supply(amount);
-      session.recordInflow(mName(info.measureId), amount, st.runId);
-      st.remaining -= amount;
+      session.recordInflow(mName(info.measureId), amount, st.runId, info.measureId);
+      st.remaining = Math.max(0, st.remaining - amount);
+      st.ticksLeft = Math.max(0, st.ticksLeft - 1);
     }
-    if (st.remaining <= 1e-12) {
+    if (st.remaining <= 1e-12 || st.ticksLeft <= 0) {
       inCtx.close();
     }
   });
@@ -1403,363 +1539,267 @@ export function createSocialAdapter(
   ab.setInChannelClose((session, info) => {
     session.inChannels.delete(chKey(info.sourceTag, info.channelId));
     if (info.reason === CloseReason.CANCELLED) {
-      session.activeRunIds.delete(Number(info.sourceTag));
+      session.activeRunIds.delete(runIdOf(session, info.sourceTag));
     }
   });
 
   // ---- 4. outChannelOpen ----
   ab.setOutChannelOpen((session, info, openCtx) => {
-    const runId = Number(info.sourceTag);
+    const runId = runIdOf(session, info.sourceTag);
     const key = chKey(info.sourceTag, info.channelId);
     const measureName = mName(info.measureId);
+    const conceptName = cName(info.conceptId);
     const loc = resolveSocialLocus(session.world, info.inLocus);
 
-    // ---- thread (native 0D) & projectile (0D fallback for spatial spells!) ----
-    if (info.conceptId === conceptIds.thread || info.conceptId === conceptIds.projectile) {
-      const isProjectile = info.conceptId === conceptIds.projectile;
-      const projUpkeep = isProjectile ? paramAt(info.params, PROJECTILE_PARAM.upkeepRate, 6) : 0;
+    if (!conceptName) {
+      openCtx.setOutLocus(encodeLocus(loc));
+      return;
+    }
 
-      // Continuous unthrottled projectile (e.g., flamethrower jet) streams directly in 0D
-      if (isProjectile && info.flowKind === FlowKind.CONTINUOUS && projUpkeep <= 0) {
-        const radius = paramAt(info.params, PROJECTILE_PARAM.radius, 0.35) * 6;
-        session.jets.set(key, {
-          runId,
-          channelId: info.channelId,
-          anchorId: loc.actorId,
-          radius: clamp(radius, 1.5, 5.0),
-        });
-        openCtx.setOutLocus(encodeLocus(loc));
-        session.pushEvent({
-          run: runId,
-          type: 'activate',
-          detail: `continuous social stream (${measureName}) at ${loc.actorId}`,
-          node: Number(info.channelId),
-          actorId: loc.actorId,
-        });
-        return;
-      }
-
-      let hops: number;
-      let hopDelay: number;
-      let minWeight: number;
-      let stealth: number;
-      let bias: number;
-      let echoLeft: number;
-      let scopeMode: number;
-      let bandwidth: number;
-
-      if (isProjectile) {
-        const dur = paramAt(info.params, PROJECTILE_PARAM.duration, 1.2);
-        const pierce = paramAt(info.params, PROJECTILE_PARAM.pierce, 0);
-        const bounce = paramAt(info.params, PROJECTILE_PARAM.bounce, 0);
-        const homing = paramAt(info.params, PROJECTILE_PARAM.homing, 0);
-        hops = clamp(Math.round(dur * 3) + Math.round(pierce) + Math.round(bounce), 2, 8);
-        hopDelay = clamp(dur / hops, 0.12, 0.8);
-        minWeight = 0.15;
-        stealth = clamp(homing / 15, 0, 0.8);
-        bias = 0;
-        echoLeft = Math.min(4, Math.round(bounce));
-        scopeMode = THREAD_SCOPE.HOPS;
-        bandwidth = clamp(projUpkeep > 0 ? projUpkeep : 14, 6, 36);
-      } else {
-        hops = Math.max(1, Math.round(paramAt(info.params, THREAD_PARAM.hops, 4)));
-        hopDelay = clamp(paramAt(info.params, THREAD_PARAM.hopDelay, 0.45), 0.05, 5);
-        minWeight = clamp(paramAt(info.params, THREAD_PARAM.minWeight, 0.2), 0, 1);
-        stealth = clamp(paramAt(info.params, THREAD_PARAM.stealth, 0), 0, 1);
-        bias = clamp(paramAt(info.params, THREAD_PARAM.bias, 0), -1, 1);
-        const rawEcho = paramAt(info.params, THREAD_PARAM.echo, 0);
-        echoLeft = rawEcho >= 0.25 ? Math.max(1, Math.round(rawEcho)) : 0;
-        scopeMode = paramAt(info.params, THREAD_PARAM.scopeMode, THREAD_SCOPE.HOPS);
-        bandwidth = 15;
-      }
-
-      const vizId = session.nextVizId++;
-      const threadId = `thread:${runId}:${info.channelId}`;
-      const seedMix =
-        ((session.seed * 0x9e3779b1 + runId * 197 + Number(info.channelId & 0xffffn) * 131) >>> 0) || 1;
-      const thread: RumorThreadState = {
-        vizId,
-        threadId,
-        runId,
-        channelId: info.channelId,
-        isProjectile,
-        measureName,
-        currentId: loc.actorId,
-        fromId: loc.fromActor ?? loc.actorId,
-        nextId: null,
-        ...(loc.topic !== undefined ? { topic: loc.topic } : {}),
-        hopDelay,
-        timer: 0,
-        hopsLeft: hops,
-        minWeight,
-        stealth,
-        bias,
-        echoLeft,
-        scopeMode,
-        visited: new Set([loc.actorId]),
-        stopped: false,
-        rng: new Rng(seedMix),
-      };
-      thread.nextId = pickNextActor(session.world, thread);
-      if (!thread.nextId) thread.stopped = true;
-      session.threads.set(key, thread);
-      session.threadRecords.set(threadId, {
-        id: threadId,
-        runId,
-        isProjectile,
-        currentActorId: loc.actorId,
-        fromActorId: loc.fromActor ?? loc.actorId,
-        hopCount: 0,
-        lastHopActorId: null,
-        lastHopFromId: null,
-        completed: false,
-        haltedEarly: false,
-        expiredNaturally: false,
-      });
-      session.latestThreadByRun.set(runId, threadId);
-      syncThreadViz(session.world, thread);
-
-      const taggedLoc: SocialLocusData = {
-        kind: 'social',
-        actorId: loc.actorId,
-        ...(loc.fromActor !== undefined ? { fromActor: loc.fromActor } : {}),
-        topic: packThreadTopic(threadId, loc.topic),
-      };
-      openCtx.setBandwidth(bandwidth);
-      openCtx.setOutLocus(encodeLocus(taggedLoc));
-      session.emitRipple({
-        ttl: 0.55,
-        actorId: loc.actorId,
-        radius: 0.9,
-        kind: 'spawn',
-        concept: measureName,
-        label: isProjectile ? 'bolt->thread' : 'thread',
-      });
-      session.pushEvent({
-        run: runId,
-        type: 'carrier-spawn',
-        detail: `thread#${vizId} (${measureName}, hops=${hops}) launched from ${loc.actorId}`,
-        node: Number(info.channelId),
-        actorId: loc.actorId,
-      });
+    // ---- Scopers: update outLocus at open so pre-split FLOW routes with scoped locus ----
+    if (SCOPER_CONCEPTS.has(conceptName)) {
+      const scoped = applySocialScoper(session.world, conceptName, info.params, loc);
+      openCtx.setOutLocus(encodeLocus(scoped));
       session.pushPulse({
         channelId: Number(info.channelId),
         runId,
         kind: 'out-open',
         measure: measureName,
-        concept: isProjectile ? 'projectile' : 'thread',
+        concept: conceptName,
         amount: 0,
       });
       return;
     }
 
-    // ---- emit ----
-    if (info.conceptId === conceptIds.emit) {
-      const upkeepRate = paramAt(info.params, EMIT_PARAM.upkeepRate, 0);
-      if (upkeepRate > 0) {
-        openCtx.setBandwidth(upkeepRate);
-      }
-      const radius = paramAt(info.params, EMIT_PARAM.radius, 1.5);
-      const sign = paramAt(info.params, EMIT_PARAM.sign, 1) < 0 ? -1 : 1;
-      const vizId = session.nextVizId++;
-      session.emitters.set(key, {
-        vizId,
-        runId,
-        channelId: info.channelId,
-        measureName,
-        sign,
-        radius,
-        anchorId: loc.actorId,
-        elapsed: 0,
-      });
-      openCtx.setOutLocus(encodeLocus(loc));
-      return;
-    }
-
-    // ---- modulate ----
-    if (info.conceptId === conceptIds.modulate) {
-      const rawKind = Math.round(paramAt(info.params, MODULATE_PARAM.kind, MOD_KIND.SILENCE));
-      const radius = paramAt(info.params, MODULATE_PARAM.radius, 3.5);
-      const strength = paramAt(info.params, MODULATE_PARAM.strength, 1);
-      const upkeepRate = Math.max(0.1, paramAt(info.params, MODULATE_PARAM.upkeepRate, 20));
-      const shatterRatio = clamp(paramAt(info.params, MODULATE_PARAM.shatterRatio, 0), 0, 1);
-
-      const isSilence =
-        rawKind === MOD_KIND.SILENCE ||
-        rawKind === MOD_KIND.FRICTION ||
-        rawKind === MOD_KIND.SHIELD ||
-        rawKind === MOD_KIND.WARD_SEAL ||
-        rawKind === MOD_KIND.CONCEAL ||
-        (rawKind === MOD_KIND.AMPLIFY && strength < 0);
-
-      const modKind: 'silence' | 'amplify' = isSilence ? 'silence' : 'amplify';
-      const scopeCfg = scopeForModulate(radius);
-      const resolved = resolveSocialActors(session.world, loc.actorId, scopeCfg.scope, {
-        depth: scopeCfg.depth,
-      });
-      const actors = resolved.map((r) => r.actor);
-      const handle = session.nextModHandle++;
-      const modVal =
-        modKind === 'silence'
-          ? clamp(Math.abs(strength), 0.1, 1)
-          : clamp(strength > 0 ? 1 + strength : Math.max(0.25, 1 + strength * 0.5), 0.25, 4);
-
-      for (const a of actors) {
-        if (modKind === 'silence') a.silence.set(handle, modVal);
-        else a.amplify.set(handle, modVal);
-      }
-
-      session.mods.set(key, {
-        handle,
-        runId,
-        channelId: info.channelId,
-        kind: modKind,
-        strength: modVal,
-        shatterRatio,
-        elapsed: 0,
-        anchorId: loc.actorId,
-        actors,
-      });
-
-      openCtx.setBandwidth(upkeepRate);
-      openCtx.setOutLocus(encodeLocus(loc));
-      session.emitRipple({
-        ttl: 0.8,
-        actorId: loc.actorId,
-        radius: Math.max(1, radius),
-        kind: 'modulate',
-        concept: modKind,
-        label: `${modKind} (${actors.length})`,
-      });
-      session.pushEvent({
-        run: runId,
-        type: 'modifier-apply',
-        detail: `${modKind}=${modVal.toFixed(2)} applied to ${actors.length} actor(s) from ${loc.actorId}`,
-        node: Number(info.channelId),
-        actorId: loc.actorId,
-      });
-      session.pushPulse({
-        channelId: Number(info.channelId),
-        runId,
-        kind: 'out-open',
-        measure: measureName,
-        concept: 'modulate',
-        amount: 0,
-      });
-      return;
-    }
-
-    // ---- sensor ----
-    if (info.conceptId === conceptIds.sensor) {
-      const kind = paramAt(info.params, SENSOR_PARAM.kind, SENSOR_KIND.RUMOR);
-      const radius = paramAt(info.params, SENSOR_PARAM.radius, 3.0);
-      const threshold = paramAt(info.params, SENSOR_PARAM.threshold, 1);
-      const holdMode = paramAt(info.params, SENSOR_PARAM.holdMode, 0);
-      const gain = clamp(paramAt(info.params, SENSOR_PARAM.gain, 1), 0, 1);
-
-      if (holdMode > 0.5) {
-        // Explicit B_eff = 0 sealed hold watch-trap!
-        openCtx.setBandwidth(0);
-      }
-
-      const vizId = session.nextVizId++;
-      session.sensors.set(key, {
-        vizId,
-        runId,
-        channelId: info.channelId,
-        kind,
-        radius,
-        threshold,
-        holdMode,
-        gain,
-        anchorId: loc.actorId,
-        ready: 0,
-      });
-      openCtx.setOutLocus(encodeLocus(loc));
-      session.pushEvent({
-        run: runId,
-        type: 'activate',
-        detail: `sensor armed (${holdMode > 0.5 ? 'hold' : 'instant'}, thresh=${threshold.toFixed(1)}) at ${loc.actorId}`,
-        node: Number(info.channelId),
-        actorId: loc.actorId,
-      });
-      return;
-    }
-
-    // ---- periodic ----
-    if (info.conceptId === conceptIds.periodic) {
-      const rate = clamp(paramAt(info.params, PERIODIC_PARAM.rate, 30), 0.5, 500);
-      const cooldown = clamp(paramAt(info.params, PERIODIC_PARAM.cooldown, 0.35), 0.04, 5);
-      const radius = paramAt(info.params, PERIODIC_PARAM.radius, 2.5);
-      const sweepRate = paramAt(info.params, PERIODIC_PARAM.sweepRate, 0);
-      const orbitMode = paramAt(info.params, PERIODIC_PARAM.orbitMode, 0);
-
-      const neighbors = session.world.neighbors(loc.actorId).map((n) => n.actor.id);
-      const ringIds = neighbors.length > 0 ? [loc.actorId, ...neighbors] : [loc.actorId];
-      const vizId = session.nextVizId++;
-      session.periodics.set(key, {
-        vizId,
-        runId,
-        channelId: info.channelId,
-        rate,
-        cooldown,
-        radius,
-        sweepRate,
-        orbitMode,
-        anchorId: loc.actorId,
-        ringIds,
-        ringCursor: 0,
-        timer: cooldown,
-        firedOnce: false,
-      });
-      openCtx.setBandwidth(rate);
-      openCtx.setOutLocus(encodeLocus(loc));
-      return;
-    }
-
-    // ---- delay ----
-    if (info.conceptId === conceptIds.delay) {
-      const duration = clamp(paramAt(info.params, DELAY_PARAM.duration, 1.0), 0.02, 20);
-      const vizId = session.nextVizId++;
-      session.delays.set(key, {
-        vizId,
+    // ---- hold(duration): B_eff = 0 sealed hold ----
+    if (conceptName === 'hold') {
+      const duration = clamp(paramAt(info.params, 0, 1.0), 0.02, 60);
+      session.holds.set(key, {
+        vizId: session.allocVizId(),
         runId,
         channelId: info.channelId,
         duration,
         elapsed: 0,
         anchorId: loc.actorId,
       });
-      // 100% sealed hold until delay completes, unsealing cleanly into REST!
       openCtx.setBandwidth(0);
       openCtx.setOutLocus(encodeLocus(loc));
       session.pushEvent({
         run: runId,
         type: 'activate',
-        detail: `delay armed (${duration.toFixed(2)}s) at ${loc.actorId}`,
+        detail: `hold armed (${duration.toFixed(2)}s) @ ${loc.actorId}`,
         node: Number(info.channelId),
         actorId: loc.actorId,
       });
       return;
     }
 
-    // ---- contact (Concept #8: IMPACT / PIERCE / BOUNCE / EXPIRE) ----
-    if (info.conceptId === conceptIds.contact) {
-      const mode = Math.round(paramAt(info.params, CONTACT_PARAM.mode, CONTACT_MODE.IMPACT));
-      const gain = clamp(paramAt(info.params, CONTACT_PARAM.gain, 1), 0, 1);
-      const isHold = mode === CONTACT_MODE.PIERCE || mode === CONTACT_MODE.BOUNCE;
-      if (isHold) {
-        // Explicit B_eff = 0 sealed hold accumulating FLOW until a hop arrival!
+    // ---- pulse_repeat(count, interval): B_eff = 0 sealed timed bursts ----
+    if (conceptName === 'pulse_repeat') {
+      const count = Math.max(1, Math.floor(paramAt(info.params, 0, 3)));
+      const interval = clamp(paramAt(info.params, 1, 0.25), 0.02, 10);
+      session.repeats.set(key, {
+        vizId: session.allocVizId(),
+        runId,
+        channelId: info.channelId,
+        totalBursts: count,
+        remainingBursts: count,
+        interval,
+        timer: 0,
+        anchorId: loc.actorId,
+      });
+      openCtx.setBandwidth(0);
+      openCtx.setOutLocus(encodeLocus(loc));
+      session.pushEvent({
+        run: runId,
+        type: 'activate',
+        detail: `pulse_repeat (${count}x every ${interval.toFixed(2)}s) @ ${loc.actorId}`,
+        node: Number(info.channelId),
+        actorId: loc.actorId,
+      });
+      return;
+    }
+
+    // ---- propagate(maxHops, minTrust, hopDelay): B_eff = 0 sealed multi-hop graph walk ----
+    if (conceptName === 'propagate') {
+      const maxHops = Math.max(1, Math.floor(paramAt(info.params, 0, 4)));
+      const minTrust = clamp(paramAt(info.params, 1, 0.2), 0, 1);
+      const hopDelay = clamp(Math.min(paramAt(info.params, 2, 0.14), 0.14), 0.05, 0.14);
+      const isHostile =
+        isSocialMeasure(measureName) && HOSTILE_SOCIAL_MEASURES.has(measureName);
+      const visited = new Set<string>([loc.actorId]);
+      const preview = session.world.stepPropagation(loc.actorId, minTrust, visited, {
+        hostile: isHostile,
+      });
+
+      const st: PropagateState = {
+        vizId: session.allocVizId(),
+        runId,
+        channelId: info.channelId,
+        measureName,
+        originId: loc.fromActor ?? loc.actorId,
+        currentId: loc.actorId,
+        fromId: loc.fromActor ?? loc.actorId,
+        previewNextId: preview.nextId,
+        ...(loc.topic !== undefined ? { topic: loc.topic } : {}),
+        maxHops,
+        minTrust,
+        hopDelay,
+        hopsDone: 0,
+        timer: 0,
+        visited,
+        reached: [],
+        blockedByCensor: preview.blockedByCensor,
+        stopped: preview.nextId === null,
+      };
+      session.propagations.set(key, st);
+      syncPropagationThreadViz(session.world, st);
+      openCtx.setBandwidth(0);
+      openCtx.setOutLocus(encodeLocus(loc));
+      session.emitRipple({
+        ttl: 0.55,
+        actorId: loc.actorId,
+        radius: 0.9,
+        kind: 'spawn',
+        concept: 'propagate',
+        label: `propagate (${maxHops} hops)`,
+      });
+      session.pushEvent({
+        run: runId,
+        type: 'carrier-spawn',
+        detail: `propagate (${measureName}, maxHops=${maxHops}) started at ${loc.actorId}`,
+        node: Number(info.channelId),
+        actorId: loc.actorId,
+      });
+      session.pushPulse({
+        channelId: Number(info.channelId),
+        runId,
+        kind: 'out-open',
+        measure: measureName,
+        concept: 'propagate',
+        amount: 0,
+      });
+      return;
+    }
+
+    // ---- express(rate): finite bandwidth when rate > 0 ----
+    if (conceptName === 'express') {
+      const rate = paramAt(info.params, 0, 0);
+      if (rate > 0) {
+        openCtx.setBandwidth(clamp(rate, 0.01, 500));
+      }
+      session.emitters.set(key, {
+        vizId: session.allocVizId(),
+        runId,
+        channelId: info.channelId,
+        conceptName: 'express',
+        measureName,
+        anchorId: loc.actorId,
+        elapsed: 0,
+      });
+      openCtx.setOutLocus(encodeLocus(loc));
+      return;
+    }
+
+    // ---- Reversible Social Institutions (5) ----
+    if (INSTITUTION_CONCEPTS.has(conceptName)) {
+      const kind = conceptName as SocialInstitutionKind;
+      const rawParam0 = paramAt(info.params, 0, kind === 'amplify' ? 1.6 : kind === 'censor' ? 15 : 0.35);
+      const upkeep = clamp(paramAt(info.params, 1, 8), 0.5, 200);
+      const actorIds = resolveSocialTargets(session.world, loc);
+      const handle = session.allocHandle();
+
+      let spec: SocialInstitutionSpec;
+      let effectiveStrength: number;
+      if (kind === 'censor') {
+        effectiveStrength = clamp(rawParam0 / 16, 0.1, 0.95);
+        spec = { actorIds, strength: effectiveStrength, ownerRunId: runId };
+      } else if (kind === 'amplify') {
+        effectiveStrength = clamp(rawParam0, 1.05, 4.0);
+        spec = { actorIds, strength: effectiveStrength, ownerRunId: runId };
+      } else if (kind === 'forge_pact') {
+        effectiveStrength = clamp(rawParam0, 0.05, 1.0);
+        const pactPool =
+          loc.targetActorId &&
+          loc.targetActorId !== loc.actorId &&
+          session.world.actor(loc.targetActorId) &&
+          !actorIds.includes(loc.targetActorId)
+            ? [...actorIds, loc.targetActorId]
+            : actorIds;
+        if (loc.scope === 'edge' && loc.factionId !== BRIDGE_SCOPE_MARKER && loc.targetActorId) {
+          spec = {
+            fromId: loc.actorId,
+            toId: loc.targetActorId,
+            actorIds: pactPool,
+            strength: effectiveStrength,
+            ownerRunId: runId,
+          };
+        } else if (pactPool.length >= 2) {
+          spec = { actorIds: pactPool, strength: effectiveStrength, ownerRunId: runId };
+        } else {
+          const { fromId, toId } = pickPactEndpoints(session.world, loc, pactPool);
+          spec = { fromId, toId, actorIds: pactPool, strength: effectiveStrength, ownerRunId: runId };
+        }
+      } else {
+        effectiveStrength = clamp(rawParam0, 0.05, 1.0);
+        spec = { actorIds, strength: effectiveStrength, ownerRunId: runId };
+      }
+
+      session.world.setInstitution(handle, kind, spec);
+      session.institutions.set(key, {
+        handle,
+        vizId: session.allocVizId(),
+        runId,
+        channelId: info.channelId,
+        kind,
+        measureName,
+        strength: effectiveStrength,
+        anchorId: loc.actorId,
+        actorIds,
+      });
+      openCtx.setBandwidth(upkeep);
+      openCtx.setOutLocus(encodeLocus(loc));
+      session.emitRipple({
+        ttl: 0.75,
+        actorId: loc.actorId,
+        radius: 1.15,
+        kind: 'modulate',
+        concept: kind,
+        label: `${kind} (${actorIds.length})`,
+      });
+      session.pushEvent({
+        run: runId,
+        type: 'institution-open',
+        detail: `${kind} opened (strength=${effectiveStrength.toFixed(2)}, upkeep=${upkeep.toFixed(1)}/s) @ ${loc.actorId}`,
+        node: Number(info.channelId),
+        actorId: loc.actorId,
+      });
+      session.pushPulse({
+        channelId: Number(info.channelId),
+        runId,
+        kind: 'out-open',
+        measure: measureName,
+        concept: kind,
+        amount: 0,
+      });
+      return;
+    }
+
+    // ---- Social Sensors (3): timeout === 0 instant, timeout > 0 B_eff = 0 sealed wait ----
+    if (SENSOR_CONCEPTS.has(conceptName)) {
+      const sensorKind = conceptName as 'sense_measure' | 'sense_leader' | 'sense_swing';
+      const timeoutIdx = sensorKind === 'sense_measure' ? 1 : 0;
+      const timeout = clamp(paramAt(info.params, timeoutIdx, 0), 0, 30);
+      if (timeout > 0) {
         openCtx.setBandwidth(0);
-        const rec = findThreadRecord(session, runId, loc);
-        const vizId = session.nextVizId++;
-        session.contacts.set(key, {
-          vizId,
+        session.sensors.set(key, {
+          vizId: session.allocVizId(),
           runId,
           channelId: info.channelId,
-          mode,
-          gain,
-          threadId: rec?.id ?? extractThreadIdFromTopic(loc.topic) ?? session.latestThreadByRun.get(runId) ?? null,
-          lastSeenHop: rec?.hopCount ?? 0,
+          conceptName: sensorKind,
+          timeout,
+          elapsed: 0,
+          ready: 0,
           anchorId: loc.actorId,
         });
       }
@@ -1769,15 +1809,18 @@ export function createSocialAdapter(
         runId,
         kind: 'out-open',
         measure: measureName,
-        concept: 'contact',
+        concept: sensorKind,
         amount: 0,
       });
+      return;
     }
+
+    openCtx.setOutLocus(encodeLocus(loc));
   });
 
   // ---- 5. outChannelPulse ----
   ab.setOutChannelPulse((session, info, outCtx) => {
-    const runId = Number(info.sourceTag);
+    const runId = runIdOf(session, info.sourceTag);
     const measureName = mName(info.measureId);
     if (info.conceptId === CONCEPT_ID_NONE || outCtx === null) {
       session.recordUnhandled(measureName, info.budget, runId);
@@ -1791,69 +1834,29 @@ export function createSocialAdapter(
       });
       return;
     }
-
-    if (info.conceptId === conceptIds.emit) {
-      deliverSocialEmit(
-        session,
-        runId,
-        info.channelId,
-        measureName,
-        info.params,
-        info.budget,
-        info.inLocus,
-        outCtx,
-      );
-      return;
-    }
-
-    if (info.conceptId === conceptIds.sensor) {
-      const loc = resolveSocialLocus(session.world, info.inLocus);
-      const kind = paramAt(info.params, SENSOR_PARAM.kind, SENSOR_KIND.RUMOR);
-      const radius = paramAt(info.params, SENSOR_PARAM.radius, 3.0);
-      const threshold = paramAt(info.params, SENSOR_PARAM.threshold, 1);
-      const gain = clamp(paramAt(info.params, SENSOR_PARAM.gain, 1), 0, 1);
-      const { value, peakActorId } = senseSocialSignal(session.world, loc.actorId, kind, radius);
+    const conceptName = cName(info.conceptId);
+    if (!conceptName) {
       outCtx.consume(0);
-      if (value >= threshold) {
-        const hitLoc: SocialLocusData = { kind: 'social', actorId: peakActorId, fromActor: loc.actorId };
-        outCtx.setOutLocus(encodeLocus(hitLoc));
-        outCtx.addMatch(encodeLocus(hitLoc), gain);
-        session.emitRipple({
-          ttl: 0.65,
-          actorId: peakActorId,
-          radius: 1.0,
-          kind: 'fire',
-          concept: 'sensor',
-          label: `sense>=${threshold.toFixed(0)}`,
-        });
-      }
       return;
     }
-
-    if (info.conceptId === conceptIds.contact) {
-      const mode = Math.round(paramAt(info.params, CONTACT_PARAM.mode, CONTACT_MODE.IMPACT));
-      const gain = clamp(paramAt(info.params, CONTACT_PARAM.gain, 1), 0, 1);
-      evaluateSocialContact(
-        session,
-        runId,
-        info.channelId,
-        measureName,
-        mode,
-        gain,
-        info.inLocus,
-        outCtx,
-      );
-      return;
-    }
-
-    // Fallback instant pulse consumption
-    outCtx.consume(info.budget);
-    session.recordAbsorbed(measureName, info.budget, runId);
+    settleImmediateSocialConcept(
+      session,
+      runId,
+      info.channelId,
+      conceptName,
+      info.measureId,
+      measureName,
+      info.params,
+      info.budget,
+      info.inLocus,
+      outCtx,
+      'pulse',
+    );
   });
 
   // ---- 6. outChannelStream ----
   ab.setOutChannelStream((session, info, outCtx) => {
-    const runId = Number(info.sourceTag);
+    const runId = runIdOf(session, info.sourceTag);
     const measureName = mName(info.measureId);
     if (info.conceptId === CONCEPT_ID_NONE || outCtx === null) {
       session.recordUnhandled(measureName, info.budget, runId);
@@ -1869,517 +1872,317 @@ export function createSocialAdapter(
     }
 
     const key = chKey(info.sourceTag, info.channelId);
+    const conceptName = cName(info.conceptId);
+    if (!conceptName) {
+      outCtx.consume(0);
+      return;
+    }
 
-    // ---- Continuous projectile stream (e.g. flamethrower in 0D) ----
-    const jet = session.jets.get(key);
-    if (jet !== undefined) {
-      if (info.budget > 0) {
-        deliverSocialEmit(
-          session,
-          runId,
-          info.channelId,
-          measureName,
-          [jet.radius, SHAPE.SPHERE, 0, 0.8, 1, 0, 0, 0],
-          info.budget,
-          info.inLocus,
-          outCtx,
-          'hops',
-        );
+    // ---- hold(duration) ----
+    if (conceptName === 'hold') {
+      const h = session.holds.get(key);
+      if (!h) {
+        outCtx.close();
+        return;
+      }
+      if (info.dTau <= 0) return;
+      h.elapsed += info.dTau;
+      if (h.elapsed >= h.duration) {
+        outCtx.consume(0);
+        outCtx.close();
+        session.emitRipple({
+          ttl: 0.65,
+          actorId: h.anchorId,
+          radius: 1.0,
+          kind: 'rest',
+          concept: 'hold',
+          label: 'unseal',
+        });
       }
       return;
     }
 
-    // ---- thread (and ballistic projectile fallback) ----
-    if (info.conceptId === conceptIds.thread || info.conceptId === conceptIds.projectile) {
-      const th = session.threads.get(key);
-      if (!th) {
-        outCtx.consume(info.budget);
-        session.recordAbsorbed(measureName, info.budget, runId);
+    // ---- pulse_repeat(count, interval) ----
+    if (conceptName === 'pulse_repeat') {
+      const rep = session.repeats.get(key);
+      if (!rep) {
+        outCtx.close();
+        return;
+      }
+      if (info.dTau <= 0) return;
+      const loc = resolveSocialLocus(session.world, info.inLocus);
+      rep.anchorId = loc.actorId;
+      rep.timer += info.dTau;
+
+      while (rep.remainingBursts > 0 && rep.timer >= rep.interval) {
+        rep.timer -= rep.interval;
+        rep.remainingBursts--;
+        session.emitRipple({
+          ttl: 0.5,
+          actorId: rep.anchorId,
+          radius: 0.9,
+          kind: 'pulse',
+          concept: 'pulse_repeat',
+          label: `burst ${rep.totalBursts - rep.remainingBursts}/${rep.totalBursts}`,
+        });
+      }
+
+      if (rep.remainingBursts <= 0) {
+        const encoded = encodeLocus(loc);
+        const gains = makeExactEqualGains(rep.totalBursts, 0.85);
+        outCtx.consume(0);
+        outCtx.setOutLocus(encoded);
+        for (const g of gains) {
+          outCtx.addMatch(encoded, g);
+        }
+        outCtx.close();
+        session.pushEvent({
+          run: runId,
+          type: 'fire',
+          detail: `pulse_repeat released ${rep.totalBursts} burst(s) @ ${rep.anchorId}`,
+          node: Number(info.channelId),
+          actorId: rep.anchorId,
+        });
+      }
+      return;
+    }
+
+    // ---- propagate(maxHops, minTrust, hopDelay) ----
+    if (conceptName === 'propagate') {
+      const st = session.propagations.get(key);
+      if (!st) {
+        outCtx.close();
         return;
       }
       if (info.dTau <= 0) return;
 
-      const arrivedHops: Array<{ actorId: string; fromActor: string }> = [];
-      if (!th.stopped) {
-        th.timer += info.dTau;
-        while (!th.stopped && th.timer >= th.hopDelay) {
-          th.timer -= th.hopDelay;
-          if (!th.nextId || th.hopsLeft <= 0) {
-            th.stopped = true;
+      const isHostile =
+        isSocialMeasure(st.measureName) && HOSTILE_SOCIAL_MEASURES.has(st.measureName);
+
+      if (!st.stopped) {
+        st.timer += info.dTau;
+        while (!st.stopped && st.timer >= st.hopDelay) {
+          st.timer -= st.hopDelay;
+          const step = session.world.stepPropagation(st.currentId, st.minTrust, st.visited, {
+            hostile: isHostile,
+          });
+          if (step.nextId === null) {
+            st.blockedByCensor = step.blockedByCensor;
+            st.previewNextId = null;
+            st.stopped = true;
             break;
           }
-          const prev = th.currentId;
-          const arrived = th.nextId;
-          if (th.visited.has(arrived)) {
-            th.echoLeft = Math.max(0, th.echoLeft - 1);
-          }
-          th.visited.add(arrived);
-          th.fromId = prev;
-          th.currentId = arrived;
-          th.hopsLeft--;
-          arrivedHops.push({ actorId: arrived, fromActor: prev });
 
-          if (th.hopsLeft <= 0) {
-            th.nextId = null;
-            th.stopped = true;
-          } else {
-            th.nextId = pickNextActor(session.world, th);
-            if (!th.nextId) th.stopped = true;
-          }
-        }
-      }
+          const prev = st.currentId;
+          const arrived = step.nextId;
+          st.visited.add(arrived);
+          st.fromId = prev;
+          st.currentId = arrived;
+          st.hopsDone++;
 
-      syncThreadViz(session.world, th);
-      const rec = session.threadRecords.get(th.threadId);
-      if (rec) {
-        rec.currentActorId = th.currentId;
-        rec.fromActorId = th.fromId;
-        if (arrivedHops.length > 0) {
-          const lastHop = arrivedHops[arrivedHops.length - 1]!;
-          rec.hopCount += arrivedHops.length;
-          rec.lastHopActorId = lastHop.actorId;
-          rec.lastHopFromId = lastHop.fromActor;
-        }
-        if (th.stopped) {
-          rec.completed = true;
-          rec.expiredNaturally = th.hopsLeft <= 0;
-          rec.haltedEarly = th.hopsLeft > 0;
-        }
-      }
+          const reachedLoc = makeSocialLocusData(arrived, {
+            scope: 'actor',
+            fromActor: st.originId,
+            ...(st.topic !== undefined ? { topic: st.topic } : {}),
+          });
+          st.reached.push(reachedLoc);
 
-      const curLoc: SocialLocusData = {
-        kind: 'social',
-        actorId: th.currentId,
-        fromActor: th.fromId,
-        topic: packThreadTopic(th.threadId, th.topic),
-      };
-      outCtx.setOutLocus(encodeLocus(curLoc));
-
-      if (th.stopped) {
-        outCtx.consume(0);
-        for (const h of arrivedHops) {
           session.emitRipple({
-            ttl: 0.65,
-            actorId: h.actorId,
+            ttl: 0.6,
+            actorId: arrived,
             radius: 0.9,
             kind: 'contact',
-            concept: measureName,
-            label: `hop -> ${h.actorId}`,
+            concept: st.measureName,
+            label: `hop -> ${arrived}`,
           });
           session.pushEvent({
             run: runId,
             type: 'carrier-contact',
-            detail: `thread#${th.vizId} reached ${h.actorId} from ${h.fromActor}`,
+            detail: `propagate hopped ${prev} -> ${arrived} (${st.hopsDone}/${st.maxHops})`,
             node: Number(info.channelId),
-            actorId: h.actorId,
+            actorId: arrived,
           });
+
+          if (st.hopsDone >= st.maxHops) {
+            st.previewNextId = null;
+            st.stopped = true;
+          } else {
+            const nextPreview = session.world.stepPropagation(
+              st.currentId,
+              st.minTrust,
+              st.visited,
+              { hostile: isHostile },
+            );
+            st.previewNextId = nextPreview.nextId;
+            if (nextPreview.nextId === null) {
+              st.blockedByCensor = nextPreview.blockedByCensor;
+              st.stopped = true;
+            }
+          }
         }
+      }
+
+      syncPropagationThreadViz(session.world, st);
+
+      if (st.stopped) {
+        const finalLoc = makeSocialLocusData(st.currentId, {
+          scope: 'actor',
+          fromActor: st.originId,
+          ...(st.topic !== undefined ? { topic: st.topic } : {}),
+        });
+        outCtx.consume(0);
+        outCtx.setOutLocus(encodeLocus(finalLoc));
+
+        if (st.reached.length > 0) {
+          const fullReach = !st.blockedByCensor && st.reached.length >= st.maxHops;
+          const matchTotal = fullReach
+            ? 0.85
+            : Math.min(0.85, st.reached.length / Math.max(1, st.maxHops));
+          const gains = makeExactEqualGains(st.reached.length, matchTotal);
+          for (let i = 0; i < st.reached.length; i++) {
+            outCtx.addMatch(encodeLocus(st.reached[i]!), gains[i]!);
+          }
+        }
+        if (st.blockedByCensor) {
+          session.world.logEvent(st.currentId, 'CENSORED -> REST!', '#94a3b8', 2.4);
+        }
+
         session.emitRipple({
-          ttl: 0.75,
-          actorId: th.currentId,
+          ttl: 0.7,
+          actorId: st.currentId,
           radius: 1.1,
-          kind: 'rest',
-          concept: measureName,
-          label: `end @ ${th.currentId}`,
+          kind: st.blockedByCensor ? 'rest' : 'match',
+          concept: 'propagate',
+          label: st.blockedByCensor ? `censored @ ${st.currentId}` : `reached ${st.reached.length}`,
         });
         session.pushEvent({
           run: runId,
           type: 'carrier-end',
-          detail: `thread#${th.vizId} completed at ${th.currentId} (${th.visited.size - 1} hop(s))`,
+          detail: `propagate concluded @ ${st.currentId} (hops=${st.reached.length}/${st.maxHops}${st.blockedByCensor ? ', blocked-by-censor' : ''})`,
           node: Number(info.channelId),
-          actorId: th.currentId,
+          actorId: st.currentId,
         });
-        // Unseal 100% of remaining charge cleanly to REST (zero terminus MatchSpill!)
+        outCtx.close();
+      }
+      return;
+    }
+
+    // ---- Reversible Social Institutions (5): sustain upkeep ----
+    if (INSTITUTION_CONCEPTS.has(conceptName)) {
+      const inst = session.institutions.get(key);
+      if (!inst) {
+        outCtx.consume(0);
         outCtx.close();
         return;
       }
+      if (info.budget > 0) {
+        session.recordConversionTraffic(info.measureId, info.budget, runId);
+        outCtx.consume(info.budget);
+        session.recordAbsorbed(measureName, info.budget, runId);
+        session.pushPulse({
+          channelId: Number(info.channelId),
+          runId,
+          kind: 'stream',
+          measure: measureName,
+          concept: inst.kind,
+          amount: info.budget,
+        });
+      }
+      return;
+    }
 
-      if (arrivedHops.length > 0) {
-        if (th.isProjectile) {
-          // Pure decoupled projectile carrier: record hops for downstream `contact(PIERCE|BOUNCE)`,
-          // consume upkeep slice without emitting MatchSpill on projectile's absent MATCH exit.
-          outCtx.consume(info.budget);
-          session.recordAbsorbed(measureName, info.budget, runId);
-          for (const h of arrivedHops) {
+    // ---- Sealed-wait Social Sensors (timeout > 0) ----
+    if (SENSOR_CONCEPTS.has(conceptName)) {
+      const sens = session.sensors.get(key);
+      if (sens) {
+        const loc = resolveSocialLocus(session.world, info.inLocus);
+        sens.anchorId = loc.actorId;
+        const evalRes = evaluateSocialSensor(
+          session.world,
+          sens.conceptName,
+          measureName,
+          info.params,
+          loc,
+        );
+        if (evalRes.matched) {
+          outCtx.consume(0);
+          emitSocialSensorMatches(
+            session.world,
+            loc,
+            evalRes.matchedIds,
+            evalRes.peakActorId,
+            outCtx,
+          );
+          outCtx.close();
+          session.emitRipple({
+            ttl: 0.75,
+            actorId: evalRes.peakActorId,
+            radius: 1.15,
+            kind: 'fire',
+            concept: sens.conceptName,
+            label: evalRes.label,
+          });
+          return;
+        }
+        if (info.dTau > 0) {
+          sens.elapsed += info.dTau;
+          sens.ready = Math.max(
+            evalRes.readiness,
+            clamp(sens.elapsed / Math.max(sens.timeout, 1e-6), 0, 1),
+          );
+          if (sens.elapsed >= sens.timeout) {
+            outCtx.consume(0);
+            outCtx.close();
             session.emitRipple({
               ttl: 0.6,
-              actorId: h.actorId,
-              radius: 0.85,
-              kind: 'contact',
-              concept: measureName,
-              label: `hop -> ${h.actorId}`,
-            });
-            session.pushEvent({
-              run: runId,
-              type: 'carrier-contact',
-              detail: `bolt-thread#${th.vizId} hopped ${h.fromActor} -> ${h.actorId}`,
-              node: Number(info.channelId),
-              actorId: h.actorId,
+              actorId: sens.anchorId,
+              radius: 0.9,
+              kind: 'rest',
+              concept: sens.conceptName,
+              label: 'timeout',
             });
           }
-          return;
-        }
-
-        outCtx.consume(0);
-        const share = 1.0 / arrivedHops.length;
-        for (const h of arrivedHops) {
-          const hopLoc: SocialLocusData = {
-            kind: 'social',
-            actorId: h.actorId,
-            fromActor: h.fromActor,
-            topic: packThreadTopic(th.threadId, th.topic),
-          };
-          outCtx.addMatch(encodeLocus(hopLoc), share);
-          session.emitRipple({
-            ttl: 0.6,
-            actorId: h.actorId,
-            radius: 0.85,
-            kind: 'contact',
-            concept: measureName,
-            label: `hop -> ${h.actorId}`,
-          });
-          session.pushEvent({
-            run: runId,
-            type: 'carrier-contact',
-            detail: `thread#${th.vizId} hopped ${h.fromActor} -> ${h.actorId}`,
-            node: Number(info.channelId),
-            actorId: h.actorId,
-          });
-          session.pushPulse({
-            channelId: Number(info.channelId),
-            runId,
-            kind: 'stream',
-            measure: measureName,
-            concept: 'thread',
-            amount: info.budget * share,
-          });
         }
         return;
       }
-
-      // Mid-edge travel tick: consume upkeep slice so REST does not leak prematurely
-      outCtx.consume(info.budget);
-      session.recordAbsorbed(measureName, info.budget, runId);
-      return;
     }
 
-    // ---- emit (continuous or finite-upkeep stream) ----
-    if (info.conceptId === conceptIds.emit) {
-      const em = session.emitters.get(key);
-      if (em) em.elapsed += Math.max(0, info.dTau);
-      deliverSocialEmit(
-        session,
-        runId,
-        info.channelId,
-        measureName,
-        info.params,
-        info.budget,
-        info.inLocus,
-        outCtx,
-      );
-      return;
+    // ---- Immediate or rate-limited express, debate, leak, mobilize, split_echo, scopers, instant sensors ----
+    const em = session.emitters.get(key);
+    if (em && info.dTau > 0) {
+      em.elapsed += info.dTau;
     }
-
-    // ---- modulate ----
-    if (info.conceptId === conceptIds.modulate) {
-      const mod = session.mods.get(key);
-      if (!mod) {
-        outCtx.consume(info.budget);
-        session.recordAbsorbed(measureName, info.budget, runId);
-        return;
-      }
-      if (info.dTau <= 0) return;
-
-      mod.elapsed += info.dTau;
-      if (mod.shatterRatio > 0 && mod.elapsed >= Math.max(0.25, (1 - mod.shatterRatio) * 1.5)) {
-        outCtx.consume(0);
-        outCtx.close();
-        session.pushEvent({
-          run: runId,
-          type: 'modifier-revoke',
-          detail: `${mod.kind} shattered at ${mod.anchorId}, unsealing recoil`,
-          node: Number(info.channelId),
-          actorId: mod.anchorId,
-        });
-        return;
-      }
-
-      if (info.budget > 0) {
-        outCtx.consume(info.budget);
-        session.recordAbsorbed(measureName, info.budget, runId);
-        session.pushPulse({
-          channelId: Number(info.channelId),
-          runId,
-          kind: 'stream',
-          measure: measureName,
-          concept: 'modulate',
-          amount: info.budget,
-        });
-      }
-      return;
-    }
-
-    // ---- sensor ----
-    if (info.conceptId === conceptIds.sensor) {
-      const sens = session.sensors.get(key);
-      if (!sens) {
-        outCtx.close();
-        return;
-      }
-      const loc = resolveSocialLocus(session.world, info.inLocus);
-      sens.anchorId = loc.actorId;
-      const { value, peakActorId } = senseSocialSignal(
-        session.world,
-        sens.anchorId,
-        sens.kind,
-        sens.radius,
-      );
-      sens.ready = clamp(value / Math.max(sens.threshold, 1e-6), 0, 1);
-
-      if (sens.holdMode > 0.5) {
-        if (value >= sens.threshold) {
-          const hitLoc: SocialLocusData = {
-            kind: 'social',
-            actorId: peakActorId,
-            fromActor: sens.anchorId,
-          };
-          outCtx.consume(0);
-          outCtx.setOutLocus(encodeLocus(hitLoc));
-          outCtx.addMatch(encodeLocus(hitLoc), sens.gain);
-          outCtx.close();
-          session.emitRipple({
-            ttl: 0.8,
-            actorId: peakActorId,
-            radius: 1.2,
-            kind: 'fire',
-            concept: 'sensor',
-            label: `triggered (${value.toFixed(1)})`,
-          });
-          session.pushEvent({
-            run: runId,
-            type: 'fire',
-            detail: `social watch triggered at ${peakActorId} (${value.toFixed(1)} >= ${sens.threshold.toFixed(1)})`,
-            node: Number(info.channelId),
-            actorId: peakActorId,
-          });
-        }
-        return;
-      }
-
-      // Instant continuous sensor (holdMode == 0)
-      outCtx.consume(0);
-      if (value >= sens.threshold) {
-        const hitLoc: SocialLocusData = {
-          kind: 'social',
-          actorId: peakActorId,
-          fromActor: sens.anchorId,
-        };
-        outCtx.setOutLocus(encodeLocus(hitLoc));
-        outCtx.addMatch(encodeLocus(hitLoc), sens.gain);
-      }
-      return;
-    }
-
-    // ---- periodic ----
-    if (info.conceptId === conceptIds.periodic) {
-      const per = session.periodics.get(key);
-      if (!per) {
-        outCtx.consume(info.budget);
-        session.recordAbsorbed(measureName, info.budget, runId);
-        return;
-      }
-      if (info.dTau <= 0) return;
-
-      // Refresh anchor if upstream inLocus hopped (e.g. orbit satellite following a thread!)
-      const inLoc = resolveSocialLocus(session.world, info.inLocus);
-      if (inLoc.actorId !== per.anchorId) {
-        per.anchorId = inLoc.actorId;
-        const nb = session.world.neighbors(per.anchorId).map((n) => n.actor.id);
-        per.ringIds = nb.length > 0 ? [per.anchorId, ...nb] : [per.anchorId];
-        per.ringCursor = per.ringCursor % per.ringIds.length;
-      }
-
-      per.timer += info.dTau;
-      if (per.timer >= per.cooldown || !per.firedOnce) {
-        if (per.firedOnce) per.timer -= per.cooldown;
-        else per.timer = 0;
-        per.firedOnce = true;
-
-        const targetId =
-          per.orbitMode > 0.5 || Math.abs(per.sweepRate) > 0.01
-            ? per.ringIds[per.ringCursor++ % per.ringIds.length]!
-            : per.anchorId;
-        const waveLoc: SocialLocusData = {
-          kind: 'social',
-          actorId: targetId,
-          fromActor: per.anchorId,
-        };
-        outCtx.consume(0);
-        outCtx.setOutLocus(encodeLocus(waveLoc));
-        outCtx.addMatch(encodeLocus(waveLoc), 1.0);
-        session.emitRipple({
-          ttl: 0.55,
-          actorId: targetId,
-          radius: 0.9,
-          kind: 'fire',
-          concept: measureName,
-          label: 'wave',
-        });
-        session.pushPulse({
-          channelId: Number(info.channelId),
-          runId,
-          kind: 'stream',
-          measure: measureName,
-          concept: 'periodic',
-          amount: info.budget,
-        });
-        return;
-      }
-
-      outCtx.consume(info.budget);
-      session.recordAbsorbed(measureName, info.budget, runId);
-      return;
-    }
-
-    // ---- delay (B_eff = 0 sealed hold) ----
-    if (info.conceptId === conceptIds.delay) {
-      const d = session.delays.get(key);
-      if (!d) {
-        outCtx.close();
-        return;
-      }
-      if (info.dTau <= 0) return;
-
-      d.elapsed += info.dTau;
-      if (d.elapsed >= d.duration) {
-        outCtx.consume(0);
-        outCtx.close();
-        session.emitRipple({
-          ttl: 0.75,
-          actorId: d.anchorId,
-          radius: 1.1,
-          kind: 'fire',
-          concept: 'delay',
-          label: 'scandal release',
-        });
-        session.pushEvent({
-          run: runId,
-          type: 'fire',
-          detail: `delay expired (${d.duration.toFixed(2)}s) at ${d.anchorId}`,
-          node: Number(info.channelId),
-          actorId: d.anchorId,
-        });
-      }
-      return;
-    }
-
-    // ---- contact (Concept #8: PIERCE/BOUNCE B_eff=0 sealed hold or continuous IMPACT/EXPIRE) ----
-    if (info.conceptId === conceptIds.contact) {
-      const mode = Math.round(paramAt(info.params, CONTACT_PARAM.mode, CONTACT_MODE.IMPACT));
-      const gain = clamp(paramAt(info.params, CONTACT_PARAM.gain, 1), 0, 1);
-
-      if (mode === CONTACT_MODE.PIERCE || mode === CONTACT_MODE.BOUNCE) {
-        const hold = session.contacts.get(key);
-        if (!hold) {
-          outCtx.consume(0);
-          outCtx.close();
-          return;
-        }
-        const inLoc = resolveSocialLocus(session.world, info.inLocus);
-        hold.anchorId = inLoc.actorId;
-        if (!hold.threadId) {
-          hold.threadId =
-            extractThreadIdFromTopic(inLoc.topic) ??
-            session.latestThreadByRun.get(runId) ??
-            null;
-        }
-        const rec = hold.threadId ? session.threadRecords.get(hold.threadId) : undefined;
-        if (rec && rec.hopCount > hold.lastSeenHop) {
-          hold.lastSeenHop = rec.hopCount;
-          const hopLoc: SocialLocusData = {
-            kind: 'social',
-            actorId: rec.lastHopActorId ?? rec.currentActorId,
-            fromActor: rec.lastHopFromId ?? rec.fromActorId,
-            topic: packThreadTopic(rec.id, inLoc.topic),
-          };
-          outCtx.consume(0);
-          outCtx.setOutLocus(encodeLocus(hopLoc));
-          outCtx.addMatch(encodeLocus(hopLoc), hold.gain);
-          outCtx.close();
-          session.emitRipple({
-            ttl: 0.65,
-            actorId: hopLoc.actorId,
-            radius: 0.95,
-            kind: 'match',
-            concept: measureName,
-            label: mode === CONTACT_MODE.PIERCE ? 'pierce-hop' : 'bounce-hop',
-          });
-          session.pushPulse({
-            channelId: Number(info.channelId),
-            runId,
-            kind: 'pulse',
-            measure: measureName,
-            concept: 'contact',
-            amount: hold.gain,
-          });
-          return;
-        }
-        // Close cleanly when parent thread completes so no orphaned sealed energy remains
-        if (!rec || rec.completed) {
-          outCtx.consume(0);
-          outCtx.close();
-        }
-        return;
-      }
-
-      evaluateSocialContact(
-        session,
-        runId,
-        info.channelId,
-        measureName,
-        mode,
-        gain,
-        info.inLocus,
-        outCtx,
-      );
-      return;
-    }
-
-    outCtx.consume(info.budget);
-    session.recordAbsorbed(measureName, info.budget, runId);
+    settleImmediateSocialConcept(
+      session,
+      runId,
+      info.channelId,
+      conceptName,
+      info.measureId,
+      measureName,
+      info.params,
+      info.budget,
+      info.inLocus,
+      outCtx,
+      'stream',
+    );
   });
 
   // ---- 7. outChannelClose ----
   ab.setOutChannelClose((session, info) => {
-    const runId = Number(info.sourceTag);
+    const runId = runIdOf(session, info.sourceTag);
     const key = chKey(info.sourceTag, info.channelId);
 
-    const th = session.threads.get(key);
-    if (th) {
-      const rec = session.threadRecords.get(th.threadId);
-      if (rec && !rec.completed) {
-        rec.completed = true;
-        rec.expiredNaturally = th.hopsLeft <= 0;
-        rec.haltedEarly = th.hopsLeft > 0;
-      }
-      session.world.activeThreads.delete(th.vizId);
-      session.threads.delete(key);
+    const prop = session.propagations.get(key);
+    if (prop) {
+      session.world.activeThreads.delete(prop.vizId);
+      session.world.syncThreadArray();
+      session.propagations.delete(key);
     }
 
-    session.contacts.delete(key);
-    session.jets.delete(key);
-    session.emitters.delete(key);
-    session.sensors.delete(key);
-    session.periodics.delete(key);
-    session.delays.delete(key);
-
-    const mod = session.mods.get(key);
-    if (mod) {
-      for (const a of mod.actors) {
-        if (mod.kind === 'silence') a.silence.delete(mod.handle);
-        else a.amplify.delete(mod.handle);
-      }
-      session.mods.delete(key);
+    const inst = session.institutions.get(key);
+    if (inst) {
+      session.world.removeInstitution(inst.handle);
+      session.institutions.delete(key);
       const reasonStr =
         info.reason === CloseReason.CANCELLED
           ? 'cancelled'
@@ -2388,18 +2191,24 @@ export function createSocialAdapter(
             : 'depleted';
       session.pushEvent({
         run: runId,
-        type: 'modifier-revoke',
-        detail: `${mod.kind} revoked (${reasonStr}) from ${mod.actors.length} actor(s)`,
+        type: 'institution-close',
+        detail: `${inst.kind} removed (${reasonStr}) @ ${inst.anchorId}`,
         node: Number(info.channelId),
-        actorId: mod.anchorId,
+        actorId: inst.anchorId,
       });
     }
+
+    session.holds.delete(key);
+    session.repeats.delete(key);
+    session.sensors.delete(key);
+    session.emitters.delete(key);
+
     session.pushPulse({
       channelId: Number(info.channelId),
       runId,
       kind: 'close',
       measure: mName(info.measureId),
-      concept: bundle.conceptNames.get(info.conceptId) ?? null,
+      concept: cName(info.conceptId),
       amount: 0,
     });
     if (info.reason === CloseReason.CANCELLED) {
@@ -2407,30 +2216,51 @@ export function createSocialAdapter(
     }
   });
 
-  // ---- 8. mergeLoci (pure 0D, permutation-symmetric & scale-invariant) ----
+  // ---- 8. mergeLoci (pure 0D, 0-homogeneous & permutation-symmetric) ----
   ab.setMergeLoci((session, entries: readonly LocusMergeEntry[], sink) => {
+    let maxWeight = 0;
+    for (const entry of entries) {
+      if (Number.isFinite(entry.weight) && entry.weight > maxWeight) {
+        maxWeight = entry.weight;
+      }
+    }
+
     const weightsByActor = new Map<string, number>();
+    let dominantLoc: SocialLocusData | null = null;
+    let dominantWeight = -1;
+
     for (const entry of entries) {
       if (!Number.isFinite(entry.weight) || !(entry.weight > 0)) continue;
       const loc = decodeLocus(entry.locus);
       if (isSocialLocus(loc) && session.world.actor(loc.actorId)) {
-        weightsByActor.set(loc.actorId, (weightsByActor.get(loc.actorId) ?? 0) + entry.weight);
+        const w = maxWeight > 0 ? entry.weight / maxWeight : 1;
+        weightsByActor.set(loc.actorId, (weightsByActor.get(loc.actorId) ?? 0) + w);
+        if (
+          w > dominantWeight + 1e-12 ||
+          (Math.abs(w - dominantWeight) <= 1e-12 &&
+            dominantLoc &&
+            loc.actorId < dominantLoc.actorId)
+        ) {
+          dominantWeight = w;
+          dominantLoc = loc;
+        }
       }
     }
 
     const uniqueIds = [...weightsByActor.keys()].sort();
     if (uniqueIds.length === 0) {
       const fallback = session.world.actorList()[0]?.id ?? 'tavern';
-      sink.write(encodeLocus({ kind: 'social', actorId: fallback }));
+      sink.write(encodeLocus(makeSocialLocusData(fallback, { scope: 'actor' })));
       return true;
     }
 
     if (uniqueIds.length === 1) {
-      sink.write(encodeLocus({ kind: 'social', actorId: uniqueIds[0]! }));
+      const only = dominantLoc ?? makeSocialLocusData(uniqueIds[0]!, { scope: 'actor' });
+      sink.write(encodeLocus(only));
       return true;
     }
 
-    // Find highest-centrality common trust neighbor (ties broken deterministically by trust sum, then ID)
+    // Common highest-centrality trust neighbor (ties broken deterministically by trust sum, then ID).
     const sets = uniqueIds.map(
       (id) => new Set([id, ...session.world.neighbors(id).map((n) => n.actor.id)]),
     );
@@ -2443,10 +2273,7 @@ export function createSocialAdapter(
       const nb = session.world.neighbors(cand);
       const deg = nb.length;
       const trustSum = nb.reduce((s, x) => s + x.trust, 0);
-      if (
-        deg > bestDegree ||
-        (deg === bestDegree && trustSum > bestTrustSum + 1e-12)
-      ) {
+      if (deg > bestDegree || (deg === bestDegree && trustSum > bestTrustSum + 1e-12)) {
         bestDegree = deg;
         bestTrustSum = trustSum;
         bestId = cand;
@@ -2454,7 +2281,6 @@ export function createSocialAdapter(
     }
 
     if (bestId === null) {
-      // Fallback: highest aggregated weight actor (ties broken lexicographically by sorted uniqueIds)
       let bestWeight = -1;
       for (const id of uniqueIds) {
         const w = weightsByActor.get(id) ?? 0;
@@ -2466,18 +2292,25 @@ export function createSocialAdapter(
     }
 
     const chosen = bestId ?? uniqueIds[0]!;
-    sink.write(encodeLocus({ kind: 'social', actorId: chosen }));
+    const merged = makeSocialLocusData(chosen, {
+      scope: dominantLoc?.scope ?? 'actor',
+      ...(dominantLoc?.fromActor !== undefined ? { fromActor: dominantLoc.fromActor } : {}),
+      ...(dominantLoc?.factionId !== undefined ? { factionId: dominantLoc.factionId } : {}),
+      ...(dominantLoc?.depth !== undefined ? { depth: dominantLoc.depth } : {}),
+      ...(dominantLoc?.topic !== undefined ? { topic: dominantLoc.topic } : {}),
+    });
+    sink.write(encodeLocus(merged));
     session.emitRipple({
-      ttl: 0.75,
+      ttl: 0.7,
       actorId: chosen,
-      radius: 1.15,
+      radius: 1.1,
       kind: 'join',
       label: `merge @ ${chosen}`,
     });
     session.pushEvent({
-      run: session.currentRunId,
+      run: session.activeRunId,
       type: 'join',
-      detail: `0D merge [${uniqueIds.join(', ')}] -> ${chosen}`,
+      detail: `0D social merge [${uniqueIds.join(', ')}] -> ${chosen}`,
       actorId: chosen,
     });
     return true;
@@ -2485,7 +2318,7 @@ export function createSocialAdapter(
 
   // ---- 9. diagnostic ----
   ab.setDiagnostic((session, diag) => {
-    const runId = Number(diag.sourceTag);
+    const runId = runIdOf(session, diag.sourceTag);
     session.diagnostics.push(diag);
     session.pushEvent({
       run: runId,
@@ -2495,12 +2328,13 @@ export function createSocialAdapter(
     });
   });
 
-  // ---- 10. cancelResidual (Core-authoritative exact per-measure cancel drain) ----
-  ab.setCancelResidual((session, info) => {
-    const runId = Number(info.sourceTag);
+  // ---- 10. cancelResidual ----
+  ab.setCancelResidual((session, info: CancelResidualInfo) => {
+    const runId = runIdOf(session, info.sourceTag);
     const measureName = mName(info.measureId);
     const decoded = decodeLocus(info.locus);
     const actorId = isSocialLocus(decoded) ? decoded.actorId : undefined;
+    session.recordConversionTraffic(info.measureId, info.amount, runId);
     session.recordCancelResidual(measureName, info.amount, runId, actorId);
   });
 

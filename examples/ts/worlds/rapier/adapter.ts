@@ -1,581 +1,898 @@
 /**
- * OGMR v1.0.0 Spatial World Driver for the Rapier 3D WASM Physics World (`worlds/rapier/adapter.ts`).
+ * OGMR v1.0.0 Spatial World Driver for the 3D Rapier WASM Rigid-Body World (`worlds/rapier/adapter.ts`).
  *
- * Uses REAL `RapierWorld` rigid-body projectiles (`spawnNativeProjectile` / `stepNativeProjectiles`
- * / `getNativeProjectileState` / `removeNativeProjectile`) with Rapier collision events, CCD
- * shape sweeps, and all 7 `PATH_MODE` flight patterns, alongside Rapier impulses, crate shattering,
- * crate/ball spawning, and reversible Rapier 3D gravity zones.
+ * Bridges all `SpatialWorldDriver` operations onto `RapierWorld` (Z-up) with:
+ * - Strictly honest absorption accounting (material-terrain measures `wood`, `poison`, `blood`
+ *   are honestly NOT absorbed; zero fake kinetic pushes for thermal/acid/oil/water).
+ * - Full 3D shape awareness (`point`, `polygon`, `cone`, `wall`, `ring`) via `kits/physical-shapes.ts`.
+ * - Genuine Rapier rigid-body impulses, fracture/shattering, calibrated 3D fields, intercepting
+ *   barriers with broken-channel reporting, and 3D damped Hooke spring tethers.
  */
-import RAPIER from '@dimforge/rapier3d-compat';
-import { MOD_KIND, PATH_MODE, SENSOR_KIND } from '../../presets/lexicon.ts';
-import type { SpatialLocusData } from '../../kits/locus.ts';
-import { turnToward } from '../../kits/physical-carriers.ts';
-import { shapeDistance } from '../../kits/physical-shapes.ts';
-import {
-  distribute,
-  falloffWeight,
-  spatialCostScale,
-  type Hit,
-  type SpatialRegion,
-} from '../../kits/spatial.ts';
-import { clamp, Rng } from '../../kits/util.ts';
-import {
-  addScaled,
-  cross,
-  len,
-  norm,
-  perpendicular,
-  rejectFrom,
-  rotate,
-  scale,
-  sub,
-  type Vec3,
-} from '../../kits/vec.ts';
-import {
-  ALL_SPATIAL_CONCEPTS,
-  resolveImpulseDir,
-  type NativeProjectileContact,
-  type NativeProjectileOptions,
-  type NativeProjectileState,
-  type SpatialWorldDriver,
+import { locusEffectiveRadius, type SpatialLocusData } from '../../kits/locus.ts';
+import { pointInSpatialLocus } from '../../kits/physical-shapes.ts';
+import { distribute } from '../../kits/spatial.ts';
+import { clamp } from '../../kits/util.ts';
+import { addScaled, dist, dot, len, norm, scale, type Vec3 } from '../../kits/vec.ts';
+import { ALCHEMY_CONCEPTS } from '../../presets/lexicon.ts';
+import type {
+  SpatialEntitySnapshot,
+  SpatialFieldKind,
+  SpatialRaycastResult,
+  SpatialWorldDriver,
 } from '../spatial-adapter.ts';
-import { INTEGRITY_PER_M3, type Body, type RapierWorld } from './world.ts';
+import {
+  INTEGRITY_PER_M3,
+  type Body,
+  type RapierMaterial,
+  type RapierWorld,
+} from './world.ts';
 
-const RAPIER_NATIVE_MEASURES: ReadonlySet<string> = new Set([
+const RAPIER_NATIVE_MEASURES: ReadonlySet<string> = new Set<string>([
   'mana',
   'kinetic',
+  'damage',
   'cohesion',
   'heat',
   'frost',
-  'electricity',
-  'solid',
-  'granular',
-  'acid',
+  'electric',
+  'radiance',
+  'stone',
+  'water',
+  'ice',
+  'metal',
+  'oil',
   'lava',
-  'healing',
-  'shield',
-  'creature',
+  'acid',
+  'gunpowder',
+  'slime',
 ]);
 
-const UP: Vec3 = [0, 0, 1];
-const IDENTITY = { x: 0, y: 0, z: 0, w: 1 };
-const KINETIC_J_SCALE = 48;
-const DAMAGE_J_SCALE = 40;
-const MAX_LIVE_BODIES = 110;
+const RAPIER_NATIVE_CONCEPTS: ReadonlySet<string> = new Set<string>(ALCHEMY_CONCEPTS);
 
-interface NativeFlight {
-  pierceLeft: number;
-  bounceLeft: number;
-  homing: number;
-  pathMode: number;
-  age: number;
-  origin: Vec3;
-  baseDir: Vec3;
-  speed: number;
-  home: Vec3;
-  normal: Vec3;
-  lastForward: Vec3;
-  ignore: string[];
-  stopped: boolean;
-  rng: Rng;
+const UP: Vec3 = [0, 0, 1];
+const DEFAULT_NORMAL: Vec3 = [0, 0, 1];
+const SPAWN_MEASURES = new Set<string>(['stone', 'metal', 'ice', 'gunpowder']);
+
+const MAT_INTEGRITY_MULT: Record<RapierMaterial, number> = {
+  wood: 1.0,
+  stone: 2.0,
+  metal: 2.6,
+  ice: 0.7,
+  explosive: 0.55,
+};
+
+interface TetherMeta {
+  aId: number;
+  bId?: number;
+  anchor?: Vec3;
+  maxLength: number;
 }
 
-interface DampZone {
-  region: SpatialRegion;
-  strength: number;
+function toWorldMeasure(measure: string): string {
+  return measure === 'electric' ? 'electricity' : measure;
+}
+
+function toTransmuteMaterial(measure: string): RapierMaterial | null {
+  switch (measure) {
+    case 'stone':
+      return 'stone';
+    case 'metal':
+      return 'metal';
+    case 'ice':
+      return 'ice';
+    case 'gunpowder':
+      return 'explosive';
+    default:
+      return null;
+  }
+}
+
+function calibrateFieldStrength(kind: SpatialFieldKind, value: number, g: number): number {
+  const v = Number.isFinite(value) ? value : 1;
+  switch (kind) {
+    case 'attract':
+    case 'repel':
+      return clamp(v / 14, 0.05, 25);
+    case 'vortex':
+      return clamp(v / 12, 0.05, 25);
+    case 'levitate':
+      return clamp(v / g, 0.05, 12);
+    case 'accelerate':
+      return clamp(v - 1, 0.1, 8);
+    case 'damp':
+      return clamp(-Math.log(clamp(v, 0.05, 0.98)) / 2.5, 0.08, 6);
+    case 'weaken':
+      return clamp((v - 1) * 2, 0.1, 8);
+    case 'anchor':
+      return clamp(v / 20, 0.5, 4);
+    case 'cloak':
+      return clamp(1 - clamp(v, 0.05, 1), 0.1, 1);
+  }
 }
 
 export function createRapierDriver(world: RapierWorld): SpatialWorldDriver {
-  const flights = new Map<number, NativeFlight>();
-  const dampZones = new Map<number, DampZone>();
-  const gravityZoneIds = new Set<number>();
-  let nextAuxZoneId = 100_000;
+  const fieldKinds = new Map<number, SpatialFieldKind>();
+  const tetherMeta = new Map<number, TetherMeta>();
 
-  const locusAt = (pos: Vec3, id: number, forward: Vec3): SpatialLocusData => ({
-    kind: 'spatial',
-    pos: [pos[0], pos[1], pos[2]],
-    forward,
-    normal: UP,
-    entityId: String(id),
+  const toSnapshot = (b: Body): SpatialEntitySnapshot => ({
+    id: String(b.id),
+    pos: world.pos(b),
+    vel: world.vel(b),
+    radius: b.size,
+    hp: b.integrity,
+    maxHp: b.maxIntegrity,
+    team: 'neutral',
+    cloaked: b.cloaked,
+    anchored: b.anchored,
   });
 
-  const locusOf = (b: Body, forward: Vec3): SpatialLocusData =>
-    locusAt(world.pos(b), b.id, forward);
+  const parseId = (id: string | undefined): number | undefined => {
+    if (id === undefined) return undefined;
+    const n = Number(id);
+    return Number.isInteger(n) && n > 0 ? n : undefined;
+  };
 
-  const inRegion = (
-    region: SpatialRegion,
-    falloff: number,
-    boxesOnly = false,
-  ): Array<{ b: Body; p: Vec3; w: number }> =>
-    world.live().flatMap((b) => {
-      if (boxesOnly && b.shape !== 'box') return [];
+  const liveBodyById = (id: string | undefined): Body | undefined => {
+    const n = parseId(id);
+    return n !== undefined ? world.bodyById(n) : undefined;
+  };
+
+  const bodiesInLocus = (locus: SpatialLocusData): Array<{ b: Body; p: Vec3; w: number }> => {
+    const isPoint = !locus.shape || locus.shape.kind === 'point';
+    if (isPoint && locus.entityId !== undefined) {
+      const exact = liveBodyById(locus.entityId);
+      if (exact) {
+        const ep = world.pos(exact);
+        if (dist(ep, locus.pos) <= Math.max(1.8, exact.size + 1.0)) {
+          return [{ b: exact, p: ep, w: 1 }];
+        }
+      }
+    }
+    const out: Array<{ b: Body; p: Vec3; w: number }> = [];
+    for (const b of world.live()) {
       const p = world.pos(b);
-      const d = shapeDistance(region, p, b.size);
-      return d < 0
-        ? []
-        : [{ b, p, w: Math.max(falloffWeight(Math.min(d, region.radius), region.radius, falloff), 1e-3) }];
-    });
+      const pad = isPoint ? Math.max(1.0, b.size + 0.6) : b.size;
+      const c = pointInSpatialLocus(p, locus, 3, pad);
+      if (c.inside) {
+        out.push({ b, p, w: Math.max(c.falloff, 0.1) });
+      }
+    }
+    return out;
+  };
 
-  const probe = (
-    from: Vec3,
-    to: Vec3,
-    radius: number,
-    sourceId?: string,
-    ignore: readonly string[] = [],
-  ): Hit | null => {
-    const d: Vec3 = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
-    if (len(d) < 1e-12) return null;
-    world.syncQueries();
-    const hit = world.engine.castShape(
-      { x: from[0], y: from[1], z: from[2] },
-      IDENTITY,
-      { x: d[0], y: d[1], z: d[2] },
-      new RAPIER.Ball(Math.max(0.02, radius)),
-      0,
-      1,
-      true,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      (collider) => {
-        if (world.isProjectile(collider)) return false;
-        const body = world.bodyOf(collider);
-        if (!body) return true; // ground plane
-        const bid = String(body.id);
-        return bid !== sourceId && !ignore.includes(bid);
-      },
-    );
-    if (!hit) return null;
-    const body = world.bodyOf(hit.collider);
+  const getEntities = (): SpatialEntitySnapshot[] => world.live().map(toSnapshot);
+
+  const getEntity = (id: string): SpatialEntitySnapshot | null => {
+    const b = liveBodyById(id);
+    return b ? toSnapshot(b) : null;
+  };
+
+  const getCasterEntity = (): SpatialEntitySnapshot | null => null;
+
+  const getBounds = (): { min: Vec3; max: Vec3 } => ({
+    min: [-60, -60, 0],
+    max: [60, 60, 40],
+  });
+
+  const raycast = (
+    origin: Vec3,
+    dir: Vec3,
+    maxRange: number,
+    ignoreEntityId?: string,
+  ): SpatialRaycastResult => {
+    const d3 = norm(dir, [1, 0, 0]);
+    const range = Math.max(0, maxRange);
+    if (!(range > 0)) {
+      return { hit: false, pos: [origin[0], origin[1], origin[2]], normal: scale(d3, -1), dist: 0 };
+    }
+    const ignoreNum = parseId(ignoreEntityId);
+    const hit = world.raycast(origin, d3, range, ignoreNum !== undefined ? { ignoreIds: [ignoreNum] } : undefined);
+    if (!hit) {
+      return {
+        hit: false,
+        pos: addScaled(origin, d3, range),
+        normal: scale(d3, -1),
+        dist: range,
+      };
+    }
+    const surfaceTag =
+      hit.kind === 'ground'
+        ? 'ground'
+        : hit.kind === 'barrier'
+          ? 'barrier'
+          : hit.id !== undefined
+            ? world.bodyById(hit.id)?.mat
+            : undefined;
     return {
-      point: [hit.witness1.x, hit.witness1.y, hit.witness1.z],
-      normal: [hit.normal1.x, hit.normal1.y, hit.normal1.z],
-      t: hit.time_of_impact,
-      ...(body ? { kind: 'body' as const, id: String(body.id) } : { kind: 'surface' as const }),
+      hit: true,
+      pos: [hit.point[0], hit.point[1], hit.point[2]],
+      normal: norm(hit.normal, scale(d3, -1)),
+      dist: hit.t,
+      ...(hit.kind === 'body' && hit.id !== undefined ? { entityId: String(hit.id) } : {}),
+      ...(surfaceTag !== undefined ? { surfaceTag } : {}),
     };
   };
 
-  const locate = (
-    center: Vec3,
-    radius: number,
-    ignore: readonly string[] = [],
-  ): Vec3 | null => {
-    let best: { d: number; p: Vec3 } | null = null;
-    for (const b of world.live()) {
-      const bid = String(b.id);
-      if (ignore.includes(bid)) continue;
-      const p = world.pos(b);
-      const d = Math.hypot(p[0] - center[0], p[1] - center[1], p[2] - center[2]);
-      if (d <= radius + b.size && (!best || d < best.d)) {
-        best = { d, p };
+  const projectToSurface = (pos: Vec3, maxDrop: number): { pos: Vec3; normal: Vec3; tag?: string } => {
+    const drop = Math.max(0, maxDrop);
+    const hit = world.raycast(pos, [0, 0, -1], drop);
+    if (hit) {
+      const tag =
+        hit.kind === 'ground'
+          ? 'ground'
+          : hit.kind === 'barrier'
+            ? 'barrier'
+            : world.bodyById(hit.id ?? -1)?.mat ?? 'body';
+      return { pos: [hit.point[0], hit.point[1], hit.point[2]], normal: norm(hit.normal, UP), tag };
+    }
+    const nz = Math.max(0, pos[2] - drop);
+    return { pos: [pos[0], pos[1], nz], normal: UP, tag: nz <= 1e-4 ? 'ground' : 'air' };
+  };
+
+  const querySubstance = (
+    locus: SpatialLocusData,
+    measure: string,
+  ): { concentration: number; hitPos: Vec3; entityId?: string } => {
+    const wm = toWorldMeasure(measure);
+    let concentration = 0;
+    let hitPos: Vec3 = [locus.pos[0], locus.pos[1], locus.pos[2]];
+    let hitEntityId: string | undefined;
+
+    for (const { b, p } of bodiesInLocus(locus)) {
+      if (b.cloaked) continue;
+      let val = 0;
+      switch (wm) {
+        case 'wood':
+        case 'stone':
+        case 'metal':
+        case 'ice':
+          val = b.mat === wm ? b.rb.mass() : 0;
+          break;
+        case 'gunpowder':
+          val = b.mat === 'explosive' ? b.rb.mass() : 0;
+          break;
+        case 'heat':
+        case 'lava':
+          val = Math.max(0, b.temp - 20) + b.burning;
+          break;
+        case 'frost':
+          val = b.frost + Math.max(0, -b.temp);
+          break;
+        case 'water':
+          val = b.wet;
+          break;
+        case 'oil':
+          val = b.oiled;
+          break;
+        case 'electricity':
+          val = b.charge;
+          break;
+        case 'acid':
+          val = b.acidCoat;
+          break;
+        case 'kinetic': {
+          const v = world.vel(b);
+          val = 0.5 * b.rb.mass() * (v[0] ** 2 + v[1] ** 2 + v[2] ** 2);
+          break;
+        }
+        case 'cohesion':
+          val = Math.max(0, b.maxIntegrity - b.integrity);
+          break;
+        case 'damage':
+          val = b.integrity;
+          break;
+        case 'mana':
+          val = b.barrierHp;
+          break;
+        default:
+          val = b.imbued === wm ? b.imbuePower : 0;
+          break;
+      }
+      if (val > 0) {
+        concentration += val;
+        if (hitEntityId === undefined) {
+          hitEntityId = String(b.id);
+          hitPos = p;
+        }
       }
     }
-    return best?.p ?? null;
+
+    return {
+      concentration,
+      hitPos,
+      ...(hitEntityId !== undefined ? { entityId: hitEntityId } : {}),
+    };
   };
 
-  const applyImpulse = (
-    ts: ReadonlyArray<{ b: Body; p: Vec3; w: number }>,
-    amount: number,
-    scaleJ: number,
-    signed: number,
-    region: SpatialRegion,
-    locus: SpatialLocusData,
-    dirMode: number,
-  ): { absorbed: number; hits: SpatialLocusData[] } => {
-    const shares = distribute(amount, ts.map((t) => t.w));
-    const hits: SpatialLocusData[] = [];
-    ts.forEach(({ b, p }, i) => {
-      if (!b.alive) return;
-      const dir = resolveImpulseDir(region, p, dirMode, UP);
-      const m = b.rb.mass();
-      const v = world.vel(b);
-      const along = v[0] * dir[0] + v[1] * dir[1] + v[2] * dir[2];
-      const q = along * Math.abs(along) + (signed * 2 * shares[i]! * scaleJ) / Math.max(0.1, m);
-      const j = m * (Math.sign(q) * Math.sqrt(Math.abs(q)) - along);
-      b.rb.applyImpulse({ x: dir[0] * j, y: dir[1] * j, z: dir[2] * j }, true);
-      hits.push(locusAt(p, b.id, locus.forward));
-    });
-    return { absorbed: amount, hits };
-  };
-
-  const deliverMeasure: SpatialWorldDriver['deliverMeasure'] = (
+  const applyManifest: SpatialWorldDriver['applyManifest'] = (
+    locus,
     measure,
     amount,
-    sign,
-    region,
-    locus,
-    dirMode,
+    _isStream,
+    _dt,
   ) => {
-    if (!(amount > 0)) return { absorbed: 0 };
-    const signed = sign < 0 ? -1 : 1;
-
-    // Spawn real Rapier crate or ball
-    if (
-      (measure === 'solid' ||
-        measure === 'granular' ||
-        measure === 'shield' ||
-        measure === 'creature') &&
-      signed > 0
-    ) {
-      if (amount < 15 || world.live().length >= MAX_LIVE_BODIES) return { absorbed: 0 };
-      const z = Math.max(0.35, region.center[2]);
-      const spawnPos: Vec3 = [region.center[0], region.center[1], z];
-      const spawned =
-        measure === 'creature'
-          ? world.addBall(spawnPos, 0.28)
-          : world.addBox(spawnPos, 0.24);
-      if (measure === 'creature') {
-        spawned.rb.setLinvel(
-          { x: locus.forward[0] * 5, y: locus.forward[1] * 5, z: 2.5 },
-          true,
-        );
-      }
-      return { absorbed: amount, hits: [locusAt(spawnPos, spawned.id, locus.forward)] };
+    if (!(amount > 0) || !Number.isFinite(amount) || !RAPIER_NATIVE_MEASURES.has(measure)) {
+      return { absorbed: 0, hitPos: [locus.pos[0], locus.pos[1], locus.pos[2]] };
     }
 
-    if (measure === 'kinetic' || measure === 'electricity') {
-      const ts = inRegion(region, region.falloff);
-      if (ts.length === 0) return { absorbed: 0 };
-      const res = applyImpulse(ts, amount, KINETIC_J_SCALE, signed, region, locus, dirMode);
-      if (measure === 'electricity') {
-        const boxes = ts.filter((t) => t.b.alive && t.b.shape === 'box');
-        const dmgShares = distribute(amount * 0.4, boxes.map((t) => t.w));
-        boxes.forEach(({ b }, i) => {
-          if (b.alive) world.damage(b, dmgShares[i]! * DAMAGE_J_SCALE);
-        });
-      }
-      return res;
-    }
+    const r = Math.max(0.5, locusEffectiveRadius(locus, 1.3));
 
-    if (measure === 'cohesion' || measure === 'healing' || measure === 'vitality') {
-      const boxes = inRegion(region, region.falloff, true);
-      if (boxes.length === 0) return { absorbed: 0 };
-      const repairing =
-        measure === 'healing' || measure === 'vitality' || (measure === 'cohesion' && signed > 0);
-      const shares = distribute(amount, boxes.map((t) => t.w));
-      const hits: SpatialLocusData[] = [];
+    if (measure === 'mana') {
       let absorbed = 0;
-      boxes.forEach(({ b, p }, i) => {
-        if (!b.alive) return;
-        const s = shares[i]!;
-        if (repairing) {
-          const full = INTEGRITY_PER_M3 * (2 * b.size) ** 3;
-          const room = Math.max(0, full - b.integrity);
-          const mend = Math.min(room, s * DAMAGE_J_SCALE);
-          b.integrity += mend;
-          absorbed += mend / DAMAGE_J_SCALE;
-        } else {
-          world.damage(b, s * DAMAGE_J_SCALE);
-          absorbed += s;
-        }
-        hits.push(b.alive ? locusOf(b, locus.forward) : locusAt(p, b.id, locus.forward));
-      });
-      return { absorbed: Math.min(amount, absorbed), hits };
-    }
+      let hitPos: Vec3 = [locus.pos[0], locus.pos[1], locus.pos[2]];
+      let hitEntityId: string | undefined;
 
-    if (
-      measure === 'heat' ||
-      measure === 'lava' ||
-      measure === 'acid' ||
-      measure === 'poison' ||
-      measure === 'curse' ||
-      measure === 'corruption' ||
-      measure === 'radiance' ||
-      measure === 'mana'
-    ) {
-      const ts = inRegion(region, region.falloff);
-      if (ts.length === 0) return { absorbed: 0 };
-      const shares = distribute(amount, ts.map((t) => t.w));
-      const hits: SpatialLocusData[] = [];
-      const dmgMult =
-        measure === 'acid' || measure === 'lava'
-          ? DAMAGE_J_SCALE * 1.15
-          : measure === 'heat'
-            ? DAMAGE_J_SCALE * 0.85
-            : DAMAGE_J_SCALE * 0.55;
-      ts.forEach(({ b, p }, i) => {
-        if (!b.alive) return;
-        const s = shares[i]!;
-        if (b.shape === 'box') {
-          world.damage(b, s * dmgMult);
-        }
-        if (b.alive && (measure === 'heat' || measure === 'lava' || measure === 'mana')) {
-          const dir = resolveImpulseDir(region, p, dirMode, UP);
-          const m = b.rb.mass();
-          const j = Math.sqrt(Math.max(0, 2 * s * KINETIC_J_SCALE * 0.35 * m));
-          b.rb.applyImpulse({ x: dir[0] * j, y: dir[1] * j, z: Math.abs(dir[2]) * j + j * 0.25 }, true);
-        }
-        hits.push(b.alive ? locusOf(b, locus.forward) : locusAt(p, b.id, locus.forward));
-      });
-      return { absorbed: amount, hits };
-    }
-
-    if (measure === 'frost' || measure === 'slime') {
-      const ts = inRegion(region, region.falloff);
-      if (ts.length === 0) return { absorbed: 0 };
-      const hits: SpatialLocusData[] = [];
-      for (const { b, p } of ts) {
-        if (!b.alive) continue;
-        const v = b.rb.linvel();
-        b.rb.setLinvel({ x: v.x * 0.4, y: v.y * 0.4, z: v.z * 0.4 }, true);
-        hits.push(locusAt(p, b.id, locus.forward));
-      }
-      return { absorbed: amount, hits };
-    }
-
-    if (measure === 'liquid' || measure === 'oil' || measure === 'blood' || measure === 'alcohol') {
-      const ts = inRegion(region, region.falloff);
-      if (ts.length === 0) return { absorbed: 0 };
-      return applyImpulse(ts, amount, KINETIC_J_SCALE * 0.25, 1, region, locus, dirMode);
-    }
-
-    if (measure === 'teleport' || measure === 'transmute') {
-      const ts = inRegion(region, region.falloff);
-      if (ts.length === 0) return { absorbed: 0 };
-      const hits: SpatialLocusData[] = [];
-      for (const { b, p } of ts) {
-        if (!b.alive) continue;
-        const dest: Vec3 = [
-          p[0] + locus.forward[0] * 2.5,
-          p[1] + locus.forward[1] * 2.5,
-          Math.max(b.size + 0.2, p[2] + 1.5),
-        ];
-        b.rb.setTranslation({ x: dest[0], y: dest[1], z: dest[2] }, true);
-        hits.push(locusAt(dest, b.id, locus.forward));
-      }
-      return { absorbed: amount, hits };
-    }
-
-    return { absorbed: 0 };
-  };
-
-  const applyModulate: SpatialWorldDriver['applyModulate'] = (
-    kind,
-    _measure,
-    strength,
-    region,
-  ) => {
-    const k = Math.round(kind);
-    if (k === MOD_KIND.GRAVITY) {
-      const handle = world.addZone({ ...region, center: [...region.center] }, 1 + strength);
-      gravityZoneIds.add(handle);
-      return { handle, costScale: spatialCostScale(region, 3) };
-    }
-    if (k === MOD_KIND.FRICTION || k === MOD_KIND.HASTE || k === MOD_KIND.SHIELD) {
-      const handle = nextAuxZoneId++;
-      dampZones.set(handle, {
-        region: { ...region, center: [...region.center] },
-        strength: k === MOD_KIND.SHIELD ? 2.0 : k === MOD_KIND.HASTE ? -strength : Math.abs(strength),
-      });
-      return { handle, costScale: spatialCostScale(region, 3) };
-    }
-    return null;
-  };
-
-  const moveModulate: NonNullable<SpatialWorldDriver['moveModulate']> = (handle, locus) => {
-    if (gravityZoneIds.has(handle)) {
-      world.moveZone(handle, locus.pos);
-    }
-    const dz = dampZones.get(handle);
-    if (dz) dz.region = { ...dz.region, center: [...locus.pos] };
-  };
-
-  const revokeModulate: SpatialWorldDriver['revokeModulate'] = (handle) => {
-    if (gravityZoneIds.delete(handle)) {
-      world.removeZone(handle);
-    }
-    dampZones.delete(handle);
-  };
-
-  const senseCondition: SpatialWorldDriver['senseCondition'] = (
-    kind,
-    radius,
-    threshold,
-    locus,
-  ) => {
-    const k = Math.round(kind);
-    const live = world.live();
-    const candidates: Body[] = [];
-    if (locus.entityId !== undefined) {
-      const exact = live.find((b) => String(b.id) === locus.entityId);
-      if (exact) candidates.push(exact);
-    }
-    if (candidates.length === 0) {
-      for (const b of live) {
-        const p = world.pos(b);
-        if (Math.hypot(p[0] - locus.pos[0], p[1] - locus.pos[1], p[2] - locus.pos[2]) <= radius + b.size) {
-          candidates.push(b);
-        }
-      }
-    }
-
-    let intensity = 0;
-    const hits: SpatialLocusData[] = [];
-    for (const b of candidates) {
-      if (!b.alive) continue;
-      let score = 0;
-      if (k === SENSOR_KIND.PROXIMITY) score = 1;
-      else if (k === SENSOR_KIND.LOW_HP && b.shape === 'box') {
-        const full = INTEGRITY_PER_M3 * (2 * b.size) ** 3;
-        score = b.integrity < full * 0.65 ? 100 : 0;
-      } else {
-        const v = world.vel(b);
-        score = 0.5 * b.rb.mass() * (v[0] ** 2 + v[1] ** 2 + v[2] ** 2);
-      }
-      if (score > 0) {
-        intensity += score;
-        hits.push(locusOf(b, locus.forward));
-      }
-    }
-    const effThresh = k === SENSOR_KIND.PROXIMITY ? Math.min(threshold, 1) : Math.max(1, threshold);
-    return { triggered: intensity >= effThresh, intensity, hits };
-  };
-
-  // ---- Native Rapier 3D Rigid-Body Projectile Hooks ----
-
-  const spawnNativeProjectile = (opts: NativeProjectileOptions): number => {
-    const p = world.launch(
-      opts.pos,
-      opts.vel,
-      Math.max(0.04, opts.radius),
-      opts.gravityScale,
-      opts.restitution,
-      opts.damping,
-    );
-    flights.set(p.id, {
-      pierceLeft: opts.pierce,
-      bounceLeft: opts.bounce,
-      homing: opts.homing,
-      pathMode: opts.pathMode,
-      age: 0,
-      origin: [...opts.pos],
-      baseDir: norm(opts.forward, [1, 0, 0]),
-      speed: Math.max(1, len(opts.vel)),
-      home: [...opts.home],
-      normal: norm(opts.normal, UP),
-      lastForward: norm(opts.forward, [1, 0, 0]),
-      ignore: [...(opts.ignore ?? [])],
-      stopped: false,
-      rng: new Rng((p.id * 0x9e3779b1) >>> 0),
-    });
-    return p.id;
-  };
-
-  const stepNativeProjectiles = (dt: number): void => {
-    if (!(dt > 0)) return;
-    for (const [id, f] of flights) {
-      if (f.stopped) continue;
-      const p = world.projectiles.get(id);
-      if (!p) continue;
-      const t = p.rb.translation();
-      const pos: Vec3 = [t.x, t.y, t.z];
-      const lv = p.rb.linvel();
-      let vel: Vec3 = [lv.x, lv.y, lv.z];
-      f.age += dt;
-
-      if (f.homing > 0) {
-        const target = locate(pos, 15, f.ignore);
-        if (target) {
-          const cur = norm(vel, f.lastForward);
-          const level = norm(rejectFrom(UP, cur), perpendicular(cur));
-          vel = turnToward(vel, pos, target, f.homing, dt, level);
+      for (const bar of world.barriers.values()) {
+        if (absorbed >= amount) break;
+        if (!bar.alive || bar.hp >= bar.maxHp) continue;
+        if (pointInSpatialLocus(bar.center, locus, 3, bar.radius).inside) {
+          const addHp = Math.min(bar.maxHp - bar.hp, amount - absorbed);
+          bar.hp += addHp;
+          absorbed += addHp;
+          hitPos = [bar.center[0], bar.center[1], bar.center[2]];
         }
       }
 
-      if (f.pathMode === PATH_MODE.BOOMERANG) {
-        const cur = norm(vel, f.lastForward);
-        const level = norm(rejectFrom(UP, cur), perpendicular(cur));
-        vel = turnToward(vel, pos, f.home, 4.0, dt, level);
-      } else if (f.pathMode === PATH_MODE.SPIRAL) {
-        const side = norm(cross(f.baseDir, UP), [0, 1, 0]);
-        const upAxis = norm(cross(side, f.baseDir), UP);
-        const w = 2 * Math.PI * 2.0;
-        const amp = Math.max(2.0, f.speed * 0.3);
-        const swirl = addScaled(scale(side, Math.cos(w * f.age) * amp), upAxis, Math.sin(w * f.age) * amp);
-        vel = addScaled(scale(f.baseDir, f.speed), swirl, 1);
-      } else if (f.pathMode === PATH_MODE.ORBIT) {
-        const orbitR = Math.max(1.8, Math.min(4.0, f.speed * 0.14));
-        const r = sub(pos, f.origin);
-        const out = norm([r[0], r[1], 0], [1, 0, 0]);
-        const tangent: Vec3 = [-out[1], out[0], 0];
-        const pull = (orbitR - Math.hypot(r[0], r[1])) * 4.5;
-        vel = [
-          tangent[0] * Math.max(4, f.speed * 0.65) + out[0] * pull,
-          tangent[1] * Math.max(4, f.speed * 0.65) + out[1] * pull,
-          vel[2] * 0.5,
-        ];
-      } else if (f.pathMode === PATH_MODE.PING_PONG) {
-        const w = 2 * Math.PI * 1.15;
-        vel = [f.baseDir[0] * f.speed * Math.cos(w * f.age), f.baseDir[1] * f.speed * Math.cos(w * f.age), vel[2] * 0.2];
-      } else if (f.pathMode === PATH_MODE.CHAOTIC && len(vel) > 1e-6) {
-        vel = rotate(vel, UP, (f.rng.next() * 2 - 1) * 7.0 * dt);
-      }
-
-      p.rb.setLinvel({ x: vel[0], y: vel[1], z: vel[2] }, true);
-      if (len(vel) > 1e-9) f.lastForward = norm(vel, f.lastForward);
-    }
-  };
-
-  const getNativeProjectileState = (handle: number): NativeProjectileState | null => {
-    const p = world.projectiles.get(handle);
-    const f = flights.get(handle);
-    if (!p || !f) return null;
-    const t = p.rb.translation();
-    const pos: Vec3 = [t.x, t.y, t.z];
-    const lv = p.rb.linvel();
-    const vel: Vec3 = [lv.x, lv.y, lv.z];
-    if (len(vel) > 1e-9) f.lastForward = norm(vel, f.lastForward);
-
-    const contacts: NativeProjectileContact[] = [];
-    for (const c of p.contacts.splice(0)) {
-      const entityId = c.id !== undefined ? String(c.id) : undefined;
-      contacts.push({
-        point: [...c.point],
-        normal: [...c.normal],
-        kind: c.kind === 'body' ? 'body' : 'surface',
-        ...(entityId !== undefined ? { entityId } : {}),
-      });
-      if (c.kind === 'body' && f.pierceLeft >= 1) {
-        f.pierceLeft--;
-        if (entityId !== undefined) f.ignore.push(entityId);
-      } else if (c.kind !== 'body' && f.bounceLeft >= 1) {
-        f.bounceLeft--;
-      } else {
-        f.stopped = true;
-        break;
-      }
-    }
-
-    return {
-      pos,
-      vel: f.stopped ? [0, 0, 0] : vel,
-      forward: f.lastForward,
-      normal: f.normal,
-      contacts,
-      stopped: f.stopped,
-    };
-  };
-
-  const removeNativeProjectile = (handle: number): void => {
-    flights.delete(handle);
-    world.release(handle);
-  };
-
-  const step = (dt: number): void => {
-    if (dt > 0 && dampZones.size > 0) {
-      for (const z of dampZones.values()) {
-        for (const b of world.live()) {
-          if (!b.alive) continue;
-          if (shapeDistance(z.region, world.pos(b), b.size) >= 0) {
-            const v = b.rb.linvel();
-            const damp = clamp(Math.exp(-z.strength * 2.5 * dt), 0.25, 1.4);
-            b.rb.setLinvel({ x: v.x * damp, y: v.y * damp, z: v.z * damp }, true);
+      const rem = Math.max(0, amount - absorbed);
+      if (rem > 0) {
+        const res = world.applyMeasure('damage', rem * 0.4, locus.pos, r, { locus });
+        if (res.absorbed > 0) {
+          absorbed += Math.min(rem, res.absorbed / 0.4);
+          if (res.hits[0]) {
+            hitEntityId = String(res.hits[0].id);
+            hitPos = world.pos(res.hits[0]);
           }
         }
       }
+
+      return {
+        absorbed: clamp(absorbed, 0, amount),
+        hitPos,
+        ...(hitEntityId !== undefined ? { hitEntityId } : {}),
+        reactions: 0,
+      };
     }
-    world.step(dt);
+
+    if (measure === 'slime') {
+      const targets = bodiesInLocus(locus).filter(({ b }) => !b.anchored && len(world.vel(b)) > 0.05);
+      if (targets.length === 0) {
+        return { absorbed: 0, hitPos: [locus.pos[0], locus.pos[1], locus.pos[2]], reactions: 0 };
+      }
+      const shares = distribute(amount, targets.map((t) => t.w));
+      let absorbed = 0;
+      let hitEntityId: string | undefined;
+      let hitPos: Vec3 = [locus.pos[0], locus.pos[1], locus.pos[2]];
+
+      targets.forEach(({ b, p }, idx) => {
+        if (!b.alive) return;
+        const s = shares[idx]!;
+        const v = world.vel(b);
+        const m = Math.max(0.1, b.rb.mass());
+        const ke0 = 0.5 * m * (v[0] ** 2 + v[1] ** 2 + v[2] ** 2);
+        const maxDrainJ = s * 48;
+        const ke1 = Math.max(0, ke0 - maxDrainJ);
+        const factor = ke0 > 1e-9 ? Math.sqrt(ke1 / ke0) : 0;
+        b.rb.setLinvel({ x: v[0] * factor, y: v[1] * factor, z: v[2] * factor }, true);
+        const used = Math.min(s, (ke0 - ke1) / 48);
+        if (used > 0) {
+          absorbed += used;
+          if (hitEntityId === undefined) {
+            hitEntityId = String(b.id);
+            hitPos = p;
+          }
+        }
+      });
+
+      return {
+        absorbed: clamp(absorbed, 0, amount),
+        hitPos,
+        ...(hitEntityId !== undefined ? { hitEntityId } : {}),
+        reactions: 0,
+      };
+    }
+
+    const isPoint = !locus.shape || locus.shape.kind === 'point';
+    const targetId =
+      isPoint && !SPAWN_MEASURES.has(measure) ? parseId(locus.entityId) : undefined;
+    const worldMeasure = toWorldMeasure(measure);
+    const res = world.applyMeasure(worldMeasure, amount, locus.pos, r, {
+      locus,
+      dir: locus.forward,
+      ...(targetId !== undefined ? { targetId } : {}),
+    });
+    const first = res.hits[0];
+    return {
+      absorbed: clamp(res.absorbed, 0, amount),
+      hitPos: first ? world.pos(first) : [locus.pos[0], locus.pos[1], locus.pos[2]],
+      ...(first ? { hitEntityId: String(first.id) } : {}),
+      reactions: res.reactions.length,
+    };
+  };
+
+  const applyTransmute: SpatialWorldDriver['applyTransmute'] = (locus, targetMeasure, amount) => {
+    const mat = toTransmuteMaterial(targetMeasure);
+    if (!mat || !(amount > 0) || !Number.isFinite(amount)) {
+      return { absorbed: 0, converted: 0, hitPos: [locus.pos[0], locus.pos[1], locus.pos[2]] };
+    }
+    const candidates = bodiesInLocus(locus).filter(({ b }) => b.mat !== mat);
+    if (candidates.length === 0) {
+      return { absorbed: 0, converted: 0, hitPos: [locus.pos[0], locus.pos[1], locus.pos[2]] };
+    }
+    let rem = amount;
+    let absorbed = 0;
+    let converted = 0;
+    let hitPos: Vec3 = [locus.pos[0], locus.pos[1], locus.pos[2]];
+
+    for (const { b, p } of candidates) {
+      if (rem < 10 || !b.alive) break;
+      const res = world.transmute(p, b.size + 0.05, mat, rem);
+      if (res.absorbed > 0) {
+        absorbed += res.absorbed;
+        rem -= res.absorbed;
+        converted += res.hits.length;
+        hitPos = p;
+      }
+    }
+    return { absorbed: clamp(absorbed, 0, amount), converted, hitPos };
+  };
+
+  const applyExcavate: SpatialWorldDriver['applyExcavate'] = (locus, _measure, amount, hardness) => {
+    if (!(amount > 0) || !Number.isFinite(amount)) {
+      return { absorbed: 0, carved: 0, hitPos: [locus.pos[0], locus.pos[1], locus.pos[2]] };
+    }
+    const effFactor = clamp(hardness / 2, 0.25, 3.0);
+    const r = Math.max(0.6, locusEffectiveRadius(locus, 1.5));
+    const res = world.applyMeasure('damage', amount * effFactor, locus.pos, r, { locus });
+    return {
+      absorbed: clamp(res.absorbed / effFactor, 0, amount),
+      carved: res.destroyedIds.length,
+      hitPos: res.hits[0] ? world.pos(res.hits[0]) : [locus.pos[0], locus.pos[1], locus.pos[2]],
+    };
+  };
+
+  const applyDispel: SpatialWorldDriver['applyDispel'] = (locus, _measure, amount, strength) => {
+    if (!(amount > 0) || !Number.isFinite(amount)) {
+      return { absorbed: 0, dispelled: 0, hitPos: [locus.pos[0], locus.pos[1], locus.pos[2]] };
+    }
+    const boost = clamp(strength / 10, 0.25, 3.0);
+    let rem = amount * boost;
+    let rawAbsorbed = 0;
+    let dispelled = 0;
+    let hitPos: Vec3 = [locus.pos[0], locus.pos[1], locus.pos[2]];
+
+    for (const [id, f] of [...world.fields.entries()]) {
+      if (rem < 5) break;
+      if (pointInSpatialLocus(f.center, locus, 3, f.radius).inside) {
+        world.removeField(id);
+        fieldKinds.delete(id);
+        const spent = Math.min(rem, 15);
+        rem -= spent;
+        rawAbsorbed += spent;
+        dispelled++;
+        hitPos = [f.center[0], f.center[1], f.center[2]];
+      }
+    }
+    for (const [id, bar] of [...world.barriers.entries()]) {
+      if (rem < 5) break;
+      if (pointInSpatialLocus(bar.center, locus, 3, bar.radius).inside) {
+        world.removeBarrier(id);
+        const spent = Math.min(rem, 15);
+        rem -= spent;
+        rawAbsorbed += spent;
+        dispelled++;
+        hitPos = [bar.center[0], bar.center[1], bar.center[2]];
+      }
+    }
+    for (const [id, t] of [...world.tethers.entries()]) {
+      if (rem < 5) break;
+      const a = world.bodyById(t.aId);
+      if (a && pointInSpatialLocus(world.pos(a), locus, 3, a.size).inside) {
+        world.removeTether(id);
+        tetherMeta.delete(id);
+        const spent = Math.min(rem, 12);
+        rem -= spent;
+        rawAbsorbed += spent;
+        dispelled++;
+        hitPos = world.pos(a);
+      }
+    }
+    for (const { b, p } of bodiesInLocus(locus)) {
+      if (rem <= 0) break;
+      const dirt = b.burning + b.frost + b.oiled + b.charge + b.acidCoat + b.imbuePower;
+      if (dirt <= 0) continue;
+      const ratio = clamp((rem * 3) / dirt, 0, 1);
+      b.burning *= 1 - ratio;
+      b.frost *= 1 - ratio;
+      b.oiled *= 1 - ratio;
+      b.charge *= 1 - ratio;
+      b.acidCoat *= 1 - ratio;
+      b.imbuePower *= 1 - ratio;
+      if (b.imbuePower < 1) b.imbued = null;
+      const spent = Math.min(rem, (dirt * ratio) / 3);
+      rem -= spent;
+      rawAbsorbed += spent;
+      dispelled++;
+      hitPos = p;
+    }
+
+    return { absorbed: clamp(rawAbsorbed / boost, 0, amount), dispelled, hitPos };
+  };
+
+  const applyImbue: SpatialWorldDriver['applyImbue'] = (locus, reagent, amount, _duration) => {
+    if (!(amount > 0) || !RAPIER_NATIVE_MEASURES.has(reagent)) {
+      return { absorbed: 0, count: 0, hitPos: [locus.pos[0], locus.pos[1], locus.pos[2]] };
+    }
+    const targets = bodiesInLocus(locus);
+    if (targets.length === 0) {
+      return { absorbed: 0, count: 0, hitPos: [locus.pos[0], locus.pos[1], locus.pos[2]] };
+    }
+    const wm = toWorldMeasure(reagent);
+    const share = amount / targets.length;
+    let absorbed = 0;
+    let count = 0;
+    let hitEntityId: string | undefined;
+    let hitPos: Vec3 = [locus.pos[0], locus.pos[1], locus.pos[2]];
+
+    for (const { b, p } of targets) {
+      const base = b.imbued === wm ? b.imbuePower : 0;
+      const room = Math.max(0, 100 - base);
+      const gain = Math.min(room, share * 2);
+      if (gain > 0) {
+        b.imbued = wm;
+        b.imbuePower = clamp(base + gain, 0, 100);
+        absorbed += gain / 2;
+        count++;
+        if (hitEntityId === undefined) {
+          hitEntityId = String(b.id);
+          hitPos = p;
+        }
+      }
+    }
+    return {
+      absorbed: clamp(absorbed, 0, amount),
+      count,
+      hitPos,
+      ...(hitEntityId !== undefined ? { hitEntityId } : {}),
+    };
+  };
+
+  const applyCatalyze: SpatialWorldDriver['applyCatalyze'] = (locus, _measure, amount, boost) => {
+    if (!(amount > 0) || !Number.isFinite(amount)) {
+      return { absorbed: 0, reactions: 0, hitPos: [locus.pos[0], locus.pos[1], locus.pos[2]] };
+    }
+    const bScale = clamp(boost / 2, 0.5, 2.5);
+    let rem = amount * bScale;
+    let rawAbsorbed = 0;
+    let reactions = 0;
+    let hitPos: Vec3 = [locus.pos[0], locus.pos[1], locus.pos[2]];
+
+    for (const { b, p } of bodiesInLocus(locus)) {
+      if (rem <= 0.5 || !b.alive) break;
+      const res = world.catalyze(p, b.size + 0.1, rem);
+      if (res.absorbed > 0) {
+        rawAbsorbed += res.absorbed;
+        rem -= res.absorbed;
+        reactions += res.reactions.length;
+        hitPos = p;
+      }
+    }
+    return { absorbed: clamp(rawAbsorbed / bScale, 0, amount), reactions, hitPos };
+  };
+
+  const applyDistill: SpatialWorldDriver['applyDistill'] = (locus, measure, amount, purity) => {
+    if (!(amount > 0) || !RAPIER_NATIVE_MEASURES.has(measure)) {
+      return { absorbed: 0, refined: 0, hitPos: [locus.pos[0], locus.pos[1], locus.pos[2]] };
+    }
+    const pScale = clamp(purity, 0.25, 5.0);
+    let rem = amount;
+    let absorbed = 0;
+    let refined = 0;
+    let hitPos: Vec3 = [locus.pos[0], locus.pos[1], locus.pos[2]];
+
+    for (const { b, p } of bodiesInLocus(locus)) {
+      if (rem <= 0.5) break;
+      const field =
+        measure === 'water'
+          ? 'wet'
+          : measure === 'oil'
+            ? 'oiled'
+            : measure === 'acid'
+              ? 'acidCoat'
+              : null;
+      if (!field) continue;
+      const cur = b[field];
+      if (cur <= 1 || cur >= 99.5) continue;
+      const gain = Math.min(100 - cur, rem * pScale);
+      if (gain > 0.1) {
+        b[field] = cur + gain;
+        const spent = Math.min(rem, gain / pScale);
+        rem -= spent;
+        absorbed += spent;
+        refined++;
+        hitPos = p;
+      }
+    }
+    return { absorbed: clamp(absorbed, 0, amount), refined, hitPos };
+  };
+
+  const applyAlloy: SpatialWorldDriver['applyAlloy'] = (locus, measure, amount, temper) => {
+    if (!(amount > 0) || !RAPIER_NATIVE_MEASURES.has(measure)) {
+      return { absorbed: 0, hardened: 0, hitPos: [locus.pos[0], locus.pos[1], locus.pos[2]] };
+    }
+    const mult = clamp(1 + temper * 0.25, 1.1, 2.5);
+    let rem = amount;
+    let absorbed = 0;
+    let hardened = 0;
+    let hitPos: Vec3 = [locus.pos[0], locus.pos[1], locus.pos[2]];
+
+    for (const { b, p } of bodiesInLocus(locus)) {
+      if (rem < 6 || !b.alive || b.mat === 'explosive') continue;
+      if (b.mat === 'stone' && (measure === 'metal' || measure === 'lava')) {
+        const res = world.transmute(p, b.size + 0.05, 'metal', rem);
+        if (res.absorbed > 0) {
+          rem -= res.absorbed;
+          absorbed += res.absorbed;
+          hardened += res.hits.length;
+          hitPos = p;
+          continue;
+        }
+      }
+      const vol = b.shape === 'box' ? (2 * b.size) ** 3 : (4 / 3) * Math.PI * b.size ** 3 * 2;
+      const capInt = INTEGRITY_PER_M3 * vol * MAT_INTEGRITY_MULT[b.mat] * mult;
+      const room = Math.max(0, capInt - b.integrity);
+      if (room > 10) {
+        const addInt = Math.min(room, rem * 40);
+        b.maxIntegrity = Math.max(b.maxIntegrity, capInt);
+        b.integrity += addInt;
+        const spent = Math.min(rem, addInt / 40);
+        rem -= spent;
+        absorbed += spent;
+        hardened++;
+        hitPos = p;
+      }
+    }
+    return { absorbed: clamp(absorbed, 0, amount), hardened, hitPos };
+  };
+
+  const applyTeleport: SpatialWorldDriver['applyTeleport'] = (
+    entityId,
+    origin,
+    targetPos,
+    maxRange,
+    amount,
+  ) => {
+    if (!(amount > 0) || !(maxRange > 0)) {
+      return { absorbed: 0, moved: false, newPos: [origin[0], origin[1], origin[2]] };
+    }
+    const subject =
+      (entityId !== undefined ? liveBodyById(entityId) : undefined) ??
+      world
+        .live()
+        .filter((b) => !b.cloaked && dist(world.pos(b), origin) <= 2.5 + b.size)
+        .sort((a, b) => dist(world.pos(a), origin) - dist(world.pos(b), origin))[0];
+
+    if (!subject) {
+      return { absorbed: 0, moved: false, newPos: [origin[0], origin[1], origin[2]] };
+    }
+    const curPos = world.pos(subject);
+    const d = dist(curPos, targetPos);
+    if (d > maxRange + 1e-6 || d < 1e-4) {
+      return { absorbed: 0, moved: false, newPos: curPos };
+    }
+    const res = world.teleportBody(subject.id, targetPos);
+    if (!res.moved || !res.to) {
+      return { absorbed: 0, moved: false, newPos: curPos };
+    }
+    return {
+      absorbed: Math.min(amount, Math.max(1, d * 2.5)),
+      moved: true,
+      newPos: [res.to[0], res.to[1], res.to[2]],
+    };
+  };
+
+  const applySwap: SpatialWorldDriver['applySwap'] = (
+    sourceEntityId,
+    targetEntityId,
+    maxRange,
+    amount,
+  ) => {
+    if (!(amount > 0) || !(maxRange > 0)) {
+      return { absorbed: 0, swapped: false, posA: [0, 0, 0], posB: [0, 0, 0] };
+    }
+    const live = world.live();
+    const a = (sourceEntityId !== undefined ? liveBodyById(sourceEntityId) : undefined) ?? live[0];
+    if (!a) {
+      return { absorbed: 0, swapped: false, posA: [0, 0, 0], posB: [0, 0, 0] };
+    }
+    const pa = world.pos(a);
+    const b =
+      (targetEntityId !== undefined ? liveBodyById(targetEntityId) : undefined) ??
+      live
+        .filter((x) => x.id !== a.id && dist(world.pos(x), pa) <= maxRange)
+        .sort((x, y) => dist(world.pos(x), pa) - dist(world.pos(y), pa))[0];
+
+    if (!b || a.id === b.id) {
+      return { absorbed: 0, swapped: false, posA: pa, posB: b ? world.pos(b) : pa };
+    }
+    const pb = world.pos(b);
+    const d = dist(pa, pb);
+    if (d > maxRange + 1e-6) {
+      return { absorbed: 0, swapped: false, posA: pa, posB: pb };
+    }
+    const res = world.swapBodies(a.id, b.id);
+    if (!res.swapped) {
+      return { absorbed: 0, swapped: false, posA: pa, posB: pb };
+    }
+    return {
+      absorbed: Math.min(amount, Math.max(2, d * 3.0)),
+      swapped: true,
+      posA: world.pos(a),
+      posB: world.pos(b),
+    };
+  };
+
+  const applyLaunch: SpatialWorldDriver['applyLaunch'] = (locus, _measure, amount, impulseScale) => {
+    if (!(amount > 0) || !(impulseScale > 0)) {
+      return { absorbed: 0, launched: false, hitPos: [locus.pos[0], locus.pos[1], locus.pos[2]] };
+    }
+    const targets = bodiesInLocus(locus).filter(({ b }) => !b.anchored);
+    if (targets.length === 0) {
+      return { absorbed: 0, launched: false, hitPos: [locus.pos[0], locus.pos[1], locus.pos[2]] };
+    }
+    const dir = norm(locus.forward, [1, 0, 0]);
+    const shares = distribute(amount, targets.map((t) => t.w));
+    let absorbed = 0;
+    let hitEntityId: string | undefined;
+    let hitPos: Vec3 = [locus.pos[0], locus.pos[1], locus.pos[2]];
+
+    targets.forEach(({ b, p }, idx) => {
+      if (!b.alive) return;
+      const s = shares[idx]!;
+      const m = Math.max(0.1, b.rb.mass());
+      const v = world.vel(b);
+      const along = dot(v, dir);
+      const energy = s * impulseScale * 10;
+      const q = along * Math.abs(along) + (2 * energy) / m;
+      const targetAlong = clamp(Math.sign(q) * Math.sqrt(Math.abs(q)), -45, 45);
+      const dv = targetAlong - along;
+      if (Math.abs(dv) > 1e-6) {
+        const j = m * dv;
+        b.rb.applyImpulse({ x: dir[0] * j, y: dir[1] * j, z: dir[2] * j }, true);
+        const dE = Math.abs(0.5 * m * (targetAlong * targetAlong - along * along));
+        absorbed += Math.min(s, dE / Math.max(1, impulseScale * 10));
+        if (hitEntityId === undefined) {
+          hitEntityId = String(b.id);
+          hitPos = p;
+        }
+      }
+    });
+
+    return {
+      absorbed: clamp(absorbed, 0, amount),
+      launched: absorbed > 0,
+      hitPos,
+      ...(hitEntityId !== undefined ? { hitEntityId } : {}),
+    };
+  };
+
+  const setBarrier: SpatialWorldDriver['setBarrier'] = (channelId, locus, measure, strength) => {
+    const owner = liveBodyById(locus.entityId);
+    world.setBarrier(channelId, {
+      center: owner ? world.pos(owner) : locus.pos,
+      radius: Math.max(0.5, locusEffectiveRadius(locus, 1.4)),
+      hp: Math.max(1, strength),
+      measure: toWorldMeasure(measure),
+      ...(owner ? { ownerId: owner.id } : {}),
+    });
+  };
+
+  const updateBarrier: SpatialWorldDriver['updateBarrier'] = (channelId, locus, strength) => {
+    const bar = world.barriers.get(channelId);
+    if (!bar || !bar.alive) return; // Never resurrect a shattered barrier.
+    if (bar.ownerId === undefined) {
+      bar.center = [locus.pos[0], locus.pos[1], locus.pos[2]];
+      bar.radius = Math.max(0.5, locusEffectiveRadius(locus, bar.radius));
+    }
+    if (strength > bar.maxHp) bar.maxHp = strength;
+    bar.hp = Math.min(bar.hp, bar.maxHp);
+  };
+
+  const removeBarrier = (channelId: number): void => {
+    world.removeBarrier(channelId);
+  };
+
+  const drainBrokenBarriers = (): number[] => world.drainBrokenBarriers();
+
+  const setField: SpatialWorldDriver['setField'] = (channelId, kind, locus, _measure, value) => {
+    fieldKinds.set(channelId, kind);
+    world.setField(channelId, {
+      kind,
+      center: locus.pos,
+      radius: Math.max(0.5, locusEffectiveRadius(locus, 2.4)),
+      strength: calibrateFieldStrength(kind, value, world.g),
+      forward: locus.forward,
+      axis: locus.normal,
+      locus,
+    });
+  };
+
+  const updateField: SpatialWorldDriver['updateField'] = (channelId, locus, value) => {
+    const kind = fieldKinds.get(channelId);
+    const existing = world.fields.get(channelId);
+    if (!kind || !existing) return;
+    existing.center = [locus.pos[0], locus.pos[1], locus.pos[2]];
+    existing.radius = Math.max(0.5, locusEffectiveRadius(locus, existing.radius));
+    existing.strength = calibrateFieldStrength(kind, value, world.g);
+    existing.forward = [locus.forward[0], locus.forward[1], locus.forward[2]];
+    existing.axis = [locus.normal[0], locus.normal[1], locus.normal[2]];
+    existing.locus = locus;
+  };
+
+  const removeField = (channelId: number): void => {
+    fieldKinds.delete(channelId);
+    world.removeField(channelId);
+  };
+
+  const setTether: SpatialWorldDriver['setTether'] = (
+    channelId,
+    fromPos,
+    toPos,
+    fromEntityId,
+    toEntityId,
+    _measure,
+    stiffness,
+    maxLength,
+  ) => {
+    const a =
+      liveBodyById(fromEntityId) ??
+      world
+        .live()
+        .filter((b) => dist(world.pos(b), fromPos) <= 2.0 + b.size)
+        .sort((x, y) => dist(world.pos(x), fromPos) - dist(world.pos(y), fromPos))[0];
+    if (!a) return;
+    const b =
+      liveBodyById(toEntityId) ??
+      world
+        .live()
+        .filter((x) => x.id !== a.id && dist(world.pos(x), toPos) <= 2.0 + x.size)
+        .sort((x, y) => dist(world.pos(x), toPos) - dist(world.pos(y), toPos))[0];
+
+    const posA = world.pos(a);
+    const posB: Vec3 = b ? world.pos(b) : toPos;
+    const restLen = clamp(dist(posA, posB) * 0.85, 0.25, Math.max(0.5, maxLength));
+    world.setTether(channelId, {
+      aId: a.id,
+      ...(b ? { bId: b.id } : { anchor: toPos }),
+      restLength: restLen,
+      stiffness: Math.max(0.5, stiffness * 8),
+      damping: Math.sqrt(Math.max(1, stiffness)) * 5,
+    });
+    tetherMeta.set(channelId, {
+      aId: a.id,
+      ...(b ? { bId: b.id } : { anchor: [toPos[0], toPos[1], toPos[2]] }),
+      maxLength: Math.max(0.5, maxLength),
+    });
+  };
+
+  const removeTether = (channelId: number): void => {
+    tetherMeta.delete(channelId);
+    world.removeTether(channelId);
+  };
+
+  const isTetherSnapped = (channelId: number): boolean => {
+    const meta = tetherMeta.get(channelId);
+    if (!meta || !world.tethers.has(channelId)) return true;
+    const a = world.bodyById(meta.aId);
+    if (!a) return true;
+    const b = meta.bId !== undefined ? world.bodyById(meta.bId) : undefined;
+    if (meta.bId !== undefined && !b) return true;
+    const posB: Vec3 | undefined = b ? world.pos(b) : meta.anchor;
+    if (!posB) return true;
+    if (dist(world.pos(a), posB) > meta.maxLength * 1.5) {
+      removeTether(channelId);
+      return true;
+    }
+    return false;
   };
 
   return {
@@ -583,19 +900,37 @@ export function createRapierDriver(world: RapierWorld): SpatialWorldDriver {
     dims: 3,
     gravity: [0, 0, -world.g],
     up: UP,
+    defaultNormal: DEFAULT_NORMAL,
     nativeMeasures: RAPIER_NATIVE_MEASURES,
-    nativeConcepts: ALL_SPATIAL_CONCEPTS,
-    step,
-    probe,
-    locate,
-    deliverMeasure,
-    applyModulate,
-    moveModulate,
-    revokeModulate,
-    senseCondition,
-    spawnNativeProjectile,
-    stepNativeProjectiles,
-    getNativeProjectileState,
-    removeNativeProjectile,
+    nativeConcepts: RAPIER_NATIVE_CONCEPTS,
+    step: (dt) => world.step(dt),
+    getEntities,
+    getEntity,
+    getCasterEntity,
+    getBounds,
+    raycast,
+    projectToSurface,
+    querySubstance,
+    applyManifest,
+    applyTransmute,
+    applyExcavate,
+    applyDispel,
+    applyImbue,
+    applyCatalyze,
+    applyDistill,
+    applyAlloy,
+    applyTeleport,
+    applySwap,
+    applyLaunch,
+    setBarrier,
+    updateBarrier,
+    removeBarrier,
+    drainBrokenBarriers,
+    setField,
+    updateField,
+    removeField,
+    setTether,
+    removeTether,
+    isTetherSnapped,
   };
 }

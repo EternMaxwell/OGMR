@@ -1,23 +1,24 @@
 # OGMR Abstract Interface Specification (v1.0)
 
-> Tier 2 — Language-Agnostic Object Model, Modular Authoring, JSON Interchange, and Callback Permissions
+> Tier 2 — Language-Agnostic Object Model, Abstract API, Authoring, JSON Interchange, and Callback Permissions
 
-This document defines OGMR's language-agnostic abstract interface: object lifetimes, modular graph composition, canonical JSON interchange, status precedence, and scoped callback permissions.
+This document defines OGMR's language-agnostic abstract interface: object ownership and lifetimes (§2), the complete abstract API and 10-callback contract (§3), modular graph composition and canonical JSON interchange (§4), status codes, scalar input domains, and scoped callback permissions (§5), and binding projection requirements (§6).
 
 See [runtime.md](runtime.md) for stepping semantics, [c-api.md](c-api.md) for the concrete native binary ABI projection, and [verification.md](verification.md) for Lean 4 theorem signatures and host TCB obligations.
 
 ## Table of Contents
 
-- [1. Object Relationships and Execution Flow](#1-object-relationships-and-execution-flow)
+- [1. Overview and Execution Flow](#1-overview-and-execution-flow)
 - [2. Object Model, Ownership, and Lifetimes](#2-object-model-ownership-and-lifetimes)
-- [3. Authoring, Nested Composition, and JSON Interchange](#3-authoring-nested-composition-and-json-interchange)
-- [4. Status Codes, Callback Permissions, and Safety](#4-status-codes-callback-permissions-and-safety)
-- [5. Abstract Interface Projection Requirements](#5-abstract-interface-projection-requirements)
-- [6. Formal Verification and Host TCB](#6-formal-verification-and-host-tcb)
+- [3. Abstract API Reference](#3-abstract-api-reference)
+- [4. Authoring, Composition, and JSON Interchange](#4-authoring-composition-and-json-interchange)
+- [5. Status Codes, Scalar Domains, and Callback Permissions](#5-status-codes-scalar-domains-and-callback-permissions)
+- [6. Abstract Interface Projection Requirements](#6-abstract-interface-projection-requirements)
+- [7. Formal Verification and Host TCB](#7-formal-verification-and-host-tcb)
 
 ---
 
-## 1. Object Relationships and Execution Flow
+## 1. Overview and Execution Flow
 
 OGMR partitions compiled rules, stateless callback dispatch, live execution state, and host world data into four layers:
 
@@ -67,15 +68,15 @@ graph = gB.Build()                                               // check status
 
 // 4. Build a stateless Adapter (all 5 required callbacks registered; 5 optional omitted)
 adpB = AdapterBuilder.Create(ctx)
-adpB.OnInStep(|world, chId, budget, inScope| { inScope.Supply(min(10.0, budget)); inScope.Close() })
-adpB.OnOutOpen(|world, chId, flowKind, openScope| { /* optional B_eff / outLocus / Close */ })
-adpB.OnOutPulse(|world, chId, concept, budget, outScope| { if outScope != none: outScope.Consume(budget) })
-adpB.OnOutStream(|world, chId, concept, budget, outScope| { if outScope != none: outScope.Consume(budget) })
-adpB.OnOutClose(|world, chId, reason| { /* revert reversible host effects */ })
+adpB.SetInChannelStep(|world, info, inScope| { inScope.Supply(min(10.0, info.budget)); inScope.Close() })
+adpB.SetOutChannelOpen(|world, info, openScope| { /* optional B_eff / outLocus / Close */ })
+adpB.SetOutChannelPulse(|world, info, outScope| { if outScope != none: outScope.Consume(info.budget) })
+adpB.SetOutChannelStream(|world, info, outScope| { if outScope != none: outScope.Consume(info.budget) })
+adpB.SetOutChannelClose(|world, info| { /* revert reversible host effects */ })
 adapter = adpB.Build()                                           // check status == OK
 
 // 5. Create an Execution (0 callbacks), step with live world, and release
-exec = Execution.Create(graph, adapter, initLocus)               // check status == OK
+exec = Execution.Create(graph, adapter, desc = { initialLocus }) // check status == OK
 while exec.GetState() == ACTIVE:
     status = exec.Step(dTau = 0.016, world = myWorld)            // automatic IN opens on first Step
     if status != OK: break                                       // stop on error (e.g., OUT_OF_MEMORY)
@@ -87,10 +88,10 @@ exec.Release()                                                   // 0 callbacks;
 
 | Profile | Capabilities | Stability & Verification |
 |---|---|---|
-| **Core Minimal Interface** | `Context`, `Lexicon`, `Graph`, stateless 10-callback `Adapter` (5 required, 5 optional), `Execution` lifecycle (`Create`/`Step`/`Cancel`/`Release`/`GetState`), value `ChannelId`, 4 scoped callback tokens, and read-only queries. | Conformance classification (not a theorem-backed table entry; object and callback proofs are tracked in §§2–4): required for Core v1.0 conformance and stable across 1.x. |
-| **Modular Authoring** | Multi-source `Lexicon` import (diamond-idempotent), unified `GraphBuilder` (`AddNode`/`AddInstance`/`GetInstanceNode`/`AddChannel`), acyclic subgraph instance DAGs, cold-path provenance queries, 1-ULP downward weight projection, `GetLastError`, and `Clear`. | Conformance classification (not a theorem-backed table entry; authoring proofs are tracked in §3): required for Core v1.0 conformance; lowers into Core IR while preserving runtime callback orthogonality. |
-| **JSON Interchange** | `ogmr-lexicon/1.0.0` and recursive `ogmr-graph/1.0.0` (inline `subgraphs` up to depth 64, symmetric `from`/`to` endpoints, optional `id`/`lexicon` metadata), atomic `LoadJson`, and canonical `DumpJson` (lossless for lexicons, and lossless on graphs with respect to flattened topology, authored weights, node definitions, and executable behavior, omitting optional metadata and instance DAG provenance). | Conformance classification (not a theorem-backed table entry; codec proofs and host TCB are tracked in §3 & §6): required for Core v1.0 conformance; lexical parsing and JSON Schema validation sit at the host interchange boundary. |
-| **Future Extensions & Sugar** | Higher-level builders, batch helpers, typed wrappers, and domain-specific loaders. | Conformance classification (not a theorem-backed table entry; lowering soundness is tracked in §3): optional outside Core conformance; must lower through validated Core flow graphs without breaking runtime invariants or callback orthogonality. |
+| **Core Minimal Interface** | `Context`, `Lexicon`, `Graph`, stateless 10-callback `Adapter` (5 required, 5 optional), `Execution` lifecycle (`Create`/`Step`/`Cancel`/`Release`/`GetState`), value `ChannelId`, 4 scoped callback tokens, and read-only queries. | Required for Core v1.0 conformance; stable across 1.x. |
+| **Modular Authoring** | Multi-source `Lexicon` import (diamond-idempotent), unified `GraphBuilder` (`AddNode`/`AddInstance`/`GetInstanceNode`/`AddChannel`), acyclic subgraph instance DAGs, cold-path provenance queries, 1-ULP downward weight projection, `GetLastError`, and `Clear`. | Required for Core v1.0 conformance; lowers into Core IR while preserving runtime callback orthogonality. |
+| **JSON Interchange** | Canonical `ogmr-lexicon/1.0.0` and recursive `ogmr-graph/1.0.0` (inline `subgraphs` up to depth 64, symmetric `from`/`to` endpoints, optional `id`/`lexicon` metadata), atomic `LoadJson`, and canonical `DumpJson`. | Required for Core v1.0 conformance; lexical parsing and JSON Schema checks sit at the host interchange boundary. |
+| **Future Extensions & Sugar** | Higher-level builders, batch helpers, typed wrappers, and domain-specific loaders. | Optional outside Core conformance; must lower through validated Core flow graphs without breaking runtime invariants or callback orthogonality. |
 
 ---
 
@@ -100,21 +101,21 @@ exec.Release()                                                   // 0 callbacks;
 
 Every OGMR object falls into one of three observable ownership classes:
 
-- **Shared Immutable Assets** (`Context`, `Lexicon`, `Graph`, `Adapter`): support lock-free concurrent reads and stay alive as long as any dependent object references them. **Release order is arbitrary** — releasing a `Lexicon`, child `Graph`, or `Adapter` while an `Execution` or parent `Graph` remains alive is valid. Because nested child `Graph` instances form an acyclic DAG, ownership cycles cannot occur.
-- **Single-Owner Mutable Objects** (`LexiconBuilder`, `GraphBuilder`, `AdapterBuilder`, `Execution`): require external synchronization across threads. Builders stay intact across `Build` calls and reset via `Clear` without recycling context-global Measure/Concept IDs. `Execution.Create` and `Execution.Release` invoke **zero Adapter callbacks** (automatic `IN` channels open on the first `Step`), so call `Cancel(world)` before `Release` whenever close notifications or residual drains are needed. Concrete bindings must invalidate released handles rather than dereferencing destroyed objects.
-- **Non-Owning Borrowed Views and Stack-Frame Tokens**: scoped callback tokens (`OpenScope`, `InScope`, `OutScope`, `LocusSink`) and callback payload views (`inLocus`, `outLocus`, `params`) expire when their enclosing callback frame returns; copy any payload data that must outlive the callback. Calling a scoped action with an absent token returns `INVALID_ARGUMENT`, while calling with an expired token returns `INVALID_STATE`. Likewise, `InstanceInfo.graph` returns a borrowed child `Graph` view valid only while the parent `Graph` remains alive; retain independent ownership before storing it beyond the parent's lifetime.
+- **Shared Immutable Assets** (`Context`, `Lexicon`, `Graph`, `Adapter`): support lock-free concurrent reads and remain alive while any dependent object references them. **Release order is arbitrary** — releasing a `Lexicon`, child `Graph`, or `Adapter` while an `Execution` or parent `Graph` stays live is valid. Nested child `Graph` instances form an acyclic DAG, preventing ownership cycles.
+- **Single-Owner Mutable Objects** (`LexiconBuilder`, `GraphBuilder`, `AdapterBuilder`, `Execution`): require external synchronization across threads. Builders stay intact across `Build` and reset via `Clear` without recycling context-global Measure/Concept IDs. `Execution.Create` and `Execution.Release` invoke **zero Adapter callbacks** — call `Cancel(world)` before `Release` when close notifications or residual drains are needed — and concrete bindings must invalidate released handles rather than dereferencing destroyed objects.
+- **Non-Owning Borrowed Views and Stack-Frame Tokens**: scoped callback tokens (`OpenScope`, `InScope`, `OutScope`, `LocusSink`) and callback payload views (`inLocus`, `outLocus`, `locus`, `params`, `entries`) expire when their callback returns; copy any data that must outlive the call. Absent tokens return `INVALID_ARGUMENT`; expired tokens return `INVALID_STATE`. Similarly, `InstanceInfo.graph` returns a borrowed child view valid only while the parent `Graph` lives; retain independent ownership before storing it past the parent's lifetime.
 
 ### 2.2 Object Taxonomy
 
 | Object | Profile | Role, Ownership & Concurrency |
 |---|---|---|
-| `Context` | Core | Root shared handle owning memory allocation policy, step guard thresholds, and global Measure/Concept ID namespaces. Safe for concurrent shared use; remains valid as long as any dependent object holds a reference, and release order is arbitrary. |
-| `Lexicon` | Core | Immutable arbitrage-free vocabulary with precomputed optimal conversion routes. Lock-free concurrent reads; remains valid while any dependent builder, `Graph`, or `Execution` holds a reference, with arbitrary release order. |
-| `Graph` | Core / Authoring | Immutable compiled `Graph` asset retaining authored topology, acyclic child instance dependency DAG, bidirectional provenance, and executable Core IR (compiled when `entryCount >= 1`). Reusable via `AddInstance` for any `entryCount >= 0`, executable when `entryCount >= 1`, lock-free concurrent reads, arbitrary release order. Borrowed child graphs from `InstanceInfo.graph` remain valid while the parent `Graph` is alive; retain independent ownership before storing beyond the parent's lifetime. |
-| `Adapter` | Core | Stateless immutable 10-callback dispatch table bound at `Execution.Create`: 5 required callbacks (`inChannelStep`, `outChannelOpen`, `outChannelPulse`, `outChannelStream`, `outChannelClose`) and 5 optional callbacks (`inChannelOpen`, `inChannelClose`, `mergeLoci`, `diagnostic`, `cancelResidual`). Building an `Adapter` missing a required callback returns `VALIDATION_FAILED`. Safe to share across worlds and concurrent Executions with arbitrary release order. |
-| `Execution` | Core | Single-owner mutable run created from an executable `Graph` (`entryCount >= 1`; 0-entry `Graph` assets return `VALIDATION_FAILED`). Receives live world state per `Step`/`Cancel`; zero-callback `Create`/`Release`; per-instance non-reentrant. In the abstract multi-run model, `GetState` returns `FINISHED` for sentinel `0` or absent/released IDs; concrete bindings must invalidate released native handles rather than dereferencing destroyed objects. |
-| `OpenScope / InScope / OutScope / LocusSink` | Core | Non-owning stack-frame tokens valid only in their issuing `Context` during the active open, input-step, output-step (`OUT(NONE)` mints no writable token), or `mergeLoci` callback. Calling a scoped action with an absent token returns `INVALID_ARGUMENT`, while calling with an expired token returns `INVALID_STATE`. |
-| `LexiconBuilder / GraphBuilder / AdapterBuilder` | Core / Authoring | Single-owner mutable builders paired 1:1 with `Lexicon`, `Graph`, and `Adapter`. Stay intact across `Build`, reset via `Clear`, and require external synchronization. Authoring builders (`LexiconBuilder`, `GraphBuilder`) also support atomic `LoadJson` replacement (preserving prior staged authored content, and ID allocator state on `LexiconBuilder`, on failure) and read-only `GetLastError` (preserved by read-only queries such as `GetLastError`/`GetInstanceNode`; reset on entry by accepted mutable operations and populated on validation failure). |
+| `Context` | Core | Root shared handle owning allocation policy, step guard thresholds, and global Measure/Concept ID namespaces. Safe for concurrent shared use; stays alive while any dependent object references it, under arbitrary release order. |
+| `Lexicon` | Core | Immutable arbitrage-free vocabulary with precomputed optimal conversion routes. Supports lock-free concurrent reads; stays alive while any dependent builder, `Graph`, or `Execution` references it, under arbitrary release order. |
+| `Graph` | Core / Authoring | Immutable compiled `Graph` asset retaining authored topology, acyclic child instance DAG, bidirectional provenance, and executable Core IR (compiled when `entryCount >= 1`). Reusable via `AddInstance` for any `entryCount >= 0`, executable when `entryCount >= 1`, with lock-free concurrent reads and arbitrary release order. Borrowed child graphs from `InstanceInfo.graph` stay valid while the parent lives; retain independent ownership before storing past the parent's lifetime. |
+| `Adapter` | Core | Stateless immutable 10-callback dispatch table (5 required, 5 optional; see §3.3) bound at `Execution.Create`. Building an `Adapter` missing a required callback returns `VALIDATION_FAILED`. Safe to share across worlds and concurrent Executions under arbitrary release order. |
+| `Execution` | Core | Single-owner mutable run created from an executable `Graph` (`entryCount >= 1`; 0-entry graphs return `VALIDATION_FAILED`). Receives live world state on `Step`/`Cancel`, invokes zero callbacks on `Create`/`Release`, and is per-instance non-reentrant. Abstract `GetState` returns `FINISHED` for sentinel `0` or absent/released IDs; concrete bindings must invalidate released handles instead of dereferencing destroyed objects. |
+| `OpenScope / InScope / OutScope / LocusSink` | Core | Non-owning stack-frame tokens valid only in their issuing `Context` during the active open, input-step, output-step (`OUT(NONE)` mints no writable token), or `mergeLoci` callback. Absent tokens return `INVALID_ARGUMENT`; expired tokens return `INVALID_STATE`. |
+| `LexiconBuilder / GraphBuilder / AdapterBuilder` | Core / Authoring | Single-owner mutable builders paired 1:1 with `Lexicon`, `Graph`, and `Adapter`. Require external synchronization, stay intact across `Build`, and reset via `Clear`. Authoring builders (`LexiconBuilder`, `GraphBuilder`) also support atomic `LoadJson` replacement and structured `GetLastError` diagnostics (see §4). |
 
 ### 2.3 Execution Lifecycle and Multi-Run Isolation
 
@@ -138,57 +139,236 @@ Passing `world` on each `Step` and `Cancel` call keeps `Adapter` stateless: one 
 
 #### Multi-Execution Context and Concurrent Isolation
 
-A `Context` can host multiple concurrent `Execution` instances at once, each with its own
-`Lexicon`, `Graph`, stateless immutable `Adapter`, and step configuration. Callers pass live host
-world state on every `Step` and `Cancel` call rather than storing world state inside the `Adapter`
-or `Execution`. Each `Execution` tracks independent runtime state and its own 1-based monotonic
-`ChannelId` sequence (`0` = none), while the `Context` tracks the active callback stack and
-monotonic callback scope IDs across nested calls.
+A `Context` hosts multiple concurrent `Execution` instances, each binding its own `Lexicon`,
+`Graph`, stateless immutable `Adapter`, and step configuration. Callers pass live host world state
+on every `Step` and `Cancel` call rather than storing it inside the `Adapter` or `Execution`. Each
+`Execution` owns independent runtime state and a 1-based monotonic `ChannelId` sequence (`0` = none),
+while the `Context` tracks the active callback stack and monotonic scope IDs across nested calls.
 
 **Key Properties**
 
-- **Zero-Callback Execution Creation and Release**: `Execution.Create` and `Execution.Release` invoke zero `Adapter` callbacks — neither the
-  five required callbacks (`inChannelStep`, `outChannelOpen`, `outChannelPulse`,
-  `outChannelStream`, `outChannelClose`) nor the five optional callbacks (`inChannelOpen`,
-  `inChannelClose`, `mergeLoci`, `diagnostic`, `cancelResidual`) — and never modify host world
-  state. Creation binds a validated stateless `Adapter` (building an `Adapter` without all five
-  required callbacks returns `VALIDATION_FAILED`) to a fresh execution ID; release (including
-  sentinel `0` no-ops) leaves all other concurrent Executions untouched. Automatic `IN` channels
-  open on the first `Execution.Step`; if your host needs `CANCELLED` close callbacks or residual
-  drains, call `Execution.Cancel` before `Execution.Release`.
+- **Zero-Callback Execution Creation and Release**: `Execution.Create` and `Execution.Release` invoke zero `Adapter` callbacks (required or
+  optional; see §3.3) and never modify host world state. Creation binds a validated stateless
+  `Adapter` (omitting any required callback fails `AdapterBuilder.Build` with `VALIDATION_FAILED`)
+  to a fresh execution ID; release (including sentinel `0` no-ops) leaves all other concurrent
+  Executions untouched. Automatic `IN` channels open on the first `Step`; hosts that need
+  `CANCELLED` close notifications or residual drains must call `Cancel` before `Release`.
 - **Cross-Execution State Isolation and Terminal-State Guards**: Stepping or cancelling an active `Execution` preserves all runtime conservation and structural
-  invariants across the `Context` while leaving every other concurrent `Execution` untouched.
-  `Cancel` transitions `Execution.GetState` to `CANCELLED`. For non-zero IDs, reentering an active
-  callback returns `REENTRANT_CALL` before a negative `Step` duration returns `INVALID_ARGUMENT`.
-  Calling `Step` or `Cancel` on a terminal `Execution` (`FINISHED` or `CANCELLED`) returns
-  `INVALID_STATE`.
+  invariants across the `Context` while leaving every other concurrent `Execution` untouched, and
+  `Cancel` transitions `Execution.GetState` to `CANCELLED`. Calling `Step` or `Cancel` on a
+  terminal `Execution` (`FINISHED` or `CANCELLED`) returns `INVALID_STATE` (checked after
+  reentrancy and duration guards; see Control-Call Guard Precedence below).
 - **Execution.GetState Semantics**: In the abstract multi-run model, `Execution.GetState` returns `FINISHED` for sentinel `0` or
-  for any absent or released execution ID, and returns the current lifecycle state (`ACTIVE`,
-  `FINISHED`, or `CANCELLED`) for a live `Execution`. Concrete bindings must invalidate released
-  native handles rather than dereferencing destroyed objects.
+  any absent/released execution ID, and returns the current lifecycle state (`ACTIVE`, `FINISHED`,
+  or `CANCELLED`) for a live `Execution`. Concrete bindings must invalidate released handles rather
+  than dereferencing destroyed objects.
 - **Zero-Entry Graph Execution Guard**: `Execution.Create` requires an executable `Graph` with at least one automatic `IN` entry
   (`entryCount >= 1`). Passing a reusable 0-entry `Graph` fails immediately with `VALIDATION_FAILED`
   without invoking any `Adapter` callbacks or modifying `Context` state. For any `Graph` produced by
   `GraphBuilder.Build`, zero-entry rejection holds if and only if `entryCount == 0`.
 - **Control-Call Guard Precedence**: Sentinel `0` returns `INVALID_ARGUMENT`. For non-zero execution IDs, `Step` and `Cancel`
-  check guards in order: `REENTRANT_CALL` for active-callback reentry, `INVALID_ARGUMENT` for a
-  negative `Step` duration, and `INVALID_STATE` for an absent, released, or terminal `Execution`.
-  By contrast, unknown non-zero domain IDs in builder and inspection lookups return `NOT_FOUND`
-  (while out-of-range positional indices return `INVALID_ARGUMENT`).
+  evaluate guards in order: `REENTRANT_CALL` for active-callback reentry, `INVALID_ARGUMENT` for
+  a negative `Step` duration, and `INVALID_STATE` for an absent, released, or terminal `Execution`.
+  By contrast, unknown non-zero domain IDs in builder and inspection lookups return `NOT_FOUND`,
+  while out-of-range positional indices return `INVALID_ARGUMENT`.
 
 > **Formal verification**: [Proof and theorem signatures → verification.md#proof-iface_multirun](verification.md#proof-iface_multirun)
 
 ---
 
-## 3. Authoring, Nested Composition, and JSON Interchange
+## 3. Abstract API Reference
 
-OGMR supports three authoring workflows producing validated immutable assets (with executable graphs compiling to Core IR):
+This section defines the complete language-agnostic operation surface abstracted from concrete bindings. Per-binding retain/release mechanics (reference counting, RAII, or garbage collection), pointer/length spans, and out-parameter conventions belong to Tier 3 ([c-api.md](c-api.md)).
 
-- **Lexicons**: measures and concepts live in separate UTF-8 namespaces, conversions compile to canonical optimal routes under global no-arbitrage, and multi-source `Import` is atomic and diamond-idempotent.
-- **Unified `GraphBuilder` and `Graph`**: add direct nodes and channels without `Instance` boilerplate, or combine `AddInstance` + `GetInstanceNode` to nest reusable subgraphs to arbitrary depth. Non-empty 0-entry graphs build as reusable fragments, while `Execution.Create` requires `entryCount >= 1`. Cold-path provenance queries (`GetInstanceCount`/`GetInstanceAt`/`GetInstanceInfo`, `NodeInfo.(instanceId, sourceNodeId)`, `ChannelInfo.instanceId`) support editors and debuggers while remaining isolated from runtime callbacks.
-- **JSON Interchange**: `ogmr-lexicon/1.0.0` and unified recursive `ogmr-graph/1.0.0` provide atomic `LoadJson` replacement on builders and canonical `DumpJson` export (lossless for lexicons, and lossless on graphs with respect to flattened topology, authored weights, node definitions, and executable behavior, omitting optional metadata and instance DAG provenance).
+### 3.1 Value Types, Identifiers, and Enumerations
 
-### 3.1 Example: Nested Graph JSON (`ogmr-graph/1.0.0`)
+#### Identifiers and Core Values
+
+| Type | Representation & Semantics |
+|---|---|
+| `MeasureId` | Context-global 1-based monotonic identifier (`0` = none; on `GraphBuilder.AddNode`, `0` auto-inherits when the concept has a unique allowed measure). |
+| `ConceptId` | Context-global 1-based monotonic identifier (`0` = internal node without concept, or read-only `OUT(NONE)` in output callbacks). |
+| `NodeId` | 1-based unified node identifier within a `GraphBuilder` or `Graph` (`0` = none). |
+| `InstanceId` | 1-based direct child subgraph instance identifier within a `GraphBuilder` or `Graph` (`0` = direct local node or channel). |
+| `ChannelId` | 1-based monotonic per-`Execution` boundary channel correlation key (`0` = none, also reported on `ACTIVATION_LIMIT_HIT`). |
+| `Locus` | Opaque byte sequence owned by the host world (empty sequence allowed). Copied on entry (`Execution.Create`, `SetOutLocus`, `AddMatch`, `LocusSink.Write`) and borrowed read-only inside callbacks. |
+| `Range` | Closed real interval `[min, max]` for concept parameters: `min` permits $-\infty$ (never $+\infty$), `max` permits $+\infty$ (never $-\infty$), neither may be `NaN`, and `min <= max`. |
+| `ParamDesc` | Concept parameter specification `(name?, range)`: optional UTF-8 name (empty = positional only; non-empty names must be unique within a concept) paired with a validated `Range`. |
+
+#### Enumerations
+
+| Enumeration | Values & Summary |
+|---|---|
+| `Status` | `OK`, `INVALID_ARGUMENT`, `INVALID_STATE`, `VALIDATION_FAILED`, `ALREADY_EXISTS`, `REENTRANT_CALL`, `NOT_FOUND`, `OUT_OF_MEMORY` (details in §5.1). |
+| `ExitKind` | `NONE` (internal node without concept), `FLOW` (pre-split static exit), `MATCH` (target coupling), `REST` (unconsumed/unmatched residual complement). |
+| `StepMode` | `FIXED` (uniform start-of-step LIF decay), `EXACT_SUBSTEP` (splits intra-step LIF crossings at $\tau_0$ and propagates $\Delta\tau - \tau_0$). |
+| `ExecutionState` | `FINISHED` (naturally drained terminal state), `ACTIVE` (accepts `Step`/`Cancel`), `CANCELLED` (explicitly cancelled terminal state). |
+| `FlowKind` | `CONTINUOUS` (stream from `IN`, finite-bandwidth pipe, or streaming `FLOW` exit), `PULSE` (discrete quantum from LIF firing or unsealing close). |
+| `CloseReason` | `DEPLETED` (natural depletion or pulse completion), `BY_WORLD` (explicit host close via scope token), `CANCELLED` (explicit `Execution.Cancel`). |
+| `DiagnosticCode` | `NONE`, `BANDWIDTH_CLAMPED`, `SUPPLIED_CLAMPED`, `CONSUMED_CLAMPED`, `MATCH_GAIN_CLAMPED`, `ACTIVATION_LIMIT_HIT`. |
+| `JsonErrorCode` | `NONE`, `SYNTAX`, `SCHEMA_TYPE`, `MISSING_FIELD`, `UNKNOWN_FIELD`, `UNRESOLVED_REF`, `DUPLICATE_NAME`, `VALUE_OUT_OF_RANGE`, `VALIDATION_FAILED`. |
+| `ValidationErrorCode` | `NONE`, `ARBITRAGE_CYCLE`, `EMPTY_GRAPH`, `EXIT_WEIGHT_OVERFLOW`, `ZERO_LATENCY_CYCLE`, `UNREACHABLE_CONVERSION`, `UNALLOWED_MEASURE`, `UNRESOLVED_MEASURE`, `INVALID_PARAM_COUNT`, `INVALID_EXIT_KIND`, `UNRESOLVED_CONCEPT`. |
+
+### 3.2 Object Operations
+
+> **Shared-handle lifecycle**: Concrete bindings expose retain/release (or language-native reference counting, RAII, or GC) for the four shared immutable handles (`Context`, `Lexicon`, `Graph`, `Adapter`). All fallible operations return a `Status` alongside any output value.
+
+#### `Context`
+
+| Operation | Signature & Behavior |
+|---|---|
+| `Context.Create` | `(config?) -> Context` — creates a root `Context`. Optional `config`: `maxActivationsPerStep` (default `65536`; `0` = default), `quantumEpsilon` (finite $\ge 0$; `0` = default `1e-9`), and optional custom memory allocator policy. |
+
+#### `LexiconBuilder` and `Lexicon`
+
+| Object | Operation | Signature & Behavior |
+|---|---|---|
+| `LexiconBuilder` | `Create` | `(ctx) -> LexiconBuilder` — creates an empty single-owner builder bound to `ctx`. |
+| `LexiconBuilder` | `Import` | `(sourceLexicon) -> Status` — atomically merges symbols and conversions from a same-`Context` `Lexicon` preserving IDs; diamond-idempotent; returns `ALREADY_EXISTS` on distinct-ID name collision. |
+| `LexiconBuilder` | `AddMeasure` | `(name) -> MeasureId` — registers a non-empty unique UTF-8 measure name and allocates a context-global `MeasureId`. |
+| `LexiconBuilder` | `AddConversion` | `(fromId, toId, rate, loss) -> Status` — adds a directed conversion edge (`rate > 0`, `loss` in $[0, 1)$); parallel edges allowed. |
+| `LexiconBuilder` | `AddConcept` | `(name, allowedMeasures, params) -> ConceptId` — registers a unique concept with distinct measure whitelist (`[]` = any, `[m]` = auto-inherit, $\ge 2$ = explicit) and `ParamDesc` list. |
+| `LexiconBuilder` | `LoadJson` | `(imports, json) -> (Status, JsonError)` — parses `ogmr-lexicon/1.0.0`, optionally merges `imports`, and atomically replaces staged content (rolls back content and ID allocator on error). |
+| `LexiconBuilder` | `Clear` | `() -> Status` — clears staged measures, concepts, and conversions without recycling context-global IDs. |
+| `LexiconBuilder` | `Build` | `() -> Lexicon` — validates global no-arbitrage in exact rational arithmetic and compiles optimal routes into an immutable `Lexicon` (leaves builder intact). |
+| `LexiconBuilder` | `GetLastError` | `() -> ValidationError` — copies the most recent structured validation error without mutating builder state. |
+| `LexiconBuilder` | `Release` | `()` — destroys the single-owner builder without affecting built lexicons. |
+| `Lexicon` | `FindMeasure` / `FindConcept` | `(name) -> MeasureId` / `ConceptId` — resolves symbol by UTF-8 name (`NOT_FOUND` if absent). |
+| `Lexicon` | `GetMeasureCount` / `GetMeasureAt` / `GetMeasureInfo` | `() -> count`; `(index) -> MeasureInfo`; `(id) -> MeasureInfo` — read-only measure queries (0-based `index` ordered ascending by `MeasureId`). |
+| `Lexicon` | `GetConceptCount` / `GetConceptAt` / `GetConceptInfo` | `() -> count`; `(index) -> ConceptInfo`; `(id) -> ConceptInfo` — read-only concept queries (0-based `index` ordered ascending by `ConceptId`). |
+| `Lexicon` | `GetConversionCount` / `GetConversionAt` | `() -> count`; `(index) -> ConversionInfo` — read-only queries over raw directed conversion edges. |
+| `Lexicon` | `GetConversionRoute` | `(fromId, toId) -> ConversionRoute` — queries compiled canonical optimal route (`reachable`, `hops`, `rate`, `retention`). |
+| `Lexicon` | `DumpJson` | `() -> string` — exports canonical lossless `ogmr-lexicon/1.0.0` UTF-8 JSON. |
+
+*Records*: `MeasureInfo(id, name)`, `ConceptInfo(id, name, allowedMeasures, params)`, `ConversionInfo(fromMeasureId, toMeasureId, rate, loss)`, `ConversionRoute(reachable, hops, rate, retention)`, `ValidationError(code, instanceId, nodeId, exitKind, measureId, toMeasureId, conceptId, value)`, `JsonError(byteOffset, line, column, code)`.
+
+#### `GraphBuilder` and `Graph`
+
+| Object | Operation | Signature & Behavior |
+|---|---|---|
+| `GraphBuilder` | `Create` | `(lexicon) -> GraphBuilder` — creates an empty single-owner graph builder bound to `lexicon`. |
+| `GraphBuilder` | `AddNode` | `(measureId?, conceptId?, threshold, leak, params) -> NodeId` — adds a direct local node (`instanceId = 0`), validating concept whitelist, parameter arity, and finite non-negative `threshold`/`leak`. |
+| `GraphBuilder` | `AddInstance` | `(graph) -> InstanceId` — instantiates a compiled same-`Context` child `Graph` (`entryCount >= 0`) as a contiguous node slice, checking symbol presence in the target `Lexicon`. |
+| `GraphBuilder` | `GetInstanceNode` | `(instanceId, childNodeId) -> NodeId` — maps a 1-based child node ID inside `instanceId` to its unified parent `NodeId` (`firstNodeId + childNodeId - 1`). |
+| `GraphBuilder` | `AddChannel` | `(fromNodeId, toNodeId, exitKind, weight, bandwidth) -> Status` — adds a direct channel (`instanceId = 0`) between any two unified nodes (`weight` in $[0, 1]$; `bandwidth` in $[0, +\infty]$, with `0` lowered to $+\infty$). |
+| `GraphBuilder` | `LoadJson` | `(namedGraphs, json) -> (Status, JsonError)` — parses recursive `ogmr-graph/1.0.0` with external `(name, graph)` assets and atomically replaces staged content (rolls back on error). |
+| `GraphBuilder` | `Clear` | `() -> Status` — clears staged nodes, instances, and channels, restarting local `NodeId` and `InstanceId` numbering at `1`. |
+| `GraphBuilder` | `Build` | `() -> Graph` — validates and compiles staged topology, child instance DAG, provenance, and (when `entryCount >= 1`) executable Core IR (leaves builder intact; rejects 0-node graphs with `EMPTY_GRAPH`). |
+| `GraphBuilder` | `GetLastError` | `() -> ValidationError` — copies the most recent structured validation error without mutating builder state. |
+| `GraphBuilder` | `Release` | `()` — destroys the single-owner builder without affecting built graphs. |
+| `Graph` | `GetNodeCount` / `GetNodeAt` / `GetNodeInfo` | `() -> count`; `(index) -> NodeInfo`; `(nodeId) -> NodeInfo` — read-only unified node metadata and provenance (`id = index + 1`). |
+| `Graph` | `GetChannelCount` / `GetChannelAt` | `() -> count`; `(index) -> ChannelInfo` — read-only internal channel metadata and provenance. |
+| `Graph` | `GetInstanceCount` / `GetInstanceAt` / `GetInstanceInfo` | `() -> count`; `(index) -> InstanceInfo`; `(instanceId) -> InstanceInfo` — read-only direct child instance metadata (`id = index + 1`; `InstanceInfo.graph` is a borrowed view). |
+| `Graph` | `GetEntryCount` / `GetEntryAt` | `() -> count`; `(index) -> GraphEntryInfo` — read-only canonical automatic `IN` entries in opening order (`0` for reusable 0-entry graphs). |
+| `Graph` | `DumpJson` | `() -> string` — exports canonical flat `ogmr-graph/1.0.0` UTF-8 JSON. |
+
+*Records*: `NodeInfo(id, instanceId, sourceNodeId, measureId, conceptId, threshold, leak, params)`, `ChannelInfo(fromNodeId, toNodeId, exitKind, instanceId, weight, bandwidth)`, `InstanceInfo(id, firstNodeId, nodeCount, graph)`, `GraphEntryInfo(measureId, topologyBandwidth)`.
+
+#### `AdapterBuilder` and `Adapter`
+
+| Object | Operation | Signature & Behavior |
+|---|---|---|
+| `AdapterBuilder` | `Create` | `(ctx) -> AdapterBuilder` — creates a builder bound to `ctx` with all 10 callback slots unset. |
+| `AdapterBuilder` | Required setters (5) | `SetInChannelStep`, `SetOutChannelOpen`, `SetOutChannelPulse`, `SetOutChannelStream`, `SetOutChannelClose` — sets or clears each required callback (see §3.3). |
+| `AdapterBuilder` | Optional setters (5) | `SetInChannelOpen`, `SetInChannelClose`, `SetMergeLoci`, `SetDiagnostic`, `SetCancelResidual` — sets or clears each optional callback (unset uses defaults in §3.3). |
+| `AdapterBuilder` | `Clear` | `() -> Status` — clears all 10 callback slots while keeping `Context` binding. |
+| `AdapterBuilder` | `Build` | `() -> Adapter` — validates all 5 required callbacks are set (`VALIDATION_FAILED` if any is missing) and compiles a stateless immutable `Adapter` (leaves builder intact). |
+| `AdapterBuilder` | `Release` | `()` — destroys the single-owner builder without affecting built adapters. |
+
+#### `Execution`
+
+| Operation | Signature & Behavior |
+|---|---|
+| `Execution.Create` | `(graph, adapter, desc?) -> Execution` — creates an `ACTIVE` run binding same-`Context` `graph` (`entryCount >= 1`; 0-entry graphs return `VALIDATION_FAILED`) and `adapter`. Optional `desc`: `initialLocus` (default empty), `sourceTag` (default `0`), `stepMode` (default `FIXED`). Copies `initialLocus`; invokes **0 callbacks**. |
+| `Execution.Step` | `(dTau, world) -> Status` — advances an `ACTIVE` run by finite `dTau >= 0`, passing `world` to all invoked callbacks; enforces per-`Execution` non-reentrancy. |
+| `Execution.Cancel` | `(world) -> Status` — closes all open `IN` and `OUT(concept)` channels (`CANCELLED`), drains positive held residuals in 4-pass order via optional `cancelResidual`, zeroes held measure, and transitions to `CANCELLED`. |
+| `Execution.GetState` | `() -> ExecutionState` — returns `ACTIVE`, `FINISHED`, or `CANCELLED` (sentinel `0` / absent ID returns `FINISHED` in the abstract model; never call on a released handle). |
+| `Execution.Release` | `()` — destroys the `Execution` with **0 callbacks** (call `Cancel` first if close or residual callbacks are needed). |
+
+#### Scoped Callback Tokens (`OpenScope`, `InScope`, `OutScope`, `LocusSink`)
+
+| Token | Operation | Signature & Behavior |
+|---|---|---|
+| `OpenScope` | `SetBandwidth` | `(bandwidth) -> Status` — sets effective boundary bandwidth $B_{\text{eff}}$ (last write wins; default $+\infty$; `0` = sealed hold; `< 0`/`NaN`/$-\infty$ clamps to `0` + `BANDWIDTH_CLAMPED`). |
+| `OpenScope` | `SetOutLocus` | `(locus) -> Status` — copies initial persistent world-owned `outLocus` (last write wins; isolated from `inLocus`). |
+| `OpenScope` | `Close` | `() -> Status` — requests immediate `BY_WORLD` close (on `outChannelOpen`, routes arrival to `REST` preserving `flowKind`). |
+| `InScope` | `Supply` | `(amount) -> Status` — submits continuous external supply (last write wins; default `0`; clamped to `[0, budget]` + `SUPPLIED_CLAMPED`). |
+| `InScope` | `SetOutLocus` | `(locus) -> Status` — copies updated persistent `outLocus` (last write wins; isolated from `inLocus`; carried on emitted tokens). |
+| `InScope` | `Close` | `() -> Status` — schedules `BY_WORLD` close at the end of `inChannelStep` (delivers optional `inChannelClose`). |
+| `OutScope` | `Consume` | `(amount) -> Status` — submits consumption drawn from `budget` (last write wins; default `0`; clamped to `[0, budget]` + `CONSUMED_CLAMPED`). |
+| `OutScope` | `AddMatch` | `(hitLocus, gain) -> Status` — appends a target coupling share applied to the unconsumed residual pool; rejects `< 0` or non-finite `gain` with `INVALID_ARGUMENT`; sum `> 1` within one callback normalizes proportionally + `MATCH_GAIN_CLAMPED`. |
+| `OutScope` | `SetOutLocus` | `(locus) -> Status` — copies updated persistent `outLocus` (last write wins; isolated from `inLocus`; carried on subsequent callbacks and exits). |
+| `OutScope` | `Close` | `() -> Status` — on `outChannelStream`, schedules `BY_WORLD` close and unseals $q_{\text{after}}$ as `PULSE`; on `outChannelPulse`, no-op returning `OK` (pulses always close `DEPLETED`). |
+| `LocusSink` | `Write` | `(locus) -> Status` — copies merged locus bytes inside `mergeLoci` (last successful write wins). |
+
+### 3.3 Adapter Callbacks and Firing Sequence
+
+Every callback receives the per-call host `world` passed to `Execution.Step(dTau, world)` or `Execution.Cancel(world)`. Borrowed payload views (`inLocus`, `outLocus`, `locus`, `params`, `entries`) and scoped tokens expire when the callback returns. No callback exposes graph topology, node IDs, instance IDs, or downstream exit weights (`FLOW`, `MATCH`, `REST`).
+
+| Callback | Req. | When Invoked | Payload Fields | Scope Token | Default (if optional) / Host Contract |
+|---|---|---|---|---|---|
+| `inChannelOpen` | Opt. | Once per automatic `IN` entry in canonical order on the first `Step` (Stage 0). | `channelId`, `measureId`, `entryIndex` (0-based), `entryCount`, `topologyBandwidth`, `inLocus`, `sourceTag` | `OpenScope` | Default: $B_{\text{eff}} = +\infty$, `outLocus = inLocus`, stay open. |
+| `inChannelStep` | **Req.** | Once per open `IN` channel on every `Step` (Stage 1), including $\Delta\tau = 0$ (`budget = 0`). | `channelId`, `measureId`, `dTau`, `budget`, `inLocus`, `outLocus`, `sourceTag` | `InScope` | Submit supply via `InScope.Supply` (default `0`, clamped to `[0, budget]`), optionally update `outLocus` or `Close`. |
+| `inChannelClose` | Opt. | Once when an open `IN` channel closes (`BY_WORLD` or `CANCELLED`; skipped on `Release`). | `channelId`, `measureId`, `reason`, `inLocus`, `outLocus`, `sourceTag` | None (read-only) | Default: no-op. |
+| `outChannelOpen` | **Req.** | When an `OUT(concept)` channel opens (Stages 0–2; never for `OUT(NONE)` or continuous `StreamKey` reuse). | `channelId`, `flowKind`, `measureId`, `conceptId`, `params`, `topologyBandwidth`, `inLocus`, `sourceTag` | `OpenScope` | Configure $B_{\text{eff}}$ (default $+\infty$; `0` = sealed hold), `outLocus`, or immediate `Close` (routes arrival to `REST` preserving `flowKind`). |
+| `outChannelPulse` | **Req.** | Instantaneous `OUT(concept)` (`PULSE`, $B_{\text{eff}} = +\infty$) or discrete read-only `OUT(NONE)` spill (`conceptId = 0`). | `channelId`, `measureId`, `conceptId`, `params`, `budget`, `inLocus`, `outLocus`, `sourceTag` | `OutScope` (`none` on `OUT(NONE)`) | On `OUT(concept)`: `Consume` / `AddMatch` / `SetOutLocus` (`Close` is a no-op; closes `DEPLETED`). On `OUT(NONE)`: read-only, unrefusable. |
+| `outChannelStream` | **Req.** | Time-stepped `OUT(concept)` (`CONTINUOUS`, or `PULSE` with finite $B_{\text{eff}}$) or coalesced continuous `OUT(NONE)` flush (`conceptId = 0`, once per active stream origin per step at Stage 2 end). | `channelId`, `measureId`, `conceptId`, `params`, `dTau`, `budget`, `inLocus`, `outLocus`, `sourceTag` | `OutScope` (`none` on `OUT(NONE)`) | On `OUT(concept)`: `Consume` / `AddMatch` / `SetOutLocus` / `Close` (unseals $q_{\text{after}}$ as `PULSE`, closes `BY_WORLD`). On `OUT(NONE)`: read-only, unrefusable. |
+| `outChannelClose` | **Req.** | Paired 1:1 with `outChannelOpen` on `DEPLETED`, `BY_WORLD`, or `CANCELLED` (skipped on `Release`; never for `OUT(NONE)`). | `channelId`, `measureId`, `conceptId`, `reason`, `params`, `inLocus`, `outLocus`, `sourceTag` | None (read-only) | Clean up channel-scoped or reversible host effects. |
+| `mergeLoci` | Opt. | Whenever $\ge 2$ positive-weight branches merge into a shared pool (LIF, finite-bandwidth pipe on positive discharge, or continuous `OUT` `inLocus`). | `entries`: sequence of `(locus, weight)` (`weight >= 0`; tiny relative weights may rescale to `0`) | `LocusSink` | Return boolean; unset / `false` / unwritten sink uses deterministic first-maximum-weight fallback. |
+| `diagnostic` | Opt. | On any boundary clamping event (`BANDWIDTH_CLAMPED`, `SUPPLIED_CLAMPED`, `CONSUMED_CLAMPED`, `MATCH_GAIN_CLAMPED`) or `ACTIVATION_LIMIT_HIT`. | `code`, `channelId` (`0` for `ACTIVATION_LIMIT_HIT`), `reported`, `clamped`, `sourceTag` | None (read-only) | Default: ignored. |
+| `cancelResidual` | Opt. | During `Execution.Cancel` after all open channels close, once per positive held residual slot in 4-pass order (`outChannels`, `nodeAcc`, `intBufs`, `pendingTokens`). | `measureId`, `amount`, `locus`, `sourceTag` | None (read-only) | Default: residual notifications suppressed (open-channel close callbacks still run). |
+
+#### Callback Firing Sequence
+
+```text
+Execution.Create(graph, adapter, desc?)
+  └── 0 callbacks
+
+Execution.Step(dTau, world)
+  ├── Stage 0: First step opens auto-IN -> inChannelOpen [Opt, OpenScope]
+  │              (optional diagnostic(BANDWIDTH_CLAMPED); if closed -> inChannelClose(BY_WORLD))
+  │            Initial cascade for carried work & ready LIFs (*)
+  ├── Stage 1: Each open IN -> inChannelStep [Req, InScope]
+  │              (optional diagnostic(SUPPLIED_CLAMPED); if closed -> inChannelClose(BY_WORLD))
+  │            FIXED-mode LIF decay (dTau > 0) + zero-latency input cascade (*)
+  ├── Stage 2: Causal condensation-DAG wave (each dispatch followed by cascade (*)):
+  │              • finite-bandwidth pipes (dTau > 0; mergeLoci if >= 2 positive entries)
+  │              • OUT(concept) channels: outChannelPulse or outChannelStream
+  │                -> diagnostic (if clamped) -> discrete OUT(NONE) outChannelPulse
+  │                -> outChannelClose (DEPLETED on pulse; BY_WORLD if stream closed)
+  │            EXACT_SUBSTEP tail LIF decay (dTau > 0) + remaining cascades (*)
+  │            Coalesced continuous OUT(NONE) flush -> outChannelStream (OutScope = none)
+  │            If activation cap hit with work left -> diagnostic(ACTIVATION_LIMIT_HIT)
+  └── Stage 3: Close drained OUT(concept) -> outChannelClose(DEPLETED; continuous only if dTau > 0)
+               Retire empty OUT(NONE) sinks (no callback)
+               If no keep-alive work -> flush dead lossless LIFs (outChannelPulse, OUT(NONE)) -> FINISHED
+
+(*) Cascade callbacks on token arrival / LIF firing: mergeLoci (>= 2 positive entries),
+    outChannelOpen (new OUT(concept) channels) -> optional diagnostic(BANDWIDTH_CLAMPED)
+    -> optional outChannelClose(BY_WORLD) on immediate open-rejection, and discrete OUT(NONE)
+    outChannelPulse spills.
+
+Execution.Cancel(world)
+  ├── Close all open IN -> inChannelClose(CANCELLED) [Opt]
+  ├── Close all open OUT(concept) -> outChannelClose(CANCELLED) [Req]  (OUT(NONE) retired silently)
+  └── 4-pass residual drain (outChannels -> nodeAcc -> intBufs -> pendingTokens)
+        -> cancelResidual [Opt]  (no step, cascade, mergeLoci, or diagnostic callbacks) -> CANCELLED
+
+Execution.Release()
+  └── 0 callbacks (call Cancel first if close or residual callbacks are needed)
+```
+
+---
+
+## 4. Authoring, Composition, and JSON Interchange
+
+OGMR provides three composable authoring workflows that compile into validated immutable assets:
+
+- **Lexicons**: separate UTF-8 namespaces for measures and concepts, global no-arbitrage conversion routing, and atomic diamond-idempotent `Import`.
+- **Unified `GraphBuilder` & `Graph`**: direct node/channel authoring or arbitrary-depth subgraph nesting via `AddInstance` + `GetInstanceNode`. Non-empty 0-entry graphs build as reusable fragments (`Execution.Create` requires `entryCount >= 1`), and cold-path provenance queries stay isolated from runtime callbacks.
+- **JSON Interchange**: `ogmr-lexicon/1.0.0` and recursive `ogmr-graph/1.0.0` support atomic `LoadJson` replacement and canonical `DumpJson` export (details in §4.2).
+
+### 4.1 Example: Nested Graph JSON (`ogmr-graph/1.0.0`)
 
 Assuming a `Lexicon` with measures `mana` and `fire`, a conversion `mana -> fire`, and a 0-parameter concept `heat_wave` uniquely bound to `fire`, the payload below combines a direct local entry (`in_mana`), an inline reusable 0-entry subgraph (`sub.heat_sink`), a named child instance (`fire_branch`), symmetric local/instance endpoints in `channels`, and optional `lexicon` metadata:
 
@@ -220,9 +400,9 @@ Assuming a `Lexicon` with measures `mana` and `fire`, a conversion `mana -> fire
 }
 ```
 
-`GraphBuilder.LoadJson` validates and stages this hierarchy atomically (retaining instance provenance for cold-path inspection). `Graph.DumpJson` exports the canonical flat form — lossless with respect to flattened topology, authored weights, node definitions, `entryCount`, and executable behavior, while omitting optional `lexicon`/`id` metadata, `subgraphs`, `instances`, and child instance DAG provenance.
+`GraphBuilder.LoadJson` validates and stages this hierarchy atomically while preserving instance provenance for cold-path inspection. `Graph.DumpJson` exports the canonical flattened graph (preserving topology, authored weights, node definitions, `entryCount`, and executable behavior while omitting `subgraphs`, `instances`, and optional metadata).
 
-### 3.2 Authoring, Composition, and Interchange Contracts
+### 4.2 Authoring, Composition, and Interchange Contracts
 
 #### Lexicon Import and Build Soundness
 
@@ -230,45 +410,36 @@ Assuming a `Lexicon` with measures `mana` and `fire`, a conversion `mana -> fire
 compiles them into an immutable `Lexicon` via `Build`:
 
 1. Importing a `Lexicon` from another `Context` returns `INVALID_ARGUMENT`.
-2. If two distinct Context IDs share the same UTF-8 name within the Measure or Concept namespace,
-   `Import` fails atomically with `ALREADY_EXISTS` and preserves prior staged authored content
-   (and ID allocator state on `LexiconBuilder`), while resetting `lastError` on entry per the
-   builder error contract.
+2. If two distinct Context IDs share the same UTF-8 name within a namespace, `Import` fails
+   atomically with `ALREADY_EXISTS` without mutating staged content or ID allocator state.
 3. Re-importing the same `Lexicon` (including across diamond dependency graphs) is idempotent.
-4. `Build` orders sparse Context measure IDs in ascending order into compact internal indices so
-   tie-breaking stays deterministic, preserves every concept's `allowedMeasures` whitelist and
-   parameter bounds (with optional non-empty names), validates conversion parameters, and verifies
+4. `Build` sorts sparse Context measure IDs in ascending order into compact internal indices for
+   deterministic tie-breaking, preserves every concept's `allowedMeasures` whitelist and
+   parameter bounds (with optional non-empty names), validates conversion edges, and verifies
    global no-arbitrage (Tier 0 §1).
-5. For a fixed set of symbols with previously assigned context-global IDs, permuting stored
-   measure, concept, and conversion records yields the same compiled symbol indices and canonical
-   routing table; initial symbol registration assigns context-global IDs.
+5. For fixed context-global IDs, permuting staged measure, concept, and conversion records yields
+   the same compiled symbol indices and canonical routing table.
 
 **Key Properties**
 
 - **Builder Status Precedence and Validation**: `LexiconBuilder` and `GraphBuilder` share uniform error precedence and delegate static checks
   to Tier 0–1 validators:
 
-  1. Sentinel `0` IDs, duplicate whitelist entries, invalid parameter bounds (`min > max`, `NaN`,
-     $+\infty$ lower, or $-\infty$ upper; $-\infty$ lower and $+\infty$ upper are permitted),
-     duplicate non-empty parameter names (unnamed positional parameters are permitted), and invalid
-     builder scalars (negative threshold or leak, negative authored internal bandwidth, channel
-     weight outside `[0, 1]`, non-positive conversion rate, conversion loss outside `[0, 1)`, or
-     non-finite builder scalars except $+\infty$ on authored internal bandwidth; finite concept
-     parameter values outside `[lo, hi]` are accepted and clamped during compilation) return
-     `INVALID_ARGUMENT` before unknown non-zero domain ID lookups return `NOT_FOUND` (whereas
-     out-of-range 0-based positional indices in inspection queries return `INVALID_ARGUMENT`).
+  1. Sentinel `0` IDs, duplicate whitelist entries, duplicate non-empty parameter names (unnamed
+     positional parameters are permitted), and out-of-domain builder scalars (see §5.2 for full
+     scalar domains) return `INVALID_ARGUMENT` before unknown non-zero domain ID lookups return
+     `NOT_FOUND`. Out-of-range 0-based positional indices in inspection queries return
+     `INVALID_ARGUMENT`.
   2. Concept measure resolution follows `allowedMeasures`: an empty whitelist requires an explicit
      measure, a single-element whitelist `[m]` allows omitting the measure (inheriting `m`) or
      passing `m`, and whitelists of two or more require an explicit listed member.
-  3. Node threshold and leak checks follow Tier 1 node rules ($\Theta = 0$ accepts any $\gamma \ge 0$),
-     channel exit checks follow Tier 1 exit rules, and authored internal-channel bandwidth rejects
-     negative values with `INVALID_ARGUMENT` while lowering `0` to unbounded ($+\infty$) (distinct
-     from boundary `OpenScope.SetBandwidth`, where `0` seals a channel in hold mode and negative
-     values clamp to `0` with `BANDWIDTH_CLAMPED`).
-  4. `GraphBuilder.AddInstance` rejects child graphs from another `Context` with `INVALID_ARGUMENT`;
+  3. Node threshold and leak rules follow Tier 1 ($\Theta = 0$ accepts any $\gamma \ge 0$), channel
+     exit rules follow Tier 1, and authored internal-channel bandwidth rejects `< 0` with
+     `INVALID_ARGUMENT` while lowering `0` to $+\infty$ (unlike boundary `OpenScope.SetBandwidth`,
+     where `0` seals a channel in hold mode and `< 0` clamps to `0` with `BANDWIDTH_CLAMPED`).
+  4. `GraphBuilder.AddInstance` rejects cross-`Context` child graphs with `INVALID_ARGUMENT`;
      `GraphBuilder.GetInstanceNode` rejects sentinel `0` IDs with `INVALID_ARGUMENT` before unknown
-     non-zero instance or child-node IDs return `NOT_FOUND`; `GraphBuilder.Build` produces a
-     validated `Graph` asset ready for reuse or execution.
+     non-zero instance or child-node IDs return `NOT_FOUND`.
 - **Builder Clear Semantics**: Calling `Clear` on either authoring builder idempotently removes staged items while keeping
   its `Context` and `Lexicon` bindings intact:
 
@@ -277,26 +448,25 @@ compiles them into an immutable `Lexicon` via `Build`:
   2. `GraphBuilder.Clear` clears staged nodes, channels, and child instances while keeping its
      owning `Context` and target `Lexicon`, restarting both local 1-based node IDs and local
      1-based instance IDs from `1`.
-- **Structured Builder Validation Error Contract**: `LexiconBuilder` and `GraphBuilder` each maintain a structured `ValidationError` diagnostic
-  slot queryable via `GetLastError`, distinct from the builder's staged authored content:
+- **Structured Builder Validation Error Contract**: `LexiconBuilder` and `GraphBuilder` each hold a structured `ValidationError` slot queryable
+  via `GetLastError`, separate from staged authored content:
 
-  1. Newly created builders start with an empty error (`NONE`, all IDs and `value` zeroed). Accepted
-     mutable builder operations (including `Clear`, `Build`, and `LoadJson`) reset `lastError` to
-     empty on entry and record a new structured `ValidationError` in `lastError` when validation
-     fails, while preserving prior staged authored content (and ID allocator state on
-     `LexiconBuilder`).
-  2. Read-only queries (`GetLastError` and `GetInstanceNode`) preserve `lastError` without modifying
-     staged content: `GetLastError` returns `INVALID_ARGUMENT` if a required argument is absent, and
-     otherwise returns a copy of `lastError`. (Native output-slot initialization and custom-allocator
-     callback reentry belong to Tier 3.)
-  3. When `LexiconBuilder.Build` returns `VALIDATION_FAILED`, `lastError` is populated — reporting
-     `ARBITRAGE_CYCLE` (with the offending measure IDs) whenever an arbitrage cycle has exact
-     rational gain exceeding $1$; because a binary64 diagnostic `value` may round to `1.0` for
-     sub-ULP gains, callers must check the error code rather than `value > 1.0`.
-  4. When `GraphBuilder.Build` returns `VALIDATION_FAILED`, `lastError` is populated: `EMPTY_GRAPH`
-     for 0-node graphs, `EXIT_WEIGHT_OVERFLOW` with the offending 1-based `nodeId` and owning
-     `instanceId`, `ZERO_LATENCY_CYCLE` with `nodeId`, `instanceId`, and cycle gain `value >= 1`,
-     and `UNREACHABLE_CONVERSION` with `nodeId`, `instanceId`, `measureId`, and `toMeasureId`.
+  1. New builders start with an empty error (`NONE`, all IDs and `value` zeroed). Accepted mutable
+     operations (including `Clear`, `Build`, and `LoadJson`) reset `lastError` on entry; on
+     validation failure they record a structured `ValidationError` while preserving prior staged
+     content (and ID allocator state on `LexiconBuilder`).
+  2. Read-only queries (`GetLastError`, `GetInstanceNode`) preserve `lastError` and staged content:
+     `GetLastError` returns `INVALID_ARGUMENT` if a required argument is absent, and otherwise
+     returns a copy of `lastError`. (Native output-slot initialization and custom-allocator
+     reentry belong to Tier 3.)
+  3. On `VALIDATION_FAILED`, `LexiconBuilder.Build` populates `lastError` — reporting
+     `ARBITRAGE_CYCLE` (with offending measure IDs) whenever exact rational cycle gain exceeds $1$.
+     Because a binary64 diagnostic `value` may round to `1.0` for sub-ULP gains, check the error
+     code rather than `value > 1.0`.
+  4. On `VALIDATION_FAILED`, `GraphBuilder.Build` populates `EMPTY_GRAPH` (0-node graphs),
+     `EXIT_WEIGHT_OVERFLOW` (`nodeId`, `instanceId`), `ZERO_LATENCY_CYCLE` (`nodeId`, `instanceId`,
+     cycle gain `value >= 1`), or `UNREACHABLE_CONVERSION` (`nodeId`, `instanceId`, `measureId`,
+     `toMeasureId`).
   5. `AddNode`, `AddInstance`, and `AddChannel` populate `UNRESOLVED_MEASURE`, `UNALLOWED_MEASURE`,
      `UNRESOLVED_CONCEPT`, `INVALID_PARAM_COUNT`, and `INVALID_EXIT_KIND` with the offending symbol
      or node provenance.
@@ -307,70 +477,63 @@ compiles them into an immutable `Lexicon` via `Build`:
 
 Unified `GraphBuilder` authoring and acyclic subgraph instance DAG composition separate the
 authored `Graph` asset (topology, child instance DAG, and provenance) from executable Core IR
-without exposing composition structure to runtime callbacks:
+while keeping composition invisible to runtime callbacks:
 
-1. `GraphBuilder.Build` rejects empty 0-node graphs with `EMPTY_GRAPH` (`VALIDATION_FAILED`),
-   accepts non-empty 0-entry `Graph` assets as reusable subgraphs without executable Core IR, and
-   compiles executable Core IR whenever `entryCount >= 1`.
-2. In a composed `Graph` asset mixing local nodes, child `Graph` instances, and channels, a local
-   node becomes an automatic `IN` entry iff it has no concept and no incoming channel; a child
-   instance node becomes an automatic `IN` entry iff it was already an entry in the child graph and
-   receives no incoming channel from the parent.
-3. **Flattening transparency**: a composed `Graph` asset whose flattened flow topology matches a
-   directly authored graph compiles to the same Core IR (with no provenance exposed to callbacks)
-   and produces identical runtime traces across all worlds, adapters, configurations, and schedules.
-4. **Instance-order invariance**: swapping the registration order of two adjacent child instances
-   and updating channel endpoints yields an isomorphic flow graph; whenever automatic `IN` entries
-   have distinct topological signatures, their canonical opening order is unchanged.
+1. **Unified build gate**: `GraphBuilder.Build` rejects empty 0-node graphs (`EMPTY_GRAPH`),
+   builds non-empty 0-entry graphs as reusable subgraphs without executable Core IR, and compiles
+   executable Core IR whenever `entryCount >= 1`.
+2. **Automatic entry propagation**: a local node is an automatic `IN` entry iff it has no concept
+   and no incoming channel; an instantiated child node is an automatic `IN` entry iff it was an
+   entry in the child graph and receives no incoming channel from the parent.
+3. **Flattening transparency**: a composed `Graph` whose flattened flow topology matches a
+   directly authored graph compiles to identical Core IR (exposing no provenance to callbacks)
+   and produces identical runtime traces across all worlds, adapters, configurations, and
+   schedules.
+4. **Instance-order invariance**: swapping two adjacent child instances and updating channel
+   endpoints yields an isomorphic flow graph; when automatic `IN` entries have distinct
+   topological signatures, their canonical opening order is unchanged.
 
 **Key Properties**
 
-- **Unified Graph Builder Soundness**: `GraphBuilder.Build` validates both 0-entry reusable fragments and executable graphs into one
-  immutable `Graph` asset handle:
+- **Unified Graph Builder Soundness**: `GraphBuilder.Build` compiles both 0-entry reusable subgraphs and executable graphs into one
+  immutable `Graph` asset:
 
-  1. Empty graphs (0 nodes) fail with `VALIDATION_FAILED` and structured error `EMPTY_GRAPH`.
-  2. Every successful `Build` produces a non-empty `Graph` asset retaining its lossless authored
-     topology, acyclic child instance dependency DAG, and node/channel provenance, while tolerating
-     binary64 rounding excess in $(1, 1 + n \cdot 2^{-52}]$ via downward weight projection during
-     compilation.
-  3. Executable Core IR is compiled only when `entryCount >= 1`; a non-empty `Graph` asset with
-     `entryCount == 0` omits executable Core IR (reusable via `AddInstance`, rejected by
-     `Execution.Create` with `VALIDATION_FAILED`).
-  4. Whenever `entryCount >= 1`, `Build` compiles valid, well-typed executable Core IR ready for
-     `Execution.Create`.
-- **Authoring 1-ULP Downward Weight Projection**: Because binary64 weights such as `0.1 + 0.9` (exact rational sum $1 + 2^{-55} > 1$) can
-  slightly exceed `1` due to representation rounding, `GraphBuilder.Build` applies deterministic
-  downward weight projection when compiling Core IR while leaving authored weights untouched:
+  1. Empty 0-node graphs fail with `VALIDATION_FAILED` (`EMPTY_GRAPH`).
+  2. Any successful `Build` yields a non-empty `Graph` retaining exact authored topology, acyclic
+     child instance DAG, and provenance, while absorbing binary64 exit-weight excess in
+     $(1, 1 + n \cdot 2^{-52}]$ via downward projection during compilation.
+  3. Executable Core IR is compiled iff `entryCount >= 1`: 0-entry assets omit Core IR (reusable
+     via `AddInstance`, rejected by `Execution.Create` with `VALIDATION_FAILED`), while
+     `entryCount >= 1` produces valid, well-typed Core IR ready for execution.
+- **Authoring 1-ULP Downward Weight Projection**: Binary64 weights such as `0.1 + 0.9` (exact rational sum $1 + 2^{-55}$) can slightly exceed
+  `1` from representation rounding. During Core IR compilation, `GraphBuilder.Build` applies
+  deterministic downward weight projection while keeping authored weights untouched:
 
   1. For an outgoing `(node, exit)` group of $n$ positive weights with exact rational sum
      $S = \sum w_i$:
      - If $S \le 1$, weights pass through unchanged.
-     - If $1 < S \le 1 + n \cdot 2^{-52}$, compilation projects the group downward into weights
-       $w'_i$ satisfying $0 < w'_i \le w_i$ and $\sum w'_i \le 1$: on binary64 inputs, downward
-       projection repeatedly decrements the largest current positive weight by 1 binary64 ULP,
-       breaking equal-weight ties by smallest edge index, until $\sum w'_i \le 1$ (with exact
-       proportional rational scaling $w_i / S$ as fallback for non-binary64 rationals). The authored
-       `Graph` asset and `DumpJson` output retain the original authored weights losslessly.
+     - If $1 < S \le 1 + n \cdot 2^{-52}$, compilation projects the group downward to $w'_i$ with
+       $0 < w'_i \le w_i$ and $\sum w'_i \le 1$: on binary64 inputs, it repeatedly decrements the
+       largest positive weight by 1 binary64 ULP (breaking ties by smallest edge index) until
+       $\sum w'_i \le 1$, falling back to exact proportional scaling $w_i / S$ on non-binary64
+       rationals. The authored `Graph` and `DumpJson` keep the original weights intact.
      - If $S > 1 + n \cdot 2^{-52}$, compilation fails with `EXIT_WEIGHT_OVERFLOW`.
-  2. Across the whole graph, projection preserves all endpoints, exit kinds, bandwidths, and
-     positive weight signs, ensuring sub-Markov conservation ($\sum w'_i \le 1$) inside Core IR.
-- **Bidirectional Node, Channel, and Instance Provenance Soundness**: Cold-path inspection preserves a bidirectional provenance map between a parent `Graph` (or
+  2. Projection preserves all endpoints, exit kinds, bandwidths, and positive signs, guaranteeing
+     sub-Markov conservation ($\sum w'_i \le 1$) in Core IR.
+- **Bidirectional Node, Channel, and Instance Provenance Soundness**: Cold-path inspection maintains a bidirectional provenance map between a parent `Graph` (or
   `GraphBuilder`) and its direct child instances:
 
-  1. **Forward correspondence**: `GraphBuilder.GetInstanceNode(instanceId, childNodeId)` agrees with
-     `Graph.GetInstanceInfo(instanceId)` on the built `Graph`: the builder lookup succeeds with
-     parent `nodeId` if and only if `Graph.GetInstanceInfo(instanceId)` reports a contiguous parent
-     node slice `[firstNodeId, firstNodeId + nodeCount)` with `1 <= childNodeId <= nodeCount` and
+  1. **Forward lookup**: `GraphBuilder.GetInstanceNode(instanceId, childNodeId)` succeeds with
+     parent `nodeId` iff `Graph.GetInstanceInfo(instanceId)` reports a contiguous slice
+     `[firstNodeId, firstNodeId + nodeCount)` with `1 <= childNodeId <= nodeCount` and
      `nodeId = firstNodeId + (childNodeId - 1)`, in which case `Graph.GetNodeInfo(nodeId)` reports
      `(instanceId, sourceNodeId = childNodeId)`.
-  2. **Reverse lookup**: for every 1-based `nodeId` in the built `Graph`, `Graph.GetNodeInfo(nodeId)`
-     identifies either a direct local node (`instanceId == 0` and `sourceNodeId == 0`, outside every
-     child instance slice) or an instantiated child node (`instanceId != 0`, where
-     `Graph.GetInstanceInfo(instanceId)` covers `nodeId = firstNodeId + (sourceNodeId - 1)` and
-     matches `GraphBuilder.GetInstanceNode(instanceId, sourceNodeId)`).
-  3. **Channel provenance**: every channel reported by `Graph.GetChannelAt` carries either
-     `instanceId == 0` (added directly on the parent) or a valid direct child `instanceId` matching
-     the owning instance reported by `Graph.GetNodeInfo` for both endpoints.
+  2. **Reverse lookup**: for every 1-based `nodeId`, `Graph.GetNodeInfo(nodeId)` reports either a
+     direct local node (`instanceId == 0`, `sourceNodeId == 0`, outside every instance slice) or an
+     instantiated child node (`instanceId != 0`) matching `GetInstanceInfo` and `GetInstanceNode`.
+  3. **Channel provenance**: every channel from `Graph.GetChannelAt` carries either
+     `instanceId == 0` (direct parent channel) or a direct child `instanceId` matching both
+     endpoints' `Graph.GetNodeInfo`.
 
 > **Formal verification**: [Proof and theorem signatures → verification.md#proof-iface_composition](verification.md#proof-iface_composition)
 
@@ -395,96 +558,107 @@ OGMR defines two canonical JSON interchange formats — `ogmr-lexicon/1.0.0` for
 recursive `ogmr-graph/1.0.0` for graphs — with deterministic lowering, atomic builder loading,
 and canonical export:
 
-1. **Parsing, metadata, and parameter naming**: lexical JSON parsing and JSON Schema validation run
-   before semantic lowering and report structured error diagnostics. Lexicons remain unnamed in
-   Core: `id` and `lexicon` metadata fields are optional on input and omitted on export. In JSON
-   encoding, an unnamed positional concept parameter omits `"name"`, whereas an explicitly supplied
-   `"name"` must be non-empty (and unique within the concept).
+1. **Parsing, metadata, and parameter naming**: lexical parsing and JSON Schema checks run before
+   semantic lowering and report structured diagnostics. Lexicons are unnamed in Core: `id` and
+   `lexicon` metadata are optional on input and omitted on export. Unnamed positional concept
+   parameters omit `"name"`, while any explicit `"name"` must be non-empty and unique within the
+   concept.
 2. **Recursive graph loading**: `ogmr-graph/1.0.0` resolves external pre-compiled `Graph` assets
-   (multiple distinct aliases may reference the same `Graph` handle), lexically scoped inline
-   `subgraphs` (an acyclic instance dependency DAG capped at depth 64; optional
-   `format`/`lexicon`/`id` may be omitted to inherit outer context), direct local `nodes`
-   (1-based `1..L`), named or anonymous `instances` (1-based `1..K`, whose flattened parent-node
-   IDs begin after local nodes at `L+1..`), and symmetric `channels` connecting any local or
-   instance endpoints. Omitted `measure` inherits a concept's unique bound measure; parameters
-   accept positional arrays or named objects; omitted, `null`, or `0` internal-channel bandwidth
-   lowers to unbounded ($+\infty$), while negative bandwidth is rejected. Empty 0-node graphs and
-   cyclic subgraph references fail validation (flow-graph feedback cycles are valid when
-   contractive or buffered); 0-entry reusable `Graph` assets load cleanly without executable
-   Core IR.
-3. **Atomic builder replacement**: accepted `LoadJson` calls on `LexiconBuilder` and `GraphBuilder`
-   reset `lastError` on entry and commit staged authored content only when every check succeeds;
-   any error preserves prior staged authored content (and ID allocator state on `LexiconBuilder`),
-   while semantic validation failures record a new structured validation error in `lastError`
-   (read-only queries such as `GetLastError` and `GetInstanceNode` preserve `lastError`).
+   (multiple aliases may reference the same handle), lexically scoped inline `subgraphs` (an
+   acyclic DAG capped at depth 64; omitted `format`/`lexicon`/`id` inherit outer context), local
+   `nodes` (1-based `1..L`), named or anonymous `instances` (1-based `1..K`, flattened to parent
+   node IDs `L+1..`), and symmetric `channels` between any local or instance endpoints. Omitted
+   `measure` inherits a concept's unique bound measure; parameters accept positional arrays or
+   named objects; omitted, `null`, or `0` internal bandwidth lowers to $+\infty$, while negative
+   bandwidth is rejected. Empty 0-node graphs and cyclic subgraph references fail validation
+   (contractive or buffered flow feedback cycles are valid); 0-entry graphs load cleanly without
+   executable Core IR.
+3. **Atomic replacement**: accepted `LoadJson` calls reset `lastError` on entry and commit only
+   after full validation succeeds; any failure rolls back staged content (and ID allocator state
+   on `LexiconBuilder`), recording semantic validation errors in `lastError`.
 4. **Canonical export**: `DumpJson` emits measures, conversions, concept whitelists, parameter
-   bounds (omitting `"name"` on unnamed positional parameters), 1-based node order, and flat
-   local-endpoint channels so every compiled `Lexicon` round-trips losslessly and every valid
-   `Graph` asset (including accepted rounding excess in $(1, 1 + n \cdot 2^{-52}]$ and 0-entry
-   fragments) exports losslessly with respect to flattened topology, authored weights, node
-   definitions, and executable behavior (omitting optional metadata and instance DAG provenance).
+   bounds (omitting `"name"` on unnamed parameters), 1-based node order, and flat local-endpoint
+   channels. Compiled lexicons round-trip losslessly; valid graphs (including accepted weight
+   excess in $(1, 1 + n \cdot 2^{-52}]$ and 0-entry fragments) round-trip losslessly in flattened
+   topology, authored weights, node definitions, and executable behavior (omitting optional
+   metadata and instance DAG provenance).
 
 **Key Properties**
 
-- **Lexicon JSON Exact Round-Trip**: Exporting any compiled `Lexicon` with `DumpJson` and loading it back with `LoadJson` always
-  succeeds as an exact round-trip, preserving all measure and concept names, `allowedMeasures`
-  whitelists, parameter bounds (with optional non-empty names), conversion edges, and optimal
-  conversion routes.
-- **Graph JSON Exact Round-Trip**: Exporting any valid `Graph` asset with `DumpJson` and loading it back with `LoadJson` is
-  lossless with respect to flattened topology, authored weights, node definitions, and executable
-  behavior (omitting optional metadata and instance DAG provenance) — including graphs with binary64
-  rounding excess in $(1, 1 + n \cdot 2^{-52}]$, 0-entry reusable fragments, and composed graphs.
-  Vertex count, 1-based node order, node definitions, authored weights, `entryCount`, and (when
-  `entryCount >= 1`) compiled executable Core IR all round-trip identically, while `subgraphs`,
-  `instances`, optional metadata, and child instance DAG provenance are flattened on export.
-- **Graph JSON Lowering Soundness**: Whenever loading an `ogmr-graph/1.0.0` payload succeeds:
+- **Lexicon JSON Exact Round-Trip**: Exporting any compiled `Lexicon` via `DumpJson` and reloading via `LoadJson` always succeeds
+  as an exact round-trip, preserving all measure and concept names, `allowedMeasures` whitelists,
+  parameter bounds (including optional non-empty names), conversion edges, and optimal conversion
+  routes.
+- **Graph JSON Exact Round-Trip**: Exporting any valid `Graph` via `DumpJson` and reloading via `LoadJson` preserves vertex
+  count, 1-based node order, node definitions, exact authored weights (including accepted binary64
+  excess in $(1, 1 + n \cdot 2^{-52}]$), `entryCount`, and compiled Core IR (when
+  `entryCount >= 1`), covering both 0-entry reusable fragments and composed graphs. Export flattens
+  `subgraphs`, `instances`, optional metadata, and child instance DAG provenance into canonical
+  flat form.
+- **Graph JSON Lowering Soundness**: Whenever lowering an `ogmr-graph/1.0.0` payload succeeds:
 
-  1. Every external pre-compiled `Graph` asset supplied to the loader belongs to the same `Context`
-     and matches its source `Lexicon` symbols consistently.
-  2. Every instantiated child graph (whether an inline subgraph or an external cross-Lexicon `Graph`
-     asset) embeds into the parent's `Context`-global measure and concept IDs while preserving symbol
-     identity on every vertex.
-  3. The resulting `Graph` asset is non-empty, records its acyclic child instance DAG and
-     bidirectional provenance, passes authoring validation, and compiles valid, well-typed executable
-     Core IR if and only if `entryCount >= 1`.
-- **Atomic Builder LoadJson Replacement**: `LoadJson` on both `LexiconBuilder` and `GraphBuilder` replaces staged authored content
-  atomically and rolls back on failure:
+  1. Every supplied external `Graph` belongs to the same `Context` and matches its source `Lexicon`
+     symbols.
+  2. Every child instance (inline subgraph or cross-Lexicon external `Graph`) embeds into the
+     parent's context-global measure and concept IDs while preserving symbol identity on every node.
+  3. The resulting `Graph` is non-empty, retains its acyclic child instance DAG and bidirectional
+     provenance, passes authoring validation, and compiles valid, well-typed Core IR iff
+     `entryCount >= 1`.
+- **Atomic Builder LoadJson Replacement**: `LoadJson` replaces staged builder content atomically and rolls back completely on failure:
 
-  1. Accepted `LoadJson` calls reset `lastError` on entry and commit candidate staged content only
-     after full validation succeeds; any syntax, schema, or semantic failure preserves prior staged
-     authored content (and ID allocator state on `LexiconBuilder`) while recording a new structured
-     validation error in `lastError` when validation fails. Read-only queries (`GetLastError` and
-     `GetInstanceNode`) preserve `lastError`.
-  2. `LexiconBuilder.LoadJson` (with optional pre-compiled `imports`) enforces same-`Context`
-     ownership, merges imports while preserving Context-global symbol IDs (idempotent on diamond
-     re-imports, rejecting distinct-ID name collisions), accepts unnamed positional parameters that
-     omit `"name"` (requiring any explicitly supplied `"name"` to be non-empty), allocates fresh
-     monotonic IDs only for newly declared JSON symbols, and preserves both the ID allocator state
-     and prior staged lexicon content on any error.
-  3. `GraphBuilder.LoadJson` preserves the owning `Context` and target `Lexicon`, enforces `Context`
-     ownership on all external `Graph` assets, and stages a buildable graph on success while
-     preserving prior staged graph content on any error.
+  1. **Commit-or-rollback staging**: candidate content commits only after full syntax, schema, and
+     semantic validation succeed; any failure leaves prior staged state unchanged (and semantic
+     validation failures update `lastError` per the builder error contract).
+  2. **`LexiconBuilder.LoadJson`**: enforces same-`Context` ownership on pre-compiled `imports`,
+     merges imported symbols under their context-global IDs (idempotent on diamond re-imports,
+     rejecting distinct-ID name collisions), permits unnamed positional parameters while requiring
+     explicit `"name"` values to be non-empty, allocates fresh monotonic IDs only for newly
+     declared JSON symbols, and rolls back both staged lexicon state and ID allocator counters on
+     error.
+  3. **`GraphBuilder.LoadJson`**: preserves the builder's `Context` and target `Lexicon`, verifies
+     same-`Context` ownership on all external `Graph` assets, and stages a buildable graph on
+     success while leaving prior staged content untouched on error.
 
 > **Formal verification**: [Proof and theorem signatures → verification.md#proof-iface_json_codec](verification.md#proof-iface_json_codec)
 
 ---
 
-## 4. Status Codes, Callback Permissions, and Safety
+## 5. Status Codes, Scalar Domains, and Callback Permissions
 
-### 4.1 Status Codes
+### 5.1 Status Codes
 
 | Status | Semantics |
 |---|---|
 | `OK` | Operation succeeded. |
-| `INVALID_ARGUMENT` | Missing required input or absent scoped callback token (including on read-only `OUT(NONE)`), empty name, out-of-domain or non-finite scalar on rejected scalar domains — specifically negative threshold or leak, negative authored internal-channel bandwidth $B < 0$ (authored $B = 0$ and $+\infty$ lower to $+\infty$), channel weight outside `[0, 1]`, non-positive conversion rate, conversion loss outside `[0, 1)`, invalid parameter bounds (`min > max`, `NaN`, $+\infty$ lower, or $-\infty$ upper; parameter bounds permit $-\infty$ lower and $+\infty$ upper), negative or non-finite $\Delta\tau$, negative or non-finite `OutScope.AddMatch` gains, or non-finite builder scalars (except $+\infty$ on authored internal bandwidth and $-\infty$ lower / $+\infty$ upper on parameter bounds; finite concept parameter values outside `[lo, hi]` are accepted and clamped to `[lo, hi]` during compilation; by contrast, boundary `OpenScope.SetBandwidth` treats $0$ as sealed hold and clamps $< 0$ / `NaN` / $-\infty$ to $0$ with `BANDWIDTH_CLAMPED`, while `InScope.Supply` and `OutScope.Consume` clamp out-of-range or non-finite values with `SUPPLIED_CLAMPED` / `CONSUMED_CLAMPED`) — out-of-range 0-based positional index (unlike unknown non-zero domain IDs, which return `NOT_FOUND`), cross-Context asset or live foreign callback token, or sentinel-zero ID. |
+| `INVALID_ARGUMENT` | Missing required input, absent scoped callback token (including on read-only `OUT(NONE)`), empty name, out-of-domain or non-finite scalar on a rejecting domain (see §5.2), out-of-range 0-based positional index (unknown non-zero domain IDs return `NOT_FOUND`), cross-Context asset or live foreign callback token, or sentinel `0` ID. |
 | `INVALID_STATE` | Expired callback token (regardless of former Context), terminal `Execution` (`FINISHED`/`CANCELLED`), or action disallowed for the active callback role. |
-| `VALIDATION_FAILED` | Lexicon arbitrage cycle, empty 0-node graph, sub-Markov weight sum exceeding $1 + n \cdot 2^{-52}$, unreachable measure conversion, non-contractive zero-latency cycle, executing a 0-entry `Graph` asset in `Execution.Create`, building an `Adapter` missing a required callback (`inChannelStep`, `outChannelOpen`, `outChannelPulse`, `outChannelStream`, or `outChannelClose`), or invalid JSON payload / cyclic subgraph references. |
+| `VALIDATION_FAILED` | Lexicon arbitrage cycle, empty 0-node graph, sub-Markov exit weight sum exceeding $1 + n \cdot 2^{-52}$, unreachable measure conversion, non-contractive zero-latency cycle, 0-entry `Graph` passed to `Execution.Create`, `Adapter` missing any of the 5 required callbacks (see §3.3), or invalid JSON payload / cyclic subgraph reference. |
 | `ALREADY_EXISTS` | Duplicate symbol name within a Lexicon namespace, or distinct-ID name collision during atomic `Import`. |
 | `REENTRANT_CALL` | Control call (`Step` or `Cancel`) targeting an `Execution` that is currently executing an `Adapter` callback (directly or across nested callbacks). Custom allocator callback reentry into mutable builders belongs to Tier 3. |
 | `NOT_FOUND` | Unknown non-zero domain ID (Measure, Concept, Node, or Instance) or absent symbol name in a read-only lookup query (out-of-range positional indices return `INVALID_ARGUMENT`). |
 | `OUT_OF_MEMORY` | Underlying memory allocator failed to satisfy an allocation request. |
 
-### 4.2 Scoped Callback Permissions
+### 5.2 Scalar Input Domains (Reject vs. Clamp)
+
+Authoring inputs, step durations, and match gains reject out-of-domain or non-finite values with `INVALID_ARGUMENT`, whereas runtime open-bandwidth, supply, and consumption callbacks clamp out-of-domain inputs and emit a diagnostic event:
+
+| Operation & Parameter | Valid Domain | Special Values | Out-of-Domain Behavior |
+|---|---|---|---|
+| `Context.Create` (`quantumEpsilon`) | Finite $\ge 0$ | `0` selects default `1e-9` | **Reject** (`INVALID_ARGUMENT`) on $< 0$, `NaN`, or $\pm\infty$ |
+| `Context.Create` (`maxActivationsPerStep`) | Non-negative integer | `0` selects default `65536` | **Reject** (`INVALID_ARGUMENT`) on $< 0$ or non-integer (always valid on unsigned integer types) |
+| `LexiconBuilder.AddConversion` (`rate`) | Finite $> 0$ | — | **Reject** (`INVALID_ARGUMENT`) on $\le 0$, `NaN`, or $\pm\infty$ |
+| `LexiconBuilder.AddConversion` (`loss`) | Finite $[0, 1)$ | `0` = lossless | **Reject** (`INVALID_ARGUMENT`) on $< 0$, $\ge 1$, `NaN`, or $\pm\infty$ |
+| `LexiconBuilder.AddConcept` (`ParamDesc.range`) | `min <= max`, no `NaN` | `min` allows $-\infty$ (not $+\infty$); `max` allows $+\infty$ (not $-\infty$) | **Reject** (`INVALID_ARGUMENT`) on `NaN`, `min > max`, `min` $= +\infty$, or `max` $= -\infty$ |
+| `GraphBuilder.AddNode` (`threshold`, `leak`) | Finite $\ge 0$ | `threshold = 0` allows any finite `leak >= 0` (ignored on lowering) | **Reject** (`INVALID_ARGUMENT`) on $< 0$, `NaN`, or $\pm\infty$ |
+| `GraphBuilder.AddNode` (`params[i]`) | Any finite binary64 | Values outside `[min, max]` are accepted and clamped during compilation | **Reject** (`INVALID_ARGUMENT`) on `NaN` or $\pm\infty$ |
+| `GraphBuilder.AddChannel` (`weight`) | Finite $[0, 1]$ | Exit group sums in $(1, 1 + n \cdot 2^{-52}]$ project down in Core IR on `Build` | **Reject** (`INVALID_ARGUMENT`) on $< 0$, $> 1$, `NaN`, or $\pm\infty$ (group sum $> 1 + n \cdot 2^{-52}$ fails `Build` with `VALIDATION_FAILED`) |
+| `GraphBuilder.AddChannel` (`bandwidth`) *(authored internal)* | $[0, +\infty]$ (not `NaN`) | **`0` and $+\infty$ both lower to unbounded $+\infty$** (contrast `OpenScope.SetBandwidth` below) | **Reject** (`INVALID_ARGUMENT`) on $< 0$, `NaN`, or $-\infty$ |
+| `Execution.Step` (`dTau`) | Finite $\ge 0$ | `0` = zero-duration step (0 finite-bandwidth capacity; instantaneous work & close still run) | **Reject** (`INVALID_ARGUMENT`) on $< 0$, `NaN`, or $\pm\infty$ (after `REENTRANT_CALL` check) |
+| `OpenScope.SetBandwidth` (`bandwidth`) *(runtime boundary)* | $[0, +\infty]$ | Default $+\infty$; **`0` seals channel in hold mode** (contrast authored internal `bandwidth` above) | **Clamp** $< 0$, `NaN`, or $-\infty$ to `0` (`OK` + `BANDWIDTH_CLAMPED`) |
+| `InScope.Supply` / `OutScope.Consume` (`amount`) | Finite $[0, \text{budget}]$ | Default `0` | **Clamp** $< 0$ or non-finite to `0`, finite $> \text{budget}$ to `budget` (`OK` + `SUPPLIED_CLAMPED` / `CONSUMED_CLAMPED`) |
+| `OutScope.AddMatch` (`gain`) | Finite $\ge 0$ | Per-callback sum $> 1$ normalizes all gains in that callback proportionally (`MATCH_GAIN_CLAMPED`) | **Reject** (`INVALID_ARGUMENT`) on $< 0$, `NaN`, or $\pm\infty$ |
+
+### 5.3 Scoped Callback Permission Matrix
 
 | Action | `IN` | `OUT(concept)` | `OUT(NONE)` | Out of Scope |
 |---|---|---|---|---|
@@ -500,11 +674,11 @@ and canonical export:
 | `OutScope.Close` | Not applicable (`outChannelPulse`/`outChannelStream` only) | Allowed (`outChannelStream`: unseals $q_{\text{after}}$, closes `BY_WORLD`; `outChannelPulse`: no-op returning `OK`) | No token minted (`INVALID_ARGUMENT` on absent token; `INVALID_STATE` on expired token) | `INVALID_STATE` |
 | `LocusSink.Write` | Allowed (`mergeLoci` only) | Allowed (`mergeLoci` only) | Allowed (`mergeLoci` only) | `INVALID_STATE` |
 
-### 4.3 Input Clamping and Diagnostics
+### 5.4 Input Clamping and Diagnostics
 
-See [runtime.md](runtime.md#input-clamping-and-diagnostics) (§4) for the authoritative input clamping rules and diagnostic triggers.
+See [runtime.md](runtime.md#input-clamping-and-diagnostics) (§4) for the clamping rules and diagnostic triggers. At the abstract interface boundary, `OutScope.AddMatch` rejects negative or non-finite gains with `INVALID_ARGUMENT` immediately before appending (see §5.2), so `MATCH_GAIN_CLAMPED` applies only when per-callback positive gains sum to $> 1$.
 
-### 4.4 Non-Reentrancy and Token Isolation
+### 5.5 Non-Reentrancy and Token Isolation
 
 #### Per-Execution Non-Reentrancy Guard
 
@@ -521,38 +695,37 @@ Per-`Execution` non-reentrancy is enforced through the `Context`'s active callba
 
 **Key Properties**
 
-- **Nested Reentrancy and Scope Expiration**: Guarded callback dispatch for `inChannelOpen`, `outChannelOpen`, `inChannelStep`,
-  `outChannelPulse`, `outChannelStream`, and `mergeLoci` enforces three frame-lifetime rules:
+- **Nested Reentrancy and Scope Expiration**: Guarded dispatch across the six token-minting callbacks (`inChannelOpen`, `outChannelOpen`,
+  `inChannelStep`, `outChannelPulse`, `outChannelStream`, `mergeLoci`) enforces three
+  frame-lifetime rules:
 
-  1. On callback exit, the frame's scoped token expires immediately; read-only `OUT(NONE)`
-     deliveries mint no writable token (`INVALID_ARGUMENT` on absent token, `INVALID_STATE` on
-     expired token), and `OutScope.Close` inside `outChannelPulse` leaves closing state unchanged.
-  2. Any saved `OpenScope`, `InScope`, `OutScope`, or `LocusSink` token used after its callback
-     frame returns `INVALID_STATE` on all eleven same-context scoped actions — both immediately
-     after return and inside any later callback frame.
-  3. Implementations must push and pop the active callback stack on callback entry and exit so the
-     nested reentrancy guard above holds across arbitrary callback depth.
+  1. Each frame's scoped token expires immediately on callback exit; read-only `OUT(NONE)`
+     deliveries mint no writable token, and `OutScope.Close` inside `outChannelPulse` leaves
+     closing state unchanged.
+  2. Any saved token used after its callback frame returns `INVALID_STATE` on all eleven
+     same-context scoped actions, both immediately after return and inside any later callback
+     frame.
+  3. Implementations must push and pop the active callback stack on every callback entry and exit
+     so the nested reentrancy guard holds across arbitrary callback depth.
 
 > **Formal verification**: [Proof and theorem signatures → verification.md#proof-iface_reentrancy](verification.md#proof-iface_reentrancy)
 
 #### Scoped Callback Token Permissions
 
 The four scoped callback tokens (`OpenScope`, `InScope`, `OutScope`, and `LocusSink`) enforce
-the 11-action permission matrix in §4.2 across all 10 `Adapter` callbacks (5 required:
-`inChannelStep`, `outChannelOpen`, `outChannelPulse`, `outChannelStream`, `outChannelClose`; 5
-optional: `inChannelOpen`, `inChannelClose`, `mergeLoci`, `diagnostic`, `cancelResidual`):
+the 11-action permission matrix in §5.3 across all 10 `Adapter` callbacks (see §3.3):
 
 1. **Role-scoped minting and rejection**: each active callback mints only its designated token and
    rejects actions outside its permitted subset with `INVALID_STATE`. Read-only `OUT(NONE)`
    deliveries (which never invoke `outChannelOpen`) and read-only notifications (`inChannelClose`,
    `outChannelClose`, `diagnostic`, `cancelResidual`) mint no writable token; invoking any scoped
-   action with an absent token returns `INVALID_ARGUMENT`, whereas invoking with an expired token
-   returns `INVALID_STATE`.
+   action with an absent token returns `INVALID_ARGUMENT`, whereas an expired token returns
+   `INVALID_STATE`.
 2. **Match-gain domain guard**: `OutScope.AddMatch` accepts finite `gain >= 0` and rejects
    negative or non-finite gains with `INVALID_ARGUMENT`.
 3. **Pulse close semantics**: inside `outChannelPulse` for `OUT(concept)`, `OutScope.Close` is a
-   pure no-op returning `OK` (pulses always close as `DEPLETED`), whereas inside `outChannelStream`
-   it requests `BY_WORLD` closure and unseals held measure.
+   no-op returning `OK` (pulses always close as `DEPLETED`), whereas inside `outChannelStream` it
+   requests `BY_WORLD` closure and unseals held measure.
 
 **Key Properties**
 
@@ -566,18 +739,18 @@ optional: `inChannelOpen`, `inChannelClose`, `mergeLoci`, `diagnostic`, `cancelR
 
 ---
 
-## 5. Abstract Interface Projection Requirements
+## 6. Abstract Interface Projection Requirements
 
-1. **Faithful Core Semantics and Callback Surface**: Preserve zero-callback `Execution.Create`/`Release`, stateless immutable `Adapter` handles with 5 required (`inChannelStep`, `outChannelOpen`, `outChannelPulse`, `outChannelStream`, `outChannelClose`) and 5 optional (`inChannelOpen`, `inChannelClose`, `mergeLoci`, `diagnostic`, `cancelResidual`) callbacks receiving per-call world state on `Step`/`Cancel`, monotonic value `ChannelId` correlation (`0` = none), logical dissipation accounting across physical callback projections, per-Execution non-reentrancy, and all 8 status outcomes.
-2. **Graph Orthogonality and Locus Isolation**: Keep runtime `Adapter` callbacks independent of subgraph instance IDs, node IDs, internal graph topology, and downstream exit weights (`FLOW`, `MATCH`, or `REST`; `budget` already excludes the `FLOW` share), and isolate upstream `inLocus` from world-owned `outLocus` ($x_{\text{in}} \perp x_{\text{out}}$). Cold-path static introspection on `Graph` remains outside callbacks.
-3. **Canonical JSON Interchange and Atomic Loading**: Implement `LoadJson` as atomic replacement on `LexiconBuilder` (supporting pre-compiled `imports`) and `GraphBuilder` (supporting external pre-compiled `Graph` assets) for `ogmr-lexicon/1.0.0` and recursive `ogmr-graph/1.0.0` (optional `id`/`lexicon` metadata, acyclic inline `subgraphs` up to depth 64, symmetric `from`/`to` endpoints). Implement `DumpJson` as canonical export — lossless for lexicons, and lossless on graphs with respect to flattened topology, authored weights, node definitions, and executable behavior (omitting optional metadata and instance DAG provenance). Accepted `LoadJson` calls reset `lastError` on entry; syntax, schema, or semantic failures preserve prior staged authored content (and ID allocator state on `LexiconBuilder`) while recording a new structured validation error in `lastError` on semantic validation failures.
-4. **Observable Ownership, Borrowing, and Error Boundaries**: Preserve observable lifetime and error contracts across concrete APIs: shared immutable assets (`Context`, `Lexicon`, `Graph`, `Adapter`) remain valid under arbitrary release orders while any dependent references them; scoped callback tokens always expire on callback return (never retainable); borrowed callback payloads (`inLocus`, `outLocus`, `params`) must be copied if needed after the callback returns; a borrowed child graph (`InstanceInfo.graph`) remains valid while its parent lives and may outlive the parent only when independent ownership is retained beforehand; released `Execution` handles are invalidated rather than dereferenced; and higher-level extensions lower through validated Core flow graphs without breaking status precedence or callback isolation.
+1. **Faithful Core Semantics and Callback Surface**: Preserve zero-callback `Execution.Create`/`Release`, per-call host world state on `Step`/`Cancel`, and stateless immutable `Adapter` handles exposing the 5 required (`inChannelStep`, `outChannelOpen`, `outChannelPulse`, `outChannelStream`, `outChannelClose`) and 5 optional (`inChannelOpen`, `inChannelClose`, `mergeLoci`, `diagnostic`, `cancelResidual`) callbacks. Maintain monotonic value `ChannelId` correlation (`0` = none), logical dissipation accounting across physical callback projections, per-Execution non-reentrancy, and all 8 status outcomes.
+2. **Graph Orthogonality and Locus Isolation**: Keep runtime `Adapter` callbacks independent of subgraph instance IDs, node IDs, internal topology, and downstream exit weights (`FLOW`, `MATCH`, or `REST`; `budget` already excludes the `FLOW` share). Enforce upstream `inLocus` / world-owned `outLocus` isolation ($x_{\text{in}} \perp x_{\text{out}}$), and confine static graph introspection to cold-path `Graph` queries outside callbacks.
+3. **Canonical JSON Interchange and Atomic Loading**: Implement `LoadJson` for `ogmr-lexicon/1.0.0` (with pre-compiled `imports`) and recursive `ogmr-graph/1.0.0` (with external `Graph` assets, acyclic inline `subgraphs` up to depth 64, and symmetric `from`/`to` endpoints) as atomic builder replacement: roll back staged content and ID allocator state on any failure while recording semantic validation errors in `lastError` (see §4.2). Implement `DumpJson` as canonical export — lossless for lexicons, and behaviorally lossless for flattened graphs with exact authored weights and node definitions.
+4. **Observable Ownership, Borrowing, and Error Boundaries**: Preserve observable ownership and error boundaries across concrete bindings: shared immutable handles (`Context`, `Lexicon`, `Graph`, `Adapter`) stay valid under arbitrary release orders while referenced; scoped callback tokens expire on callback return and cannot be retained; borrowed callback views (`inLocus`, `outLocus`, `locus`, `params`, `entries`) must be copied to outlive the call. Borrowed child graphs (`InstanceInfo.graph`) stay valid while their parent lives and require explicit ownership retention to outlive it; released `Execution` handles must be invalidated rather than dereferenced; and higher-level extensions must lower through validated Core flow graphs without breaking status precedence or callback isolation.
 
 > **Concrete Binary ABI Projection**: See [c-api.md](c-api.md) for the concrete native binary ABI reference covering v1.0 Core.
 
 ---
 
-## 6. Formal Verification and Host TCB
+## 7. Formal Verification and Host TCB
 
 Tier 2 interface invariants are proved in Lean 4, and host-runtime boundary obligations are tracked in the verification appendix.
 

@@ -1,22 +1,30 @@
 /**
  * Unified OGMR v1.0.0 Studio Preset Catalogue & World Registry (`viz/catalogue.ts`).
  *
- * Wraps the complete 489-preset library (`ALL_PRESETS`, `PRESET_BY_ID`, `PRESET_COUNTS`),
- * the 105-card Noita deck-wand compiler (`CARDS`, `CARD_GROUPS`, `CARD_NAMES`, `compileWand`),
- * and the 8-world scene registry (`WORLD_META`, `WORLD_NAMES`, `createScene`), precomputing
- * recursive `{ subgraphs, instances, nodes }` statistics per preset for `GET /api/catalogue`.
+ * Wraps the complete multi-lexicon preset library (`ALL_PRESETS`, `PRESET_BY_ID`,
+ * `PRESET_COUNTS`, `SOCIAL_PRESETS`, `OCCULT_PRESETS`), the Noita deck-wand compiler
+ * (`CARDS`, `CARD_GROUPS`, `CARD_NAMES`, `compileWand`), and the 8-world scene registry
+ * (`WORLD_META`, `WORLD_NAMES`, `createScene`), precomputing recursive
+ * `{ subgraphs, instances, nodes }` statistics and true lexicon identity per preset
+ * for `GET /api/catalogue`.
  */
 import {
   ALL_PRESETS,
+  buildLexiconRegistry,
   CARD_GROUPS,
   CARD_NAMES,
   CARDS,
   compileWand,
+  DEFAULT_SPATIAL_LEXICON_ID,
+  OCCULT_PRESETS,
   PRESET_BY_ID,
   PRESET_COUNTS,
-  SANDBOX_LEXICON_NAME,
+  SOCIAL_PRESETS,
   type Card,
+  type CompiledLexicon,
+  type CompiledLexiconRegistry,
   type CompileWandResult,
+  type LexiconId,
   type PresetEntry,
   type V1GraphDoc,
 } from '../presets/index.ts';
@@ -43,22 +51,28 @@ import {
 
 export {
   ALL_PRESETS,
+  buildLexiconRegistry,
   CARD_GROUPS,
   CARD_NAMES,
   CARDS,
   compileWand,
   createScene,
+  DEFAULT_SPATIAL_LEXICON_ID,
+  OCCULT_PRESETS,
   PRESET_BY_ID,
   PRESET_COUNTS,
-  SANDBOX_LEXICON_NAME,
+  SOCIAL_PRESETS,
   WORLD_META,
   WORLD_NAMES,
   worldMeta,
   type Card,
   type CastPreset,
+  type CompiledLexicon,
+  type CompiledLexiconRegistry,
   type CompileWandResult,
   type DomainKind,
   type InteractiveActionSpec,
+  type LexiconId,
   type PresetEntry,
   type Scene,
   type SceneOptions,
@@ -188,7 +202,7 @@ function buildCatalogueEntries(): readonly CatalogueEntry[] {
   return ALL_PRESETS.map((entry): CatalogueEntry => {
     const cachedDoc = entry.graph();
     const stats = computeGraphStats(cachedDoc);
-    const lexicon = cachedDoc.lexicon || SANDBOX_LEXICON_NAME;
+    const lexicon = cachedDoc.lexicon || entry.lexicon || DEFAULT_SPATIAL_LEXICON_ID;
     return {
       id: entry.id,
       kind: entry.kind,
@@ -235,7 +249,7 @@ export function customWandEntry(cards: readonly string[]): CustomWandCatalogueEn
     what: result.summary,
     domain: 'spatial',
     group: 'wand',
-    lexicon: result.graph.lexicon || SANDBOX_LEXICON_NAME,
+    lexicon: result.graph.lexicon || DEFAULT_SPATIAL_LEXICON_ID,
     stats,
     cards: [...cards],
     dropped: result.dropped,

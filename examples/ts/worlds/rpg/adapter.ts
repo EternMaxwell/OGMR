@@ -1,642 +1,1182 @@
 /**
- * OGMR v1.0.0 Spatial World Driver for the Top-Down 2D RPG Grid (`worlds/rpg/adapter.ts`).
+ * OGMR v1.0.0 Spatial World Driver for the Top-Down 2D Tactical Alchemy Arena (`worlds/rpg/adapter.ts`).
  *
- * Grounds elemental statuses (`heat`/`lava` -> burn, `frost` -> frost, `fear`/`curse`/`corruption`
- * -> fear/hex), physical combat (`kinetic` knockback, `cohesion` HP/wall damage & repair,
- * `electricity` with 2x wet-target conductivity, `acid`/`poison`), materials (`liquid`/`oil`/
- * `blood`/`alcohol`/`slime` -> puddles & wet status, `solid`/`granular` -> walls), summoning
- * (`creature` -> ally), healing (`healing`/`vitality`), teleportation, and reversible haste/slow/
- * shield modulation fields on `RpgWorld`.
+ * Bridges all `SpatialWorldDriver` operations onto `RpgWorld` with:
+ * - Honest absorption accounting (`0 <= absorbed <= amount`, zero fake absorption).
+ * - Full shape awareness (`point`, `polygon`, `cone`, `wall`, `ring`) via `kits/physical-shapes.ts`.
+ * - Authentic ground surfaces, multi-material walls, entity barriers, persistent force/status
+ *   fields, Hooke's-law tethers, elemental reactions, and alchemical distillation/alloying.
  */
-import { MOD_KIND, SENSOR_KIND } from '../../presets/lexicon.ts';
-import type { SpatialLocusData } from '../../kits/locus.ts';
-import { shapeDistance } from '../../kits/physical-shapes.ts';
+import { locusEffectiveRadius, type SpatialLocusData } from '../../kits/locus.ts';
 import {
-  distribute,
-  falloffWeight,
-  SPATIAL_SCOPES,
-  type Hit,
-  type SpatialRegion,
-} from '../../kits/spatial.ts';
+  pointInSpatialLocus,
+  samplePointsInSpatialLocus,
+  spatialLocusBounds,
+} from '../../kits/physical-shapes.ts';
+import { distribute, makeSpatialFrame } from '../../kits/spatial.ts';
 import { clamp } from '../../kits/util.ts';
-import { norm, sub, type Vec3 } from '../../kits/vec.ts';
-import {
-  ALL_SPATIAL_CONCEPTS,
-  resolveImpulseDir,
-  type SpatialWorldDriver,
+import { addScaled, dist, norm, scale, type Vec3 } from '../../kits/vec.ts';
+import { ALCHEMY_CONCEPTS, ALCHEMY_MEASURES } from '../../presets/lexicon.ts';
+import type {
+  SpatialEntitySnapshot,
+  SpatialFieldKind,
+  SpatialRaycastResult,
+  SpatialWorldDriver,
 } from '../spatial-adapter.ts';
-import { TILE, type Entity, type RpgWorld } from './world.ts';
+import {
+  TILE,
+  type RpgEntity,
+  type RpgWorld,
+  type SurfaceKind,
+  type WallMaterial,
+} from './world.ts';
 
-const RPG_NATIVE_MEASURES: ReadonlySet<string> = new Set([
-  'mana',
-  'heat',
-  'frost',
-  'kinetic',
-  'cohesion',
-  'electricity',
-  'radiance',
-  'healing',
-  'liquid',
-  'solid',
-  'creature',
-  'fear',
+const RPG_NATIVE_MEASURES: ReadonlySet<string> = new Set<string>(ALCHEMY_MEASURES);
+const RPG_NATIVE_CONCEPTS: ReadonlySet<string> = new Set<string>(ALCHEMY_CONCEPTS);
+
+const UP: Vec3 = [0, 1, 0];
+const DEFAULT_NORMAL: Vec3 = [0, 0, 1];
+const GRAVITY: Vec3 = [0, 0, 0];
+
+const SURFACE_MEASURES = new Set<string>([
+  'water',
+  'oil',
   'acid',
   'poison',
   'lava',
-  'oil',
-  'blood',
-  'alcohol',
   'slime',
-  'curse',
-  'teleport',
-  'shield',
-  'transmute',
+  'gunpowder',
+  'blood',
 ]);
 
-const UP: Vec3 = [0, 1, 0];
-const MAX_ENTITIES = 48;
+const WALL_MEASURES = new Set<string>(['stone', 'wood', 'metal', 'ice']);
 
-interface ActiveMod {
-  entities: Entity[];
+const WALL_BASE_HP: Record<WallMaterial, number> = {
+  stone: 220,
+  wood: 110,
+  metal: 320,
+  ice: 90,
+};
+
+interface TetherMeta {
+  fromEntityId?: number;
+  toEntityId?: number;
+  fromPos: Vec3;
+  toPos: Vec3;
+  maxLength: number;
+}
+
+function isCircularLocus(locus: SpatialLocusData): boolean {
+  const s = locus.shape;
+  if (!s || s.kind === 'point') return true;
+  if (s.kind === 'polygon') {
+    const sides = Math.floor(s.sides);
+    return sides < 3 || sides >= 16;
+  }
+  return false;
+}
+
+function calibrateFieldStrength(kind: SpatialFieldKind, value: number): number {
+  const v = Number.isFinite(value) ? value : 1;
+  switch (kind) {
+    case 'attract':
+    case 'repel':
+    case 'vortex':
+      return clamp(v / 10, 0.05, 25);
+    case 'levitate':
+      return clamp(v / 9.81, 0.05, 12);
+    case 'accelerate':
+      return clamp((v - 1) / 0.55, 0.1, 8);
+    case 'damp': {
+      const f = clamp(v, 0.05, 0.98);
+      return clamp((1 / f - 1) / 0.85, 0.1, 20);
+    }
+    case 'weaken':
+      return clamp((v - 1) / 0.55, 0.1, 8);
+    case 'anchor':
+      return clamp(v / 20, 0.5, 4);
+    case 'cloak':
+      return clamp(1.2 - clamp(v, 0.05, 1), 0.5, 1.5);
+  }
 }
 
 export function createRpgDriver(world: RpgWorld): SpatialWorldDriver {
-  const mods = new Map<number, ActiveMod>();
-  let nextHandle = 1;
+  const fieldKinds = new Map<number, SpatialFieldKind>();
+  const tetherMeta = new Map<number, TetherMeta>();
 
-  const posOf = (e: Entity): Vec3 => [e.x * TILE, e.y * TILE, 0];
+  const posOf = (e: RpgEntity): Vec3 => [e.x * TILE, e.y * TILE, 0];
 
-  const locusOf = (e: Entity, forward: Vec3): SpatialLocusData => ({
-    kind: 'spatial',
+  const toSnapshot = (e: RpgEntity): SpatialEntitySnapshot => ({
+    id: String(e.id),
     pos: posOf(e),
-    forward,
-    normal: [0, 0, 1],
-    entityId: String(e.id),
+    vel: [(e.vx + e.walkX) * TILE, (e.vy + e.walkY) * TILE, 0],
+    radius: e.radius * TILE,
+    hp: e.hp,
+    maxHp: e.maxHp,
+    team: e.team,
+    cloaked: e.cloaked >= 0.5,
+    anchored: e.anchored >= 0.5,
   });
 
-  const targetsIn = (
-    r: SpatialRegion,
-    falloff: number,
-  ): Array<{ e: Entity; w: number }> =>
-    world.alive().flatMap((e) => {
-      const d = shapeDistance(r, posOf(e), e.radius * TILE);
-      return d < 0
-        ? []
-        : [{ e, w: Math.max(falloffWeight(Math.min(d, r.radius), r.radius, falloff), 1e-3) }];
-    });
-
-  const wallNormal = (p: Vec3, back: Vec3): Vec3 => {
-    const fx = p[0] / TILE - Math.floor(p[0] / TILE);
-    const fy = p[1] / TILE - Math.floor(p[1] / TILE);
-    const dx = Math.min(fx, 1 - fx);
-    const dy = Math.min(fy, 1 - fy);
-    return dx < dy ? [fx < 0.5 ? -1 : 1, 0, 0] : dy < dx ? [0, fy < 0.5 ? -1 : 1, 0] : back;
+  const parseEntityId = (id: string | undefined): number | undefined => {
+    if (id === undefined) return undefined;
+    const n = Number(id);
+    return Number.isInteger(n) && n > 0 ? n : undefined;
   };
 
-  const damageWalls = (r: SpatialRegion, dmgBudget: number, scale: number): number => {
-    if (!(dmgBudget > 0)) return 0;
-    const hitKeys: string[] = [];
-    for (const [k, hp] of world.walls) {
-      if (hp <= 0) continue;
-      const parts = k.split(',');
-      const tx = Number(parts[0]);
-      const ty = Number(parts[1]);
-      if (shapeDistance(r, [(tx + 0.5) * TILE, (ty + 0.5) * TILE, 0], TILE * 0.5) >= 0) {
-        hitKeys.push(k);
-      }
-    }
-    if (hitKeys.length === 0) return 0;
-    const share = dmgBudget / hitKeys.length;
-    let used = 0;
-    for (const k of hitKeys) {
-      const hp = world.walls.get(k)!;
-      const dmg = Math.min(hp, share * scale);
-      world.walls.set(k, hp - dmg);
-      used += dmg / scale;
-    }
-    return Math.min(used, dmgBudget);
+  const liveEntityById = (id: string | undefined): RpgEntity | undefined => {
+    const n = parseEntityId(id);
+    if (n === undefined) return undefined;
+    const e = world.getEntity(n);
+    return e && e.hp > 0 ? e : undefined;
   };
 
-  const placeTiles = (
-    r: SpatialRegion,
-    amount: number,
-    costPerTile: number,
-    kind: 'water' | 'wall',
-  ): number => {
-    const x0 = Math.max(0, Math.floor((r.center[0] - r.radius) / TILE));
-    const x1 = Math.min(world.w - 1, Math.floor((r.center[0] + r.radius) / TILE));
-    const y0 = Math.max(0, Math.floor((r.center[1] - r.radius) / TILE));
-    const y1 = Math.min(world.h - 1, Math.floor((r.center[1] + r.radius) / TILE));
-    const occupied = new Set(
-      world.alive().map((e) => `${Math.floor(e.x)},${Math.floor(e.y)}`),
-    );
-    const candidates: Array<{ x: number; y: number; d: number }> = [];
-    for (let y = y0; y <= y1; y++) {
-      for (let x = x0; x <= x1; x++) {
-        const d = shapeDistance(r, [(x + 0.5) * TILE, (y + 0.5) * TILE, 0], TILE * 0.45);
-        if (d < 0) continue;
-        const k = `${x},${y}`;
-        if (kind === 'wall') {
-          if (occupied.has(k) || (world.walls.get(k) ?? 0) >= 160) continue;
-        } else {
-          if (world.isWall(x + 0.5, y + 0.5) || world.water.has(k)) continue;
-        }
-        candidates.push({ x, y, d });
-      }
-    }
-    candidates.sort((a, b) => a.d - b.d);
-    const maxCount = Math.min(candidates.length, Math.max(1, Math.floor(amount / costPerTile)));
-    if (candidates.length === 0 || amount < costPerTile * 0.25) return 0;
-    let placed = 0;
-    for (let i = 0; i < maxCount; i++) {
-      const c = candidates[i]!;
-      if (kind === 'wall') world.addWall(c.x, c.y, 160);
-      else world.addWater(c.x, c.y);
-      placed++;
-    }
-    return Math.min(amount, placed * costPerTile);
-  };
+  const entitiesInLocus = (locus: SpatialLocusData, excludeConeSource = false): Array<{ e: RpgEntity; w: number }> => {
+    const isPoint = !locus.shape || locus.shape.kind === 'point';
+    const isCone = locus.shape?.kind === 'cone';
+    const srcNum = parseEntityId(locus.sourceId);
+    const coneExclId =
+      excludeConeSource && isCone
+        ? srcNum ??
+          (world.caster &&
+          Math.hypot(world.caster.x * TILE - locus.pos[0], world.caster.y * TILE - locus.pos[1]) <= 1.25
+            ? world.caster.id
+            : undefined)
+        : undefined;
+    const out: Array<{ e: RpgEntity; w: number }> = [];
 
-  const probe = (
-    from: Vec3,
-    to: Vec3,
-    radius: number,
-    sourceId?: string,
-    ignore: readonly string[] = [],
-  ): Hit | null => {
-    const srcNum = sourceId !== undefined ? Number(sourceId) : NaN;
-    const team = Number.isFinite(srcNum)
-      ? world.alive().find((e) => e.id === srcNum)?.team
-      : undefined;
-    const L = Math.hypot(to[0] - from[0], to[1] - from[1]);
-    const steps = Math.max(1, Math.ceil(L / 0.12));
-    const back = norm(sub(from, to));
-    for (let i = 1; i <= steps; i++) {
-      const t = i / steps;
-      const p: Vec3 = [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t, 0];
-      if (world.isWall(p[0] / TILE, p[1] / TILE)) {
-        return { point: p, normal: wallNormal(p, back), t, kind: 'surface' };
-      }
-      for (const e of world.alive()) {
-        const eid = String(e.id);
-        if (
-          eid !== sourceId &&
-          (team === undefined || e.team !== team) &&
-          !ignore.includes(eid) &&
-          Math.hypot(p[0] - e.x * TILE, p[1] - e.y * TILE) <= radius + e.radius * TILE
-        ) {
-          return { point: p, normal: back, t, kind: 'body', id: eid };
+    if (isPoint && locus.entityId !== undefined) {
+      const exact = liveEntityById(locus.entityId);
+      if (exact) {
+        const d = Math.hypot(exact.x * TILE - locus.pos[0], exact.y * TILE - locus.pos[1]);
+        if (d <= Math.max(1.5, exact.radius * TILE + 0.8)) {
+          return [{ e: exact, w: 1 }];
         }
       }
     }
-    return null;
-  };
 
-  const locate = (
-    center: Vec3,
-    radius: number,
-    ignore: readonly string[] = [],
-  ): Vec3 | null => {
-    let best: { d: number; p: Vec3 } | null = null;
     for (const e of world.alive()) {
-      const eid = String(e.id);
-      if (e.team === 1 || ignore.includes(eid)) continue;
+      if (coneExclId !== undefined && e.id === coneExclId) {
+        continue;
+      }
       const p = posOf(e);
-      const d = Math.hypot(p[0] - center[0], p[1] - center[1]);
-      if (d <= radius + e.radius * TILE && (!best || d < best.d)) {
-        best = { d, p };
+      const pad = isPoint ? Math.max(0.95, e.radius * TILE + 0.55) : e.radius * TILE;
+      const c = pointInSpatialLocus(p, locus, 2, pad);
+      if (c.inside) {
+        out.push({ e, w: Math.max(c.falloff, 0.1) });
       }
     }
-    return best?.p ?? null;
+    return out;
   };
 
-  const deliverMeasure: SpatialWorldDriver['deliverMeasure'] = (
+  const tilesInLocus = (locus: SpatialLocusData): Array<{ tx: number; ty: number; d: number }> => {
+    const seen = new Set<string>();
+    const out: Array<{ tx: number; ty: number; d: number }> = [];
+    const bounds = spatialLocusBounds(locus, 2);
+    const x0 = Math.max(0, Math.floor(bounds.min[0] / TILE));
+    const x1 = Math.min(world.w - 1, Math.floor(bounds.max[0] / TILE));
+    const y0 = Math.max(0, Math.floor(bounds.min[1] / TILE));
+    const y1 = Math.min(world.h - 1, Math.floor(bounds.max[1] / TILE));
+
+    for (let ty = y0; ty <= y1; ty++) {
+      for (let tx = x0; tx <= x1; tx++) {
+        const pt: Vec3 = [(tx + 0.5) * TILE, (ty + 0.5) * TILE, 0];
+        const c = pointInSpatialLocus(pt, locus, 2, TILE * 0.45);
+        if (c.inside) {
+          const k = `${tx},${ty}`;
+          if (!seen.has(k)) {
+            seen.add(k);
+            out.push({ tx, ty, d: c.dist });
+          }
+        }
+      }
+    }
+
+    if (out.length === 0) {
+      for (const sp of samplePointsInSpatialLocus(locus, TILE * 0.5, 2, 128)) {
+        const tx = Math.floor(sp[0] / TILE);
+        const ty = Math.floor(sp[1] / TILE);
+        if (!world.insideTile(tx, ty)) continue;
+        const k = `${tx},${ty}`;
+        if (!seen.has(k)) {
+          seen.add(k);
+          out.push({ tx, ty, d: Math.hypot((tx + 0.5) * TILE - locus.pos[0], (ty + 0.5) * TILE - locus.pos[1]) });
+        }
+      }
+    }
+
+    out.sort((a, b) => a.d - b.d);
+    return out;
+  };
+
+  const getEntities = (): SpatialEntitySnapshot[] => world.alive().map(toSnapshot);
+
+  const getEntity = (id: string): SpatialEntitySnapshot | null => {
+    const e = liveEntityById(id);
+    return e ? toSnapshot(e) : null;
+  };
+
+  const getCasterEntity = (): SpatialEntitySnapshot | null => {
+    const c = world.caster;
+    return c && c.hp > 0 ? toSnapshot(c) : null;
+  };
+
+  const getBounds = (): { min: Vec3; max: Vec3 } => ({
+    min: [0, 0, 0],
+    max: [world.w * TILE, world.h * TILE, 0],
+  });
+
+  const raycast = (
+    origin: Vec3,
+    dir: Vec3,
+    maxRange: number,
+    ignoreEntityId?: string,
+  ): SpatialRaycastResult => {
+    const d2 = norm([dir[0], dir[1], 0], [1, 0, 0]);
+    const range = Math.max(0, maxRange);
+    if (!(range > 0)) {
+      return { hit: false, pos: [origin[0], origin[1], 0], normal: scale(d2, -1), dist: 0 };
+    }
+    const ignoreNum = parseEntityId(ignoreEntityId);
+    const hit = world.raycast(origin[0] / TILE, origin[1] / TILE, d2[0], d2[1], range / TILE, ignoreNum);
+    if (!hit) {
+      return {
+        hit: false,
+        pos: [origin[0] + d2[0] * range, origin[1] + d2[1] * range, 0],
+        normal: scale(d2, -1),
+        dist: range,
+      };
+    }
+    let surfaceTag: string | undefined;
+    if (hit.kind === 'wall' && hit.tile) {
+      const w = world.walls.get(`${hit.tile[0]},${hit.tile[1]}`);
+      surfaceTag = w ? w.mat : 'wall';
+    } else if (hit.kind === 'barrier') {
+      surfaceTag = 'barrier';
+    }
+    return {
+      hit: true,
+      pos: [hit.x * TILE, hit.y * TILE, 0],
+      normal: norm([hit.nx, hit.ny, 0], scale(d2, -1)),
+      dist: hit.dist * TILE,
+      ...(hit.entityId !== undefined ? { entityId: String(hit.entityId) } : {}),
+      ...(surfaceTag !== undefined ? { surfaceTag } : {}),
+    };
+  };
+
+  const projectToSurface = (pos: Vec3, _maxDrop: number): { pos: Vec3; normal: Vec3; tag?: string } => {
+    const cx = clamp(pos[0] / TILE, 0.5, world.w - 0.5);
+    const cy = clamp(pos[1] / TILE, 0.5, world.h - 0.5);
+    const tx = Math.floor(cx);
+    const ty = Math.floor(cy);
+    const wall = world.walls.get(`${tx},${ty}`);
+    const surf = world.getSurface(cx, cy);
+    const tag = wall && wall.hp > 0 ? wall.mat : surf ? surf.kind : 'floor';
+    return { pos: [cx * TILE, cy * TILE, 0], normal: DEFAULT_NORMAL, tag };
+  };
+
+  const querySubstance = (
+    locus: SpatialLocusData,
+    measure: string,
+  ): { concentration: number; hitPos: Vec3; entityId?: string } => {
+    const srcNum = parseEntityId(locus.sourceId);
+    const r = Math.max(0.5, locusEffectiveRadius(locus, 1.2) / TILE);
+    if (isCircularLocus(locus)) {
+      const detail = world.querySubstanceDetail(
+        locus.pos[0] / TILE,
+        locus.pos[1] / TILE,
+        r,
+        measure,
+        srcNum,
+      );
+      return {
+        concentration: detail.concentration,
+        hitPos: detail.hitPos
+          ? [detail.hitPos[0] * TILE, detail.hitPos[1] * TILE, 0]
+          : [locus.pos[0], locus.pos[1], 0],
+        ...(detail.entityId !== undefined ? { entityId: String(detail.entityId) } : {}),
+      };
+    }
+
+    const m = measure === 'electricity' ? 'electric' : measure;
+    let concentration = 0;
+    let bestTilePos: Vec3 | undefined;
+    let bestTileVal = 0;
+    let bestTileDist = Infinity;
+
+    for (const { tx, ty, d } of tilesInLocus(locus)) {
+      const k = `${tx},${ty}`;
+      let tileVal = 0;
+      const surf = world.surfaces.get(k);
+      if (surf) {
+        if (surf.kind === m) tileVal += surf.amount;
+        else if (m === 'heat' && (surf.kind === 'fire' || surf.kind === 'lava')) tileVal += surf.amount;
+        else if (m === 'frost' && surf.kind === 'ice') tileVal += surf.amount;
+      }
+      const wall = world.walls.get(k);
+      if (wall && wall.hp > 0) {
+        if (wall.mat === m) tileVal += wall.hp;
+        else if (m === 'frost' && wall.mat === 'ice') tileVal += wall.hp;
+        else if (m === 'electric' && wall.mat === 'metal') tileVal += wall.hp * 0.25;
+      }
+      if (tileVal > 0) {
+        concentration += tileVal;
+        if (tileVal > bestTileVal || (Math.abs(tileVal - bestTileVal) <= 1e-6 && d < bestTileDist)) {
+          bestTileVal = tileVal;
+          bestTileDist = d;
+          bestTilePos = [(tx + 0.5) * TILE, (ty + 0.5) * TILE, 0];
+        }
+      }
+    }
+
+    let bestEntity: RpgEntity | undefined;
+    let bestEntityVal = 0;
+    let fallbackSource: RpgEntity | undefined;
+    let fallbackSourceVal = 0;
+
+    for (const { e } of entitiesInLocus(locus)) {
+      let val = 0;
+      switch (m) {
+        case 'water': val = e.wet; break;
+        case 'oil': val = e.oiled; break;
+        case 'heat': val = e.burning; break;
+        case 'frost':
+        case 'ice': val = e.frozen; break;
+        case 'electric': val = e.charged; break;
+        case 'poison': val = e.poisoned; break;
+        case 'acid': val = e.corroded; break;
+        case 'slime': val = e.slimed; break;
+        case 'blood': val = e.bleeding; break;
+        case 'gunpowder': val = e.gunpowdered; break;
+        case 'kinetic': val = Math.hypot(e.vx + e.walkX, e.vy + e.walkY) * 10; break;
+        case 'cohesion': val = e.maxHp - e.hp; break;
+        case 'damage': val = e.hp; break;
+        case 'mana':
+          for (const b of e.barriers.values()) val += b.hp;
+          break;
+        default: break;
+      }
+      if (e.imbued && e.imbued.remaining > 0 && e.imbued.reagent === m) {
+        val = Math.max(val, e.imbued.strength * 0.5);
+      }
+      if (val > 0) {
+        concentration += val;
+        if (srcNum !== undefined && e.id === srcNum) {
+          if (val > fallbackSourceVal) {
+            fallbackSourceVal = val;
+            fallbackSource = e;
+          }
+        } else if (val > bestEntityVal) {
+          bestEntityVal = val;
+          bestEntity = e;
+        }
+      }
+    }
+
+    const picked = bestEntity ?? (bestTilePos === undefined ? fallbackSource : undefined);
+    if (picked) {
+      return {
+        concentration,
+        hitPos: posOf(picked),
+        entityId: String(picked.id),
+      };
+    }
+    if (bestTilePos) {
+      return {
+        concentration,
+        hitPos: bestTilePos,
+      };
+    }
+    return {
+      concentration,
+      hitPos: [locus.pos[0], locus.pos[1], 0],
+    };
+  };
+
+  const applyManifest: SpatialWorldDriver['applyManifest'] = (
+    locus,
     measure,
     amount,
-    sign,
-    region,
-    locus,
-    dirMode,
+    _isStream,
+    _dt,
   ) => {
-    if (!(amount > 0)) return { absorbed: 0 };
-    const signed = sign < 0 ? -1 : 1;
-
-    // 1. Summoning (`creature`)
-    if (measure === 'creature') {
-      if (signed < 0 || world.entities.length >= MAX_ENTITIES) return { absorbed: 0 };
-      const unitCost = 35;
-      const n = Math.min(
-        4,
-        MAX_ENTITIES - world.entities.length,
-        Math.max(amount >= 12 ? 1 : 0, Math.floor(amount / unitCost)),
-      );
-      if (n <= 0) return { absorbed: 0 };
-      const hits: SpatialLocusData[] = [];
-      for (let k = 0; k < n; k++) {
-        const tx = clamp(region.center[0] / TILE + 0.35 * (k - (n - 1) * 0.5), 1, world.w - 2);
-        const ty = clamp(region.center[1] / TILE + (k % 2 === 0 ? 0.25 : -0.25), 1, world.h - 2);
-        const ally = world.addEntity('ally', tx, ty, 90);
-        hits.push(locusOf(ally, locus.forward));
-      }
-      return { absorbed: Math.min(amount, n * unitCost), hits };
+    if (!(amount > 0) || !Number.isFinite(amount) || !RPG_NATIVE_MEASURES.has(measure)) {
+      return { absorbed: 0, hitPos: [locus.pos[0], locus.pos[1], 0] };
     }
 
-    // 2. Teleportation (`teleport`)
-    if (measure === 'teleport') {
-      const caster =
-        locus.sourceId !== undefined
-          ? world.alive().find((e) => String(e.id) === locus.sourceId)
-          : world.alive().find((e) => e.name === 'caster');
-      const subject = caster ?? targetsIn(region, 0)[0]?.e;
-      if (!subject) return { absorbed: 0 };
-      const jump = clamp(amount * 0.08, 1.5, 8.0);
-      const fwd = norm(locus.forward, [1, 0, 0]);
-      const nx = clamp(subject.x + (fwd[0] * jump) / TILE, 1, world.w - 2);
-      const ny = clamp(subject.y + (fwd[1] * jump) / TILE, 1, world.h - 2);
-      if (!world.isWall(nx, ny)) {
-        subject.x = nx;
-        subject.y = ny;
-        return { absorbed: amount, hits: [locusOf(subject, fwd)] };
-      }
-      return { absorbed: amount * 0.25, hits: [locusOf(subject, fwd)] };
-    }
+    const dirX = locus.forward[0];
+    const dirY = locus.forward[1];
 
-    // 3. Transmutation (`transmute`: turns walls into puddles & chips walls)
-    if (measure === 'transmute') {
-      let used = 0;
-      for (const [k, hp] of [...world.walls.entries()]) {
-        if (hp <= 0 || used >= amount) continue;
-        const [wx, wy] = k.split(',').map(Number) as [number, number];
-        if (shapeDistance(region, [(wx + 0.5) * TILE, (wy + 0.5) * TILE, 0], TILE * 0.5) >= 0) {
-          world.walls.set(k, 0);
-          world.addWater(wx, wy);
-          used += 35;
+    if (isCircularLocus(locus)) {
+      const isPoint = !locus.shape || locus.shape.kind === 'point';
+      let cx = locus.pos[0] / TILE;
+      let cy = locus.pos[1] / TILE;
+      const r = isPoint ? 0.9 : Math.max(0.4, locusEffectiveRadius(locus, 1.2) / TILE);
+      if (isPoint && locus.entityId !== undefined) {
+        const exact = liveEntityById(locus.entityId);
+        if (exact && Math.hypot(exact.x - cx, exact.y - cy) <= 1.5) {
+          cx = exact.x;
+          cy = exact.y;
         }
       }
-      if (used === 0) {
-        used = placeTiles(region, amount, 25, 'water');
+      const res = world.applyMeasureAt(cx, cy, measure, amount, { radius: r, dirX, dirY });
+      const firstId = res.hitEntities[0];
+      const hitE = firstId !== undefined ? world.getEntity(firstId) : undefined;
+      return {
+        absorbed: clamp(res.absorbed, 0, amount),
+        hitPos: hitE ? posOf(hitE) : [cx * TILE, cy * TILE, 0],
+        ...(firstId !== undefined ? { hitEntityId: String(firstId) } : {}),
+        reactions: res.reactions,
+      };
+    }
+
+    // Non-disk geometric shape (`polygon` N-gon, `cone`, `wall`, `ring`): strictly shape-accurate.
+    const friendly = measure === 'cohesion' || measure === 'radiance' || measure === 'mana';
+    const isHostileCone = locus.shape?.kind === 'cone' && !friendly;
+    const coneExclId = isHostileCone
+      ? parseEntityId(locus.sourceId) ??
+        (world.caster &&
+        Math.hypot(world.caster.x * TILE - locus.pos[0], world.caster.y * TILE - locus.pos[1]) <= 1.25
+          ? world.caster.id
+          : undefined)
+      : undefined;
+    const coneExclEnt = coneExclId !== undefined ? world.getEntity(coneExclId) : undefined;
+    const casterTileX = coneExclEnt ? Math.floor(coneExclEnt.x) : -1;
+    const casterTileY = coneExclEnt ? Math.floor(coneExclEnt.y) : -1;
+
+    const insideEntities = entitiesInLocus(locus, !friendly);
+    const rawInsideTiles = tilesInLocus(locus);
+    const insideTiles =
+      isHostileCone && coneExclEnt
+        ? rawInsideTiles.filter(({ tx, ty }) => {
+            if (tx === casterTileX && ty === casterTileY) return false;
+            return Math.hypot(tx + 0.5 - coneExclEnt.x, ty + 0.5 - coneExclEnt.y) > coneExclEnt.radius + 0.4;
+          })
+        : rawInsideTiles;
+    let absorbed = 0;
+    let reactions = 0;
+    let hitEntityId: string | undefined;
+    let hitPos: Vec3 = [locus.pos[0], locus.pos[1], 0];
+
+    // Wall construction shapes build walls tile-by-tile strictly inside the shape first.
+    if (WALL_MEASURES.has(measure)) {
+      const mat = measure as WallMaterial;
+      const costPerWall = WALL_BASE_HP[mat] * 0.22;
+      const occupied = new Set(world.alive().map((e) => `${Math.floor(e.x)},${Math.floor(e.y)}`));
+      let rem = amount;
+      for (const { tx, ty } of insideTiles) {
+        if (rem < costPerWall * 0.4) break;
+        const k = `${tx},${ty}`;
+        if (occupied.has(k) || world.isWall(tx + 0.5, ty + 0.5)) continue;
+        const spent = Math.min(rem, costPerWall);
+        const frac = clamp(spent / costPerWall, 0.4, 1);
+        world.buildWall(tx, ty, mat, WALL_BASE_HP[mat] * frac);
+        absorbed += spent;
+        rem -= spent;
+        hitPos = [(tx + 0.5) * TILE, (ty + 0.5) * TILE, 0];
       }
-      return { absorbed: Math.min(amount, used) };
-    }
-
-    // 4. Liquids (`liquid`, `oil`, `blood`, `alcohol`, `slime`) -> wet entities + water puddles
-    if (
-      measure === 'liquid' ||
-      measure === 'oil' ||
-      measure === 'blood' ||
-      measure === 'alcohol' ||
-      measure === 'slime'
-    ) {
-      const ts = targetsIn(region, region.falloff);
-      const shares = distribute(amount * 0.6, ts.map((t) => t.w));
-      let absorbed = 0;
-      const hits: SpatialLocusData[] = [];
-      ts.forEach(({ e }, i) => {
-        const s = shares[i]!;
-        const before = e.wet;
-        e.wet = clamp(e.wet + s * 0.18, 0, 10);
-        if (measure === 'slime') {
-          e.frost = clamp(e.frost + s * 0.2, 0, 100);
-        } else if (measure === 'alcohol' || measure === 'oil') {
-          e.burn = clamp(e.burn + (e.burn > 0 ? s * 0.25 : 0), 0, 100);
-        }
-        absorbed += Math.max(Math.abs(e.wet - before) * 4, s * 0.5);
-        hits.push(locusOf(e, locus.forward));
-      });
-      const rem = Math.max(0, amount - absorbed);
-      absorbed += placeTiles(region, rem > 0 ? rem : amount * 0.4, 22, 'water');
-      return { absorbed: Math.min(amount, absorbed), hits };
-    }
-
-    // 5. Solids (`solid`, `granular`) -> place walls in empty tiles + blunt impact on enemies
-    if (measure === 'solid' || measure === 'granular') {
-      let absorbed = placeTiles(region, amount * 0.75, 30, 'wall');
-      const enemies = targetsIn(region, region.falloff).filter((t) => t.e.team !== 1);
-      const rem = Math.max(0, amount - absorbed);
-      if (enemies.length > 0 && rem > 0) {
-        const shares = distribute(rem, enemies.map((t) => t.w));
-        enemies.forEach(({ e }, i) => {
-          const s = shares[i]!;
-          const before = e.hp;
-          e.hp = clamp(e.hp - s * 0.35, 0, e.maxHp);
-          absorbed += Math.max((before - e.hp) / 0.35, s * 0.4);
+      if (rem > 0 && insideEntities.length > 0) {
+        const shares = distribute(rem, insideEntities.map((t) => t.w));
+        insideEntities.forEach(({ e }, idx) => {
+          const r = world.applyMeasureAt(e.x, e.y, measure, shares[idx]!, {
+            radius: 0.35,
+            dirX,
+            dirY,
+            ...(coneExclId !== undefined ? { ignoreEntityId: coneExclId } : {}),
+          });
+          absorbed += r.absorbed;
+          reactions += r.reactions;
+          if (r.absorbed > 0 && hitEntityId === undefined) {
+            hitEntityId = String(e.id);
+            hitPos = posOf(e);
+          }
         });
       }
-      return { absorbed: Math.min(amount, absorbed) };
+      return {
+        absorbed: clamp(absorbed, 0, amount),
+        hitPos,
+        ...(hitEntityId !== undefined ? { hitEntityId } : {}),
+        reactions,
+      };
     }
 
-    // 6. Healing & shield fortification (`healing`, `vitality`, `shield`, positive `cohesion`)
-    if (
-      measure === 'healing' ||
-      measure === 'vitality' ||
-      measure === 'shield' ||
-      (measure === 'cohesion' && signed > 0)
-    ) {
-      const allTargets = targetsIn(region, region.falloff);
-      const allies = allTargets.filter((t) => t.e.team === 1);
-      const ts = allies.length > 0 ? allies : allTargets;
-      if (ts.length === 0) return { absorbed: 0 };
-      const shares = distribute(amount, ts.map((t) => t.w));
-      let absorbed = 0;
-      const hits: SpatialLocusData[] = [];
-      const rate = measure === 'shield' ? 0.4 : 0.8;
-      ts.forEach(({ e }, i) => {
-        const s = shares[i]!;
-        if (signed < 0 && measure === 'vitality') {
-          const before = e.hp;
-          e.hp = clamp(e.hp - s * 0.6, 0, e.maxHp);
-          absorbed += Math.abs(before - e.hp) / 0.6;
-        } else {
-          const before = e.hp;
-          e.hp = clamp(e.hp + s * rate, 0, e.maxHp);
-          e.fear = Math.max(0, e.fear - s * 0.01);
-          absorbed += Math.max((e.hp - before) / rate, s * 0.25);
+    // Entities inside the shape receive weighted shares first.
+    if (insideEntities.length > 0) {
+      const entityBudget = SURFACE_MEASURES.has(measure) ? amount * 0.55 : amount;
+      const shares = distribute(entityBudget, insideEntities.map((t) => t.w));
+      insideEntities.forEach(({ e }, idx) => {
+        const share = shares[idx]!;
+        if (!(share > 0)) return;
+        const r = world.applyMeasureAt(e.x, e.y, measure, share, {
+          radius: Math.max(0.35, e.radius + 0.05),
+          dirX,
+          dirY,
+          ...(coneExclId !== undefined ? { ignoreEntityId: coneExclId } : {}),
+        });
+        absorbed += r.absorbed;
+        reactions += r.reactions;
+        if (r.absorbed > 0 && hitEntityId === undefined) {
+          hitEntityId = String(e.id);
+          hitPos = posOf(e);
         }
-        hits.push(locusOf(e, locus.forward));
       });
-      return { absorbed: Math.min(amount, absorbed), hits };
     }
 
-    // 7. Combat, elemental & status measures
-    const directional =
-      region.coneCos > -0.99 || region.shape?.concept === SPATIAL_SCOPES.line;
-    const rawTargets = targetsIn(region, region.falloff);
-    const ts = rawTargets.filter(
-      (t) => !(directional && locus.sourceId !== undefined && String(t.e.id) === locus.sourceId),
-    );
-    const hits: SpatialLocusData[] = [];
+    // Remaining budget acts on inside tiles (surfaces, walls, barriers).
+    let rem = Math.max(0, amount - absorbed);
+    if (rem > 0.25 && insideTiles.length > 0) {
+      if (SURFACE_MEASURES.has(measure)) {
+        const sk = measure as SurfaceKind;
+        const perTile = Math.max(15, (rem / insideTiles.length) * 1.4);
+        for (const { tx, ty } of insideTiles) {
+          if (rem <= 0.25) break;
+          if (world.isWall(tx + 0.5, ty + 0.5)) continue;
+          const added = world.setSurface(tx, ty, sk, Math.min(rem, perTile));
+          if (added > 0) {
+            absorbed += added;
+            rem -= added;
+            if (hitEntityId === undefined) hitPos = [(tx + 0.5) * TILE, (ty + 0.5) * TILE, 0];
+          }
+        }
+      } else {
+        const perTile = Math.max(12, rem / Math.max(1, insideTiles.length));
+        for (const { tx, ty } of insideTiles) {
+          if (rem <= 0.25) break;
+          const r = world.applyMeasureAt(tx + 0.5, ty + 0.5, measure, Math.min(rem, perTile), {
+            radius: 0.45,
+            dirX,
+            dirY,
+            ...(coneExclId !== undefined ? { ignoreEntityId: coneExclId } : {}),
+          });
+          if (r.absorbed > 0) {
+            absorbed += r.absorbed;
+            rem -= r.absorbed;
+            reactions += r.reactions;
+            if (hitEntityId === undefined) hitPos = [(tx + 0.5) * TILE, (ty + 0.5) * TILE, 0];
+          }
+        }
+      }
+    }
+
+    return {
+      absorbed: clamp(absorbed, 0, amount),
+      hitPos,
+      ...(hitEntityId !== undefined ? { hitEntityId } : {}),
+      reactions,
+    };
+  };
+
+  const applyTransmute: SpatialWorldDriver['applyTransmute'] = (locus, targetMeasure, amount) => {
+    if (!(amount > 0) || !Number.isFinite(amount)) {
+      return { absorbed: 0, converted: 0, hitPos: [locus.pos[0], locus.pos[1], 0] };
+    }
+    if (isCircularLocus(locus)) {
+      const r = Math.max(0.5, locusEffectiveRadius(locus, 1.5) / TILE);
+      const res = world.transmuteAt(locus.pos[0] / TILE, locus.pos[1] / TILE, r, targetMeasure, amount);
+      return { absorbed: clamp(res.absorbed, 0, amount), converted: res.converted, hitPos: [locus.pos[0], locus.pos[1], 0] };
+    }
+
+    let rem = amount;
     let absorbed = 0;
+    let converted = 0;
+    let hitPos: Vec3 = [locus.pos[0], locus.pos[1], 0];
+    for (const { tx, ty } of tilesInLocus(locus)) {
+      if (rem <= 1) break;
+      const res = world.transmuteAt(tx + 0.5, ty + 0.5, 0.45, targetMeasure, rem);
+      if (res.absorbed > 0) {
+        absorbed += res.absorbed;
+        rem -= res.absorbed;
+        converted += res.converted;
+        hitPos = [(tx + 0.5) * TILE, (ty + 0.5) * TILE, 0];
+      }
+    }
+    return { absorbed: clamp(absorbed, 0, amount), converted, hitPos };
+  };
 
-    if (measure === 'heat' || measure === 'lava') {
-      const shares = distribute(amount, ts.map((t) => t.w));
-      ts.forEach(({ e }, i) => {
-        const s = shares[i]!;
-        if (signed < 0) {
-          const b0 = e.burn;
-          e.burn = clamp(e.burn - s * 0.5, 0, 100);
-          e.frost = clamp(e.frost + s * 0.35, 0, 100);
-          absorbed += Math.max(Math.abs(b0 - e.burn), s * 0.65);
-        } else {
-          const b0 = e.burn;
-          e.burn = clamp(e.burn + s * (measure === 'lava' ? 0.55 : 0.45), 0, 100);
-          e.frost = Math.max(0, e.frost - s * 0.3);
-          const hpDmg = s * (measure === 'lava' ? 0.35 : 0.15);
-          e.hp = clamp(e.hp - hpDmg, 0, e.maxHp);
-          absorbed += Math.max(Math.abs(e.burn - b0) * 1.5, s * 0.85);
+  const applyExcavate: SpatialWorldDriver['applyExcavate'] = (locus, _measure, amount, hardness) => {
+    if (!(amount > 0) || !Number.isFinite(amount)) {
+      return { absorbed: 0, carved: 0, hitPos: [locus.pos[0], locus.pos[1], 0] };
+    }
+    const worldHardnessScale = clamp(1.5 / Math.max(0.1, hardness), 0.25, 4.0);
+    if (isCircularLocus(locus)) {
+      const r = Math.max(0.6, locusEffectiveRadius(locus, 1.5) / TILE);
+      const res = world.excavateAt(locus.pos[0] / TILE, locus.pos[1] / TILE, r, amount, worldHardnessScale);
+      return {
+        absorbed: clamp(res.absorbed, 0, amount),
+        carved: res.carved,
+        hitPos: res.hitPos ? [res.hitPos[0] * TILE, res.hitPos[1] * TILE, 0] : [locus.pos[0], locus.pos[1], 0],
+      };
+    }
+
+    let rem = amount;
+    let absorbed = 0;
+    let carved = 0;
+    let hitPos: Vec3 = [locus.pos[0], locus.pos[1], 0];
+    for (const { tx, ty } of tilesInLocus(locus)) {
+      if (rem <= 1e-6) break;
+      const res = world.excavateAt(tx + 0.5, ty + 0.5, 0.45, rem, worldHardnessScale);
+      if (res.absorbed > 0) {
+        absorbed += res.absorbed;
+        rem -= res.absorbed;
+        carved += res.carved;
+        if (res.hitPos) hitPos = [res.hitPos[0] * TILE, res.hitPos[1] * TILE, 0];
+      }
+    }
+    return { absorbed: clamp(absorbed, 0, amount), carved, hitPos };
+  };
+
+  const applyDispel: SpatialWorldDriver['applyDispel'] = (locus, _measure, amount, strength) => {
+    if (!(amount > 0) || !Number.isFinite(amount)) {
+      return { absorbed: 0, dispelled: 0, hitPos: [locus.pos[0], locus.pos[1], 0] };
+    }
+    const boost = clamp(strength / 10, 0.25, 3.0);
+    const r = Math.max(0.75, locusEffectiveRadius(locus, 2.0) / TILE);
+    const srcNum = parseEntityId(locus.sourceId);
+    const srcEnt = srcNum !== undefined ? world.getEntity(srcNum) : world.caster;
+    const dispelOpts = {
+      ...(srcNum !== undefined ? { sourceId: srcNum } : {}),
+      ...(srcEnt ? { sourceTeam: srcEnt.team } : {}),
+    };
+    if (isCircularLocus(locus)) {
+      const res = world.dispelAt(locus.pos[0] / TILE, locus.pos[1] / TILE, r, amount * boost, dispelOpts);
+      return {
+        absorbed: clamp(res.absorbed / boost, 0, amount),
+        dispelled: res.dispelled,
+        hitPos: [locus.pos[0], locus.pos[1], 0],
+      };
+    }
+
+    let rem = amount * boost;
+    let rawAbsorbed = 0;
+    let dispelled = 0;
+    for (const pt of samplePointsInSpatialLocus(locus, TILE, 2, 64)) {
+      if (rem <= 1e-6) break;
+      const res = world.dispelAt(pt[0] / TILE, pt[1] / TILE, 0.75, rem, dispelOpts);
+      rawAbsorbed += res.absorbed;
+      rem -= res.absorbed;
+      dispelled += res.dispelled;
+    }
+    return {
+      absorbed: clamp(rawAbsorbed / boost, 0, amount),
+      dispelled,
+      hitPos: [locus.pos[0], locus.pos[1], 0],
+    };
+  };
+
+  const applyImbue: SpatialWorldDriver['applyImbue'] = (locus, reagent, amount, duration) => {
+    if (!(amount > 0) || !(duration > 0) || !RPG_NATIVE_MEASURES.has(reagent)) {
+      return { absorbed: 0, count: 0, hitPos: [locus.pos[0], locus.pos[1], 0] };
+    }
+    const friendlyReagent = reagent === 'cohesion' || reagent === 'radiance' || reagent === 'mana';
+    const inside = entitiesInLocus(locus, !friendlyReagent);
+    if (inside.length === 0) {
+      return { absorbed: 0, count: 0, hitPos: [locus.pos[0], locus.pos[1], 0] };
+    }
+    const share = amount / inside.length;
+    let absorbed = 0;
+    let count = 0;
+    let hitEntityId: string | undefined;
+    let hitPos: Vec3 = [locus.pos[0], locus.pos[1], 0];
+    for (const { e } of inside) {
+      const res = world.imbueAt(e.x, e.y, 0.35, reagent, duration, share);
+      if (res.absorbed > 0) {
+        absorbed += res.absorbed;
+        count += res.count;
+        if (hitEntityId === undefined) {
+          hitEntityId = String(e.id);
+          hitPos = posOf(e);
         }
-        hits.push(locusOf(e, locus.forward));
-      });
-      if (measure === 'lava' && amount - absorbed > 0) {
-        absorbed += damageWalls(region, amount - absorbed, 0.5);
       }
-      return { absorbed: Math.min(amount, absorbed), hits };
+    }
+    return {
+      absorbed: clamp(absorbed, 0, amount),
+      count,
+      hitPos,
+      ...(hitEntityId !== undefined ? { hitEntityId } : {}),
+    };
+  };
+
+  const applyCatalyze: SpatialWorldDriver['applyCatalyze'] = (locus, measure, amount, boost) => {
+    if (!(amount > 0) || !Number.isFinite(amount)) {
+      return { absorbed: 0, reactions: 0, hitPos: [locus.pos[0], locus.pos[1], 0] };
+    }
+    if (isCircularLocus(locus)) {
+      const r = Math.max(0.8, locusEffectiveRadius(locus, 2.2) / TILE);
+      const res = world.catalyzeAt(locus.pos[0] / TILE, locus.pos[1] / TILE, r, boost, amount, measure);
+      return {
+        absorbed: clamp(res.absorbed, 0, amount),
+        reactions: res.reactions,
+        hitPos: res.hitPos
+          ? [res.hitPos[0] * TILE, res.hitPos[1] * TILE, 0]
+          : [locus.pos[0], locus.pos[1], 0],
+      };
     }
 
-    if (measure === 'frost') {
-      const shares = distribute(amount, ts.map((t) => t.w));
-      ts.forEach(({ e }, i) => {
-        const s = shares[i]!;
-        const f0 = e.frost;
-        e.frost = clamp(e.frost + signed * s * 0.6, 0, 100);
-        if (signed > 0) {
-          e.burn = Math.max(0, e.burn - s * 0.4);
-          e.hp = clamp(e.hp - s * 0.12, 0, e.maxHp);
+    let rem = amount;
+    let absorbed = 0;
+    let reactions = 0;
+    let hitPos: Vec3 = [locus.pos[0], locus.pos[1], 0];
+    let recordedHit = false;
+    for (const pt of samplePointsInSpatialLocus(locus, TILE * 1.5, 2, 48)) {
+      if (rem <= 0.5) break;
+      const res = world.catalyzeAt(pt[0] / TILE, pt[1] / TILE, 1.15, boost, rem, measure);
+      if (res.absorbed > 0 || res.reactions > 0) {
+        absorbed += res.absorbed;
+        rem -= res.absorbed;
+        reactions += res.reactions;
+        if (!recordedHit) {
+          hitPos = res.hitPos ? [res.hitPos[0] * TILE, res.hitPos[1] * TILE, 0] : [pt[0], pt[1], 0];
+          recordedHit = true;
         }
-        absorbed += Math.max(Math.abs(e.frost - f0) * 1.3, s * 0.8);
-        hits.push(locusOf(e, locus.forward));
-      });
-      return { absorbed: Math.min(amount, absorbed), hits };
-    }
-
-    if (measure === 'kinetic') {
-      const shares = distribute(amount, ts.map((t) => t.w));
-      ts.forEach(({ e }, i) => {
-        const s = shares[i]!;
-        const dv = Math.sqrt((2 * s * 10) / e.mass) / TILE;
-        const dir = resolveImpulseDir(region, posOf(e), dirMode, UP);
-        e.vx += dir[0] * dv * signed;
-        e.vy += dir[1] * dv * signed;
-        e.hp = clamp(e.hp - s * 0.2, 0, e.maxHp);
-        absorbed += s;
-        hits.push(locusOf(e, locus.forward));
-      });
-      if (amount - absorbed > 0) {
-        absorbed += damageWalls(region, amount - absorbed, 0.45);
       }
-      return { absorbed: Math.min(amount, absorbed), hits };
     }
+    return { absorbed: clamp(absorbed, 0, amount), reactions, hitPos };
+  };
 
-    if (measure === 'cohesion' && signed < 0) {
-      const shares = distribute(amount, ts.map((t) => t.w));
-      ts.forEach(({ e }, i) => {
-        const s = shares[i]!;
-        const before = e.hp;
-        e.hp = clamp(e.hp - s * 0.65, 0, e.maxHp);
-        absorbed += Math.min(s, Math.max((before - e.hp) / 0.65, s * 0.85));
-        hits.push(locusOf(e, locus.forward));
-      });
-      if (amount - absorbed > 0) {
-        absorbed += damageWalls(region, amount - absorbed, 0.7);
+  const applyDistill: SpatialWorldDriver['applyDistill'] = (locus, measure, amount, purity) => {
+    if (!(amount > 0) || !Number.isFinite(amount) || !SURFACE_MEASURES.has(measure)) {
+      return { absorbed: 0, refined: 0, hitPos: [locus.pos[0], locus.pos[1], 0] };
+    }
+    const pScale = clamp(purity, 0.25, 5.0);
+    let rem = amount;
+    let absorbed = 0;
+    let refined = 0;
+    let hitPos: Vec3 = [locus.pos[0], locus.pos[1], 0];
+
+    // Concentrate matching ground surfaces strictly inside the locus.
+    for (const { tx, ty } of tilesInLocus(locus)) {
+      if (rem <= 0.5) break;
+      const surf = world.surfaces.get(`${tx},${ty}`);
+      if (!surf || surf.kind !== measure) continue;
+      const room = Math.max(0, 100 - surf.amount);
+      const gain = Math.min(room, rem * pScale);
+      if (gain > 0.1) {
+        surf.amount += gain;
+        surf.ttl = Math.max(surf.ttl, 20 * Math.min(2, pScale));
+        const spent = Math.min(rem, gain / pScale);
+        rem -= spent;
+        absorbed += spent;
+        refined++;
+        hitPos = [(tx + 0.5) * TILE, (ty + 0.5) * TILE, 0];
       }
-      return { absorbed: Math.min(amount, absorbed), hits };
     }
 
-    if (measure === 'electricity') {
-      const shares = distribute(amount, ts.map((t) => t.w));
-      ts.forEach(({ e }, i) => {
-        const s = shares[i]!;
-        const wetMult = e.wet > 0.5 || world.isWater(e.x, e.y) ? 2.0 : 1.0;
-        const dmg = s * 0.65 * wetMult;
-        e.hp = clamp(e.hp - dmg, 0, e.maxHp);
-        const dv = Math.sqrt((2 * s * 4) / e.mass) / TILE;
-        const dir = resolveImpulseDir(region, posOf(e), dirMode, UP);
+    // Concentrate matching coatings on entities strictly inside the locus.
+    if (rem > 0.5) {
+      for (const { e } of entitiesInLocus(locus)) {
+        if (rem <= 0.5) break;
+        const field =
+          measure === 'water'
+            ? 'wet'
+            : measure === 'oil'
+              ? 'oiled'
+              : measure === 'acid'
+                ? 'corroded'
+                : measure === 'poison'
+                  ? 'poisoned'
+                  : measure === 'slime'
+                    ? 'slimed'
+                    : measure === 'blood'
+                      ? 'bleeding'
+                      : null;
+        if (!field) continue;
+        const cur = e[field];
+        if (cur <= 1 || cur >= 99.5) continue;
+        const gain = Math.min(100 - cur, rem * pScale);
+        if (gain > 0.1) {
+          e[field] = cur + gain;
+          const spent = Math.min(rem, gain / pScale);
+          rem -= spent;
+          absorbed += spent;
+          refined++;
+          hitPos = posOf(e);
+        }
+      }
+    }
+
+    return { absorbed: clamp(absorbed, 0, amount), refined, hitPos };
+  };
+
+  const applyAlloy: SpatialWorldDriver['applyAlloy'] = (locus, measure, amount, temper) => {
+    if (!(amount > 0) || !Number.isFinite(amount)) {
+      return { absorbed: 0, hardened: 0, hitPos: [locus.pos[0], locus.pos[1], 0] };
+    }
+    const mult = clamp(1 + temper * 0.25, 1.1, 2.5);
+    let rem = amount;
+    let absorbed = 0;
+    let hardened = 0;
+    let hitPos: Vec3 = [locus.pos[0], locus.pos[1], 0];
+
+    for (const { tx, ty } of tilesInLocus(locus)) {
+      if (rem < 8) break;
+      const k = `${tx},${ty}`;
+      const wall = world.walls.get(k);
+      if (!wall || wall.hp <= 0) continue;
+
+      if (wall.mat === 'wood' && (measure === 'stone' || measure === 'metal')) {
+        const spent = Math.min(rem, 26);
+        world.buildWall(tx, ty, 'stone', WALL_BASE_HP.stone * Math.min(1.5, mult));
+        rem -= spent;
+        absorbed += spent;
+        hardened++;
+        hitPos = [(tx + 0.5) * TILE, (ty + 0.5) * TILE, 0];
+        continue;
+      }
+      if (wall.mat === 'stone' && (measure === 'metal' || measure === 'lava')) {
+        const spent = Math.min(rem, 32);
+        world.buildWall(tx, ty, 'metal', WALL_BASE_HP.metal * Math.min(1.5, mult));
+        rem -= spent;
+        absorbed += spent;
+        hardened++;
+        hitPos = [(tx + 0.5) * TILE, (ty + 0.5) * TILE, 0];
+        continue;
+      }
+      const capHp = WALL_BASE_HP[wall.mat] * mult;
+      const room = Math.max(0, capHp - wall.hp);
+      if (room > 1) {
+        const addHp = Math.min(room, rem * 4);
+        wall.maxHp = Math.max(wall.maxHp, capHp);
+        wall.hp += addHp;
+        const spent = Math.min(rem, addHp / 4);
+        rem -= spent;
+        absorbed += spent;
+        hardened++;
+        hitPos = [(tx + 0.5) * TILE, (ty + 0.5) * TILE, 0];
+      }
+    }
+
+    return { absorbed: clamp(absorbed, 0, amount), hardened, hitPos };
+  };
+
+  const applyTeleport: SpatialWorldDriver['applyTeleport'] = (
+    entityId,
+    origin,
+    targetPos,
+    maxRange,
+    amount,
+  ) => {
+    if (!(amount > 0) || !(maxRange > 0)) {
+      return { absorbed: 0, moved: false, newPos: [origin[0], origin[1], 0] };
+    }
+    const subject =
+      (entityId !== undefined ? liveEntityById(entityId) : undefined) ??
+      world.caster ??
+      world
+        .alive()
+        .filter((e) => Math.hypot(e.x * TILE - origin[0], e.y * TILE - origin[1]) <= 2.5)
+        .sort(
+          (a, b) =>
+            Math.hypot(a.x * TILE - origin[0], a.y * TILE - origin[1]) -
+            Math.hypot(b.x * TILE - origin[0], b.y * TILE - origin[1]),
+        )[0];
+
+    if (!subject || subject.hp <= 0) {
+      return { absorbed: 0, moved: false, newPos: [origin[0], origin[1], 0] };
+    }
+    const curPos = posOf(subject);
+    const d = Math.hypot(targetPos[0] - curPos[0], targetPos[1] - curPos[1]);
+    if (d > maxRange + 1e-6 || d < 1e-4) {
+      return { absorbed: 0, moved: false, newPos: curPos };
+    }
+    const res = world.teleportEntity(subject.id, targetPos[0] / TILE, targetPos[1] / TILE);
+    if (!res.moved) {
+      return { absorbed: 0, moved: false, newPos: [res.pos[0] * TILE, res.pos[1] * TILE, 0] };
+    }
+    const absorbed = Math.min(amount, Math.max(1, res.dist * TILE * 2.5));
+    return { absorbed, moved: true, newPos: [res.pos[0] * TILE, res.pos[1] * TILE, 0] };
+  };
+
+  const applySwap: SpatialWorldDriver['applySwap'] = (
+    sourceEntityId,
+    targetEntityId,
+    maxRange,
+    amount,
+  ) => {
+    const a = (sourceEntityId !== undefined ? liveEntityById(sourceEntityId) : undefined) ?? world.caster;
+    if (!a || a.hp <= 0 || !(amount > 0) || !(maxRange > 0)) {
+      return { absorbed: 0, swapped: false, posA: a ? posOf(a) : [0, 0, 0], posB: [0, 0, 0] };
+    }
+    const b =
+      (targetEntityId !== undefined ? liveEntityById(targetEntityId) : undefined) ??
+      world
+        .alive()
+        .filter((e) => e.id !== a.id && Math.hypot(e.x - a.x, e.y - a.y) * TILE <= maxRange)
+        .sort((x, y) => Math.hypot(x.x - a.x, x.y - a.y) - Math.hypot(y.x - a.x, y.y - a.y))[0];
+
+    if (!b || b.hp <= 0 || a.id === b.id) {
+      return { absorbed: 0, swapped: false, posA: posOf(a), posB: b ? posOf(b) : posOf(a) };
+    }
+    const d = Math.hypot(b.x - a.x, b.y - a.y) * TILE;
+    if (d > maxRange + 1e-6) {
+      return { absorbed: 0, swapped: false, posA: posOf(a), posB: posOf(b) };
+    }
+    const res = world.swapEntities(a.id, b.id);
+    if (!res.swapped) {
+      return { absorbed: 0, swapped: false, posA: posOf(a), posB: posOf(b) };
+    }
+    return {
+      absorbed: Math.min(amount, Math.max(2, res.dist * TILE * 3.0)),
+      swapped: true,
+      posA: posOf(a),
+      posB: posOf(b),
+    };
+  };
+
+  const applyLaunch: SpatialWorldDriver['applyLaunch'] = (locus, _measure, amount, impulseScale) => {
+    if (!(amount > 0) || !(impulseScale > 0)) {
+      return { absorbed: 0, launched: false, hitPos: [locus.pos[0], locus.pos[1], 0] };
+    }
+    const targets = entitiesInLocus(locus, true).filter(({ e }) => e.anchored < 0.95);
+    if (targets.length === 0) {
+      return { absorbed: 0, launched: false, hitPos: [locus.pos[0], locus.pos[1], 0] };
+    }
+    const dir = norm([locus.forward[0], locus.forward[1], 0], [1, 0, 0]);
+    const shares = distribute(amount, targets.map((t) => t.w));
+    let absorbed = 0;
+    let hitEntityId: string | undefined;
+    let hitPos: Vec3 = [locus.pos[0], locus.pos[1], 0];
+
+    targets.forEach(({ e }, idx) => {
+      const s = shares[idx]!;
+      const scaleFactor = 1 - e.anchored * 0.85;
+      const dv = (Math.sqrt((2 * s * impulseScale * 4) / Math.max(10, e.mass)) * scaleFactor) / TILE;
+      if (dv > 1e-5) {
         e.vx += dir[0] * dv;
         e.vy += dir[1] * dv;
-        absorbed += s;
-        hits.push(locusOf(e, locus.forward));
-      });
-      if (amount - absorbed > 0) {
-        absorbed += damageWalls(region, amount - absorbed, 0.4);
-      }
-      return { absorbed: Math.min(amount, absorbed), hits };
-    }
-
-    if (measure === 'acid' || measure === 'poison') {
-      const shares = distribute(amount, ts.map((t) => t.w));
-      ts.forEach(({ e }, i) => {
-        const s = shares[i]!;
-        e.hp = clamp(e.hp - s * 0.6, 0, e.maxHp);
-        if (measure === 'poison') e.burn = clamp(e.burn + s * 0.18, 0, 100);
-        absorbed += s;
-        hits.push(locusOf(e, locus.forward));
-      });
-      if (measure === 'acid' && amount - absorbed > 0) {
-        absorbed += damageWalls(region, amount - absorbed, 0.9);
-      }
-      return { absorbed: Math.min(amount, absorbed), hits };
-    }
-
-    if (measure === 'fear' || measure === 'curse' || measure === 'corruption') {
-      const shares = distribute(amount, ts.map((t) => t.w));
-      ts.forEach(({ e }, i) => {
-        const s = shares[i]!;
-        const f0 = e.fear;
-        e.fear = clamp(e.fear + signed * s * 0.025, 0, 1);
-        if ((measure === 'curse' || measure === 'corruption') && signed > 0) {
-          e.hp = clamp(e.hp - s * 0.35, 0, e.maxHp);
+        absorbed += s * scaleFactor;
+        if (hitEntityId === undefined) {
+          hitEntityId = String(e.id);
+          hitPos = posOf(e);
         }
-        absorbed += Math.max(Math.abs(e.fear - f0) * 40, s * 0.75);
-        hits.push(locusOf(e, locus.forward));
-      });
-      return { absorbed: Math.min(amount, absorbed), hits };
-    }
+      }
+    });
 
-    if (measure === 'radiance' || measure === 'mana' || measure === 'spirit') {
-      const shares = distribute(amount, ts.map((t) => t.w));
-      ts.forEach(({ e }, i) => {
-        const s = shares[i]!;
-        if (e.team === 1) {
-          e.fear = Math.max(0, e.fear - s * 0.02);
-          e.hp = clamp(e.hp + s * 0.25, 0, e.maxHp);
-        } else {
-          e.hp = clamp(e.hp - s * 0.35, 0, e.maxHp);
-          if (measure === 'radiance') e.burn = clamp(e.burn + s * 0.2, 0, 100);
-        }
-        absorbed += s * 0.85;
-        hits.push(locusOf(e, locus.forward));
-      });
-      return { absorbed: Math.min(amount, absorbed), hits };
-    }
-
-    // Pure social/occult measures not native to RPG dissipate honestly as unhandled.
-    return { absorbed: 0 };
+    return {
+      absorbed: clamp(absorbed, 0, amount),
+      launched: absorbed > 0,
+      hitPos,
+      ...(hitEntityId !== undefined ? { hitEntityId } : {}),
+    };
   };
 
-  const applyModulate: SpatialWorldDriver['applyModulate'] = (
-    kind,
+  const setBarrier: SpatialWorldDriver['setBarrier'] = (channelId, locus, measure, strength) => {
+    const hp = Math.max(1, strength);
+    const srcNum = parseEntityId(locus.sourceId);
+    const srcEnt = srcNum !== undefined ? world.getEntity(srcNum) : world.caster;
+    if (locus.shape?.kind === 'wall') {
+      const { side } = makeSpatialFrame(locus.forward, locus.normal, 2);
+      const hw = Math.max(0.25, locus.shape.width * 0.5);
+      const p1 = addScaled(locus.pos, side, -hw);
+      const p2 = addScaled(locus.pos, side, hw);
+      world.setBarrier(channelId, {
+        channelId,
+        x: p1[0] / TILE,
+        y: p1[1] / TILE,
+        x2: p2[0] / TILE,
+        y2: p2[1] / TILE,
+        radius: Math.max(0.3, (locus.shape.thickness * 0.5) / TILE),
+        hp,
+        maxHp: hp,
+        element: measure,
+        ...(srcNum !== undefined ? { sourceId: srcNum } : {}),
+        ...(srcEnt ? { team: srcEnt.team } : {}),
+      });
+      return;
+    }
+
+    const owner = liveEntityById(locus.entityId);
+    const r = Math.max(0.5, locusEffectiveRadius(locus, 1.35) / TILE);
+    const barrierTeam = owner?.team ?? srcEnt?.team;
+    const barrierSourceId = owner?.id ?? srcNum;
+    world.setBarrier(channelId, {
+      channelId,
+      x: (owner ? owner.x * TILE : locus.pos[0]) / TILE,
+      y: (owner ? owner.y * TILE : locus.pos[1]) / TILE,
+      radius: r,
+      hp,
+      maxHp: hp,
+      element: measure,
+      ...(owner ? { entityId: owner.id } : {}),
+      ...(barrierSourceId !== undefined ? { sourceId: barrierSourceId } : {}),
+      ...(barrierTeam !== undefined ? { team: barrierTeam } : {}),
+    });
+  };
+
+  const updateBarrier: SpatialWorldDriver['updateBarrier'] = (channelId, locus, strength) => {
+    const bar = world.barriers.get(channelId);
+    if (!bar) return; // Never resurrect a shattered barrier.
+    if (locus.shape?.kind === 'wall') {
+      const { side } = makeSpatialFrame(locus.forward, locus.normal, 2);
+      const hw = Math.max(0.25, locus.shape.width * 0.5);
+      const p1 = addScaled(locus.pos, side, -hw);
+      const p2 = addScaled(locus.pos, side, hw);
+      bar.x = p1[0] / TILE;
+      bar.y = p1[1] / TILE;
+      bar.x2 = p2[0] / TILE;
+      bar.y2 = p2[1] / TILE;
+      bar.radius = Math.max(0.3, (locus.shape.thickness * 0.5) / TILE);
+    } else if (bar.entityId === undefined) {
+      bar.x = locus.pos[0] / TILE;
+      bar.y = locus.pos[1] / TILE;
+      bar.radius = Math.max(0.5, locusEffectiveRadius(locus, bar.radius * TILE) / TILE);
+    }
+    if (strength > bar.maxHp) {
+      bar.maxHp = strength;
+    }
+    bar.hp = Math.min(bar.hp, bar.maxHp);
+  };
+
+  const removeBarrier = (channelId: number): void => {
+    world.removeBarrier(channelId);
+  };
+
+  const drainBrokenBarriers = (): number[] => world.drainBrokenBarriers();
+
+  const setField: SpatialWorldDriver['setField'] = (channelId, kind, locus, _measure, value) => {
+    fieldKinds.set(channelId, kind);
+    const srcNum = parseEntityId(locus.sourceId);
+    const srcEnt = srcNum !== undefined ? world.getEntity(srcNum) : world.caster;
+    world.setField(channelId, {
+      kind,
+      x: locus.pos[0] / TILE,
+      y: locus.pos[1] / TILE,
+      radius: Math.max(0.5, locusEffectiveRadius(locus, 2.2) / TILE),
+      strength: calibrateFieldStrength(kind, value),
+      ...(srcNum !== undefined ? { sourceId: srcNum } : {}),
+      ...(srcEnt ? { team: srcEnt.team } : {}),
+    });
+  };
+
+  const updateField: SpatialWorldDriver['updateField'] = (channelId, locus, value) => {
+    const kind = fieldKinds.get(channelId);
+    const existing = world.fields.get(channelId);
+    if (!kind || !existing) return;
+    existing.x = locus.pos[0] / TILE;
+    existing.y = locus.pos[1] / TILE;
+    existing.radius = Math.max(0.5, locusEffectiveRadius(locus, existing.radius * TILE) / TILE);
+    existing.strength = calibrateFieldStrength(kind, value);
+  };
+
+  const removeField = (channelId: number): void => {
+    fieldKinds.delete(channelId);
+    world.removeField(channelId);
+  };
+
+  const setTether: SpatialWorldDriver['setTether'] = (
+    channelId,
+    fromPos,
+    toPos,
+    fromEntityId,
+    toEntityId,
     _measure,
-    strength,
-    region,
+    stiffness,
+    maxLength,
   ) => {
-    const k = Math.round(kind);
-    const affected = targetsIn(region, 0).map((t) => t.e);
-    const handle = nextHandle++;
+    const a =
+      liveEntityById(fromEntityId) ??
+      world
+        .alive()
+        .filter((e) => Math.hypot(e.x * TILE - fromPos[0], e.y * TILE - fromPos[1]) <= 1.6)
+        .sort(
+          (x, y) =>
+            Math.hypot(x.x * TILE - fromPos[0], x.y * TILE - fromPos[1]) -
+            Math.hypot(y.x * TILE - fromPos[0], y.y * TILE - fromPos[1]),
+        )[0];
+    const b =
+      liveEntityById(toEntityId) ??
+      world
+        .alive()
+        .filter((e) => e.id !== a?.id && Math.hypot(e.x * TILE - toPos[0], e.y * TILE - toPos[1]) <= 1.6)
+        .sort(
+          (x, y) =>
+            Math.hypot(x.x * TILE - toPos[0], x.y * TILE - toPos[1]) -
+            Math.hypot(y.x * TILE - toPos[0], y.y * TILE - toPos[1]),
+        )[0];
 
-    let factor = 1;
-    if (k === MOD_KIND.HASTE) {
-      factor = strength >= 0 ? 1 + strength : Math.max(0.2, 1 + strength * 0.65);
-    } else if (k === MOD_KIND.FRICTION) {
-      factor = clamp(1 - Math.abs(strength) * 0.45, 0.15, 1);
-    } else if (k === MOD_KIND.GRAVITY) {
-      factor = clamp(1 - strength * 0.3, 0.25, 2.5);
-    } else if (k === MOD_KIND.SHIELD || k === MOD_KIND.WARD_SEAL) {
-      factor = 1.05;
-    } else {
-      return null;
-    }
+    const ax = a ? a.x : fromPos[0] / TILE;
+    const ay = a ? a.y : fromPos[1] / TILE;
+    const bx = b ? b.x : toPos[0] / TILE;
+    const by = b ? b.y : toPos[1] / TILE;
+    const restLen = clamp(Math.hypot(bx - ax, by - ay) * 0.85, 0.25, Math.max(0.5, maxLength / TILE));
 
-    for (const e of affected) {
-      e.haste.set(handle, factor);
-    }
-    mods.set(handle, { entities: affected });
-    return { handle, costScale: Math.max(1, affected.length) };
+    world.setTether(channelId, {
+      ...(a ? { aEntityId: a.id } : {}),
+      ax,
+      ay,
+      ...(b ? { bEntityId: b.id } : {}),
+      bx,
+      by,
+      restLength: restLen,
+      stiffness: Math.max(0.5, stiffness * 12),
+      damping: Math.sqrt(Math.max(1, stiffness)) * 8,
+    });
+
+    tetherMeta.set(channelId, {
+      ...(a ? { fromEntityId: a.id } : {}),
+      ...(b ? { toEntityId: b.id } : {}),
+      fromPos: [ax * TILE, ay * TILE, 0],
+      toPos: [bx * TILE, by * TILE, 0],
+      maxLength: Math.max(0.5, maxLength),
+    });
   };
 
-  const revokeModulate: SpatialWorldDriver['revokeModulate'] = (handle) => {
-    const mod = mods.get(handle);
-    if (!mod) return;
-    for (const e of mod.entities) {
-      e.haste.delete(handle);
-    }
-    mods.delete(handle);
+  const removeTether = (channelId: number): void => {
+    tetherMeta.delete(channelId);
+    world.removeTether(channelId);
   };
 
-  const senseCondition: SpatialWorldDriver['senseCondition'] = (
-    kind,
-    radius,
-    threshold,
-    locus,
-  ) => {
-    const k = Math.round(kind);
-    const alive = world.alive();
-
-    // If locus specifies an exact struck entity (from carrier contact), inspect it first.
-    const candidates: Entity[] = [];
-    if (locus.entityId !== undefined) {
-      const exact = alive.find((e) => String(e.id) === locus.entityId);
-      if (exact) candidates.push(exact);
+  const isTetherSnapped = (channelId: number): boolean => {
+    const meta = tetherMeta.get(channelId);
+    if (!meta || !world.tethers.has(channelId)) return true;
+    const ea = meta.fromEntityId !== undefined ? world.getEntity(meta.fromEntityId) : undefined;
+    const eb = meta.toEntityId !== undefined ? world.getEntity(meta.toEntityId) : undefined;
+    if (meta.fromEntityId !== undefined && (!ea || ea.hp <= 0)) return true;
+    if (meta.toEntityId !== undefined && (!eb || eb.hp <= 0)) return true;
+    const pa: Vec3 = ea ? posOf(ea) : meta.fromPos;
+    const pb: Vec3 = eb ? posOf(eb) : meta.toPos;
+    if (dist(pa, pb) > meta.maxLength * 1.5) {
+      removeTether(channelId);
+      return true;
     }
-    if (candidates.length === 0) {
-      for (const e of alive) {
-        if (locus.sourceId !== undefined && String(e.id) === locus.sourceId) continue;
-        const p = posOf(e);
-        if (Math.hypot(p[0] - locus.pos[0], p[1] - locus.pos[1]) <= radius + e.radius * TILE) {
-          candidates.push(e);
-        }
-      }
-    }
-
-    const hits: SpatialLocusData[] = [];
-    let intensity = 0;
-
-    for (const e of candidates) {
-      let score = 0;
-      switch (k) {
-        case SENSOR_KIND.PROXIMITY:
-          if (e.team === 2 || (locus.sourceId !== undefined && String(e.id) !== locus.sourceId)) {
-            score = 1;
-          }
-          break;
-        case SENSOR_KIND.WET:
-        case SENSOR_KIND.BLOODY:
-        case SENSOR_KIND.OILED:
-        case SENSOR_KIND.SLIMED:
-          score = e.wet + (world.isWater(e.x, e.y) ? 2 : 0);
-          break;
-        case SENSOR_KIND.BURNING:
-          score = e.burn;
-          break;
-        case SENSOR_KIND.FROZEN:
-          score = e.frost;
-          break;
-        case SENSOR_KIND.POISONED:
-          score = e.burn + (e.hp < e.maxHp ? 2 : 0);
-          break;
-        case SENSOR_KIND.LOW_HP:
-          score = e.hp < e.maxHp * 0.5 ? (e.maxHp - e.hp) / Math.max(1, e.maxHp) * 100 : 0;
-          break;
-        default:
-          score = e.team === 2 ? 1 : 0;
-          break;
-      }
-      if (score > 0) {
-        intensity += score;
-        hits.push(locusOf(e, locus.forward));
-      }
-    }
-
-    const effThreshold =
-      k === SENSOR_KIND.PROXIMITY
-        ? Math.min(threshold, 1)
-        : k === SENSOR_KIND.WET
-          ? Math.min(threshold, 0.5)
-          : Math.max(0.5, threshold);
-    return { triggered: intensity >= effThreshold, intensity, hits };
+    return false;
   };
 
   return {
     name: 'rpg',
     dims: 2,
-    gravity: [0, 0, 0],
+    gravity: GRAVITY,
     up: UP,
+    defaultNormal: DEFAULT_NORMAL,
     nativeMeasures: RPG_NATIVE_MEASURES,
-    nativeConcepts: ALL_SPATIAL_CONCEPTS,
+    nativeConcepts: RPG_NATIVE_CONCEPTS,
     step: (dt) => world.step(dt),
-    probe,
-    locate,
-    deliverMeasure,
-    applyModulate,
-    revokeModulate,
-    senseCondition,
+    getEntities,
+    getEntity,
+    getCasterEntity,
+    getBounds,
+    raycast,
+    projectToSurface,
+    querySubstance,
+    applyManifest,
+    applyTransmute,
+    applyExcavate,
+    applyDispel,
+    applyImbue,
+    applyCatalyze,
+    applyDistill,
+    applyAlloy,
+    applyTeleport,
+    applySwap,
+    applyLaunch,
+    setBarrier,
+    updateBarrier,
+    removeBarrier,
+    drainBrokenBarriers,
+    setField,
+    updateField,
+    removeField,
+    setTether,
+    removeTether,
+    isTetherSnapped,
   };
 }
