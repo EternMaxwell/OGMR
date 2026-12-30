@@ -1,0 +1,297 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CMAKE_BUILD_PARALLEL_LEVEL: '2'
+
+jobs:
+  hygiene:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Compare packaged licenses byte for byte
+        run: |
+          cmp LICENSE native/LICENSE
+          cmp LICENSE bindings/node/LICENSE
+
+      - name: Check tracked text for CJK outside the translation sources and specs
+        env:
+          LC_ALL: C.UTF-8
+        run: |
+          cjk='[\p{sc:Han}\p{sc:Hiragana}\p{sc:Katakana}\p{sc:Hangul}\p{sc:Bopomofo}\x{3000}-\x{303f}\x{ff00}-\x{ffef}]'
+          status=0
+          git grep -nIP "$cjk" -- . \
+            ':(exclude)formal/OGMR/Spec/I18nZh.lean' \
+            ':(exclude,glob)spec/*.zh-CN.md' || status=$?
+          # Only exit code 1 means the search succeeded with no matches.
+          if (( status == 0 )); then
+            echo 'Unexpected CJK characters in the files above.' >&2
+            exit 1
+          fi
+          (( status == 1 ))
+
+  formal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install elan
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+            | sh -s -- --default-toolchain none -y
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      # SpecGen compares source and .olean mtimes, so rebuild from each checkout.
+      - uses: actions/cache@v6
+        with:
+          path: ~/.elan/toolchains
+          key: elan-${{ runner.os }}-${{ hashFiles('formal/lean-toolchain') }}
+
+      - name: Verify Lean, generated artifacts and the oracle CLI
+        working-directory: formal
+        run: |
+          lake build
+          lake exe ogmr_spec_gen --check
+          lake exe ogmr_verify
+          protocol=$(lake exe ogmr_verify --protocol-version)
+          [[ "$protocol" == 'ogmr-oracle/1' ]]
+          lake exe ogmr_verify --version
+          if lake exe ogmr_verify --eval --version; then
+            echo 'The oracle accepted mutually exclusive flags.' >&2
+            exit 1
+          fi
+
+      - name: Locate the compiled oracle
+        working-directory: formal
+        run: |
+          oracle=$(lake query ogmr_verify)
+          install -m 755 "$oracle" "$RUNNER_TEMP/ogmr_verify"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ogmr-verify-linux-x64
+          path: ${{ runner.temp }}/ogmr_verify
+          if-no-files-found: error
+          retention-days: 1
+
+  native:
+    needs: [formal]
+    name: Native (${{ matrix.os }}, ${{ matrix.compiler }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            compiler: gcc
+            cc: gcc
+            cxx: g++
+            oracle: true
+            asan: true
+          - os: ubuntu-24.04
+            compiler: clang
+            cc: clang
+            cxx: clang++
+            oracle: true
+            asan: false
+          - os: macos-15
+            compiler: apple-clang
+            cc: clang
+            cxx: clang++
+            oracle: false
+            asan: false
+          - os: windows-2025
+            compiler: msvc
+            oracle: false
+            asan: false
+    env:
+      CC: ${{ matrix.cc }}
+      CXX: ${{ matrix.cxx }}
+      OGMR_REQUIRE_VECTORS: '1'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        if: matrix.oracle
+        with:
+          name: ogmr-verify-linux-x64
+          path: oracle
+
+      - name: Test shared and static SDKs and their detached C and C++ consumers
+        env:
+          USE_ORACLE: ${{ matrix.oracle }}
+        run: |
+          root=$PWD
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            root=$(cygpath -m "$PWD")
+          fi
+
+          oracle=(-DOGMR_ORACLE_MODE=OFF)
+          if [[ "$USE_ORACLE" == true ]]; then
+            chmod +x oracle/ogmr_verify
+            oracle=(-DOGMR_ORACLE_MODE=REQUIRED -DOGMR_ORACLE_PROVIDER=PREBUILT
+                    "-DOGMR_VERIFY_EXE=$root/oracle/ogmr_verify")
+          fi
+
+          build_sdk() {
+            local linkage=$1
+            local build="build/$linkage" consumer="build/consumer-$linkage"
+            local prefix="$root/stage/$linkage"
+            shift
+
+            cmake -S native -B "$build" -DCMAKE_BUILD_TYPE=Release \
+              -DOGMR_GTEST_PROVIDER=FETCH -DOGMR_WARNINGS_AS_ERRORS=ON \
+              "${oracle[@]}" "$@"
+            cmake --build "$build" --config Release
+            if [[ "$linkage" == shared ]]; then
+              ctest --test-dir "$build" -C Release --output-on-failure --no-tests=error
+            fi
+            cmake --install "$build" --config Release --prefix "$prefix"
+            cmp native/LICENSE "$prefix/share/licenses/ogmr/LICENSE"
+            cmp native/third_party/yyjson/LICENSE "$prefix/share/licenses/ogmr/LICENSE.yyjson"
+
+            cmake -S native/tests/consumer -B "$consumer" -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_PREFIX_PATH="$prefix"
+            cmake --build "$consumer" --config Release
+            ctest --test-dir "$consumer" -C Release --output-on-failure --no-tests=error
+          }
+
+          build_sdk shared -DOGMR_BUILD_SHARED=ON -DOGMR_BUILD_TESTS=ON -DOGMR_CHECK_EXPORTS=ON
+          build_sdk static -DOGMR_BUILD_SHARED=OFF -DOGMR_BUILD_TESTS=OFF
+
+      - name: Run the static AddressSanitizer suite with the Lean oracle
+        if: matrix.asan
+        run: |
+          cmake -S native -B build/asan -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DOGMR_BUILD_SHARED=OFF -DOGMR_BUILD_TESTS=ON -DOGMR_ENABLE_ASAN=ON \
+            -DOGMR_WARNINGS_AS_ERRORS=ON -DOGMR_GTEST_PROVIDER=FETCH \
+            -DOGMR_ORACLE_MODE=REQUIRED -DOGMR_ORACLE_PROVIDER=PREBUILT \
+            -DOGMR_VERIFY_EXE="$PWD/oracle/ogmr_verify"
+          cmake --build build/asan --config RelWithDebInfo
+          ctest --test-dir build/asan -C RelWithDebInfo --output-on-failure --no-tests=error
+
+  node-and-examples:
+    name: Node and examples (${{ matrix.platform_tag }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            platform_tag: linux-x64-gnu
+            test_destdir: true
+          - os: macos-15
+            platform_tag: darwin-arm64
+            test_destdir: false
+          - os: windows-2025
+            platform_tag: win32-x64
+            test_destdir: false
+    env:
+      PLATFORM_TAG: ${{ matrix.platform_tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: |
+            bindings/node/package-lock.json
+            examples/ts/package-lock.json
+
+      - name: Compile and typecheck the binding
+        run: |
+          npm --prefix bindings/node ci
+          npm --prefix bindings/node run build
+          npm --prefix bindings/node run typecheck
+
+      - name: Stage and test SOURCE + SHARED
+        run: |
+          cmake -S bindings/node -B build/node-shared -DCMAKE_BUILD_TYPE=Release \
+            -DOGMR_NODE_PROVIDER=SOURCE -DOGMR_NODE_LINKAGE=SHARED \
+            -DOGMR_NODE_WARNINGS_AS_ERRORS=ON
+          cmake --build build/node-shared --config Release
+          cmake --install build/node-shared --config Release --prefix bindings/node
+          npm --prefix bindings/node test
+          npm --prefix bindings/node run test:package
+
+      - name: Check single DESTDIR staging and regular SONAME file
+        if: matrix.test_destdir
+        run: |
+          DESTDIR=$(mktemp -d "$RUNNER_TEMP/ogmr.XXXXXX")
+          export DESTDIR
+          cmake --install build/node-shared --config Release --prefix /usr
+          stage="$DESTDIR/usr/prebuilds/$PLATFORM_TAG"
+          test -f "$stage/ogmr_node.node"
+          test -f "$stage/libogmr.so.1"
+          links=$(find "$DESTDIR" -type l -print)
+          test -z "$links"
+          files=$(find "$DESTDIR" -type f | wc -l)
+          test "$files" -eq 2
+
+      - name: Run TypeScript examples against the staged shared binding
+        run: |
+          npm --prefix examples/ts ci
+          npm --prefix examples/ts run typecheck
+          npm --prefix examples/ts test
+
+      - name: Overlay SOURCE + STATIC and check removal of the shared runtime
+        run: |
+          cmake -S bindings/node -B build/node-static -DCMAKE_BUILD_TYPE=Release \
+            -DOGMR_NODE_PROVIDER=SOURCE -DOGMR_NODE_LINKAGE=STATIC \
+            -DOGMR_NODE_WARNINGS_AS_ERRORS=ON
+          cmake --build build/node-static --config Release
+          cmake --install build/node-static --config Release --prefix bindings/node
+          stage="bindings/node/prebuilds/$PLATFORM_TAG"
+          test -f "$stage/ogmr_node.node"
+          entries=("$stage"/*)
+          [[ ${#entries[@]} -eq 1 ]]
+          npm --prefix bindings/node test
+          npm --prefix bindings/node run test:package
+
+      - name: Load PACKAGE + SHARED by manifest without changing library search paths
+        run: |
+          root=$PWD
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            root=$(cygpath -m "$PWD")
+          fi
+          cmake -S native -B build/sdk -DCMAKE_BUILD_TYPE=Release -DOGMR_BUILD_SHARED=ON
+          cmake --build build/sdk --config Release
+          cmake --install build/sdk --config Release --prefix "$root/stage/sdk"
+
+          cmake -S bindings/node -B build/node-package -DCMAKE_BUILD_TYPE=Release \
+            -DOGMR_NODE_PROVIDER=PACKAGE -DCMAKE_PREFIX_PATH="$root/stage/sdk" \
+            -DOGMR_NODE_LINKAGE=SHARED -DOGMR_NODE_WARNINGS_AS_ERRORS=ON
+          cmake --build build/node-package --config Release
+          # Both generator types have a nonempty Release configuration.
+          OGMR_NODE_MANIFEST="$root/build/node-package/ogmr-node-Release.json" \
+            npm --prefix bindings/node test

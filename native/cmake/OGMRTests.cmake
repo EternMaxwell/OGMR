@@ -39,8 +39,9 @@ function(ogmr_find_gtest)
         ${timestamp_option}
     )
     FetchContent_MakeAvailable(googletest)
-    # MSVC checks that all linked C++ objects agree on STL ASan annotations.
-    if(MSVC AND OGMR_ENABLE_ASAN AND TARGET gtest AND TARGET gtest_main)
+    # Ensure fetched GoogleTest matches ASan instrumentation across all platforms
+    # (prevents MSVC STL annotation mismatches and macOS libc++ container-overflow false positives).
+    if(OGMR_ENABLE_ASAN AND TARGET gtest AND TARGET gtest_main)
         ogmr_enable_asan(gtest)
         ogmr_enable_asan(gtest_main)
     endif()
