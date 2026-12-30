@@ -8,7 +8,7 @@
  *   Concept action nodes), child subgraph `instances`, inline reusable `subgraphs`,
  *   and symmetric `channels` connecting `localRef ↔ localRef`,
  *   `localRef ↔ { instance, node }`, and `{ instance, node } ↔ { instance, node }`.
- * - Cycle-safe layout & cyclic wiring validated live by `ogmr.dll`.
+ * - Cycle-safe layout & cyclic wiring validated live by the native OGMR runtime.
  */
 import { conceptColor } from './render.js';
 
@@ -4106,7 +4106,7 @@ export class BlueprintEditor {
           • Mix direct <b>nodes</b> and reusable subgraph <b>instances</b> freely in any scope.<br>
           • Double-click any instance card to drill into its inline <b>Subgraph</b> (including nested subgraphs).<br>
           • Zero-in-degree conceptless nodes automatically become <span class="bp-badge-autoin">AUTO IN</span> entries.<br>
-          • Cycles &amp; self-loops are supported — <code>ogmr.dll</code> validates contractive gain live.<br>
+          • Cycles &amp; self-loops are supported. The OGMR runtime validates contractive gain live.<br>
           • Press <b>Space</b> or click the Game World to cast live!
         </div>
       </div>

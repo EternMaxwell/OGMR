@@ -1,15 +1,15 @@
 /**
  * OGMR v1.0.0 Interactive Sandbox & Blueprint Studio HTTP/SSE Server (`examples/ts/viz/server.ts`).
  *
- *   node examples/ts/viz/server.ts   -> http://localhost:5178
- *   Overview Matrix      -> http://localhost:5178/overview
+ *   node examples/ts/viz/server.ts   -> http://127.0.0.1:5178
+ *   Overview Matrix      -> http://127.0.0.1:5178/overview
  *
  * Endpoints:
  * - GET    /api/catalogue              -> multi-lexicon presets metadata, 8 worlds, wand cards, counts
  * - GET    /api/lexicons               -> all 5 layered OGMR v1.0.0 lexicons, worldLexicon map & APSP routes
  * - GET    /api/graph/preset           -> canonical `ogmr-graph/1.0.0` preset or compiled `?cards=...`
  * - GET    /api/magic/preset           -> alias for `/api/graph/preset`
- * - POST   /api/graph/inspect          -> native `ogmr.dll` validation, AUTO IN entries, APSP routes, compatibility & world support
+ * - POST   /api/graph/inspect          -> native OGMR runtime validation, AUTO IN entries, APSP routes, compatibility & world support
  * - POST   /api/magic/inspect          -> alias for `/api/graph/inspect`
  * - POST   /api/session                -> create stateful 30 Hz live world session
  * - GET    /api/session/:id            -> snapshot current live session frame
@@ -24,7 +24,7 @@ import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { extname, isAbsolute, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Context } from '../../../bindings/node/src/index.ts';
+import { Context } from '@ogmr/node';
 import { buildLexiconRegistry } from '../presets/lexicon.ts';
 import { createOccultAdapter } from '../worlds/occult/adapter.ts';
 import { createSocialAdapter } from '../worlds/social/adapter.ts';
@@ -45,8 +45,42 @@ import { inspectGraphForWorld, serializeLexiconRegistry } from './lexicons-api.t
 import { SessionManager, type SharedSceneAdapters } from './session.ts';
 import { recordTrace, toTraceSummary, type TraceResult } from './trace.ts';
 
-const DEFAULT_PORT = Number(process.env.PORT ?? 5178);
+const DEFAULT_HOST = '127.0.0.1';
+const DEFAULT_PORT = 5178;
 const PUBLIC_DIR = resolve(fileURLToPath(new URL('./public/', import.meta.url)));
+
+function resolveStudioHost(rawHost = process.env.OGMR_STUDIO_HOST): string {
+  const trimmed = rawHost?.trim();
+  return trimmed && trimmed.length > 0 ? trimmed : DEFAULT_HOST;
+}
+
+function resolveStudioPort(
+  rawPort =
+    process.env.OGMR_STUDIO_PORT?.trim() ||
+    process.env.PORT?.trim() ||
+    undefined,
+): number {
+  if (rawPort === undefined || rawPort.trim() === '') {
+    return DEFAULT_PORT;
+  }
+  const trimmed = rawPort.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    throw new RangeError(
+      `Invalid Studio port "${rawPort}": expected an integer between 1 and 65535`,
+    );
+  }
+  const parsed = Number(trimmed);
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65535) {
+    throw new RangeError(
+      `Invalid Studio port "${rawPort}": expected an integer between 1 and 65535`,
+    );
+  }
+  return parsed;
+}
+
+function formatUrlHost(host: string): string {
+  return host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
+}
 
 export type PublicAssetResolution =
   | { readonly ok: true; readonly filePath: string }
@@ -139,7 +173,7 @@ async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknow
 /**
  * Extracts the verbatim raw JSON token slice for a top-level object property
  * from a JSON object body string so duplicate object keys and numeric overflow
- * (e.g. `1e400`) inside inline object payloads reach native `ogmr.dll` untouched.
+ * (e.g. `1e400`) inside inline object payloads reach the native OGMR runtime untouched.
  */
 function extractTopLevelRawJsonField(raw: string, fieldName: string): string | null {
   const len = raw.length;
@@ -240,14 +274,14 @@ function extractTopLevelRawJsonField(raw: string, fieldName: string): string | n
 /**
  * Extracts the verbatim raw graph payload from `"graph"` (or legacy alias `"magic"`),
  * preserving raw JSON strings and extracting exact inline JSON slices so duplicate keys,
- * raw subgraph key declaration order, and numeric overflow reach native `ogmr.dll` verbatim.
+ * raw subgraph key declaration order, and numeric overflow reach the native OGMR runtime verbatim.
  */
 function extractRawGraphInput(rawBody: string, body: Record<string, unknown>): unknown {
   const hasGraphKey = Object.prototype.hasOwnProperty.call(body, 'graph');
   const fieldName = hasGraphKey ? 'graph' : 'magic';
   const rawProp = hasGraphKey ? body.graph : body.magic;
   if (typeof rawProp === 'string') {
-    // Pass raw JSON text verbatim straight to native `ogmr.dll` without re-parsing.
+    // Pass raw JSON text verbatim straight to the native OGMR runtime without re-parsing.
     return rawProp;
   }
   if (rawProp !== null && typeof rawProp === 'object') {
@@ -262,6 +296,7 @@ export interface StudioServerHandle {
 }
 
 export interface RunningStudioServer extends StudioServerHandle {
+  readonly host: string;
   readonly port: number;
   readonly url: string;
 }
@@ -648,24 +683,49 @@ export function createStudioServer(): StudioServerHandle {
 }
 
 /**
- * Creates and starts listening on `port` (defaults to `process.env.PORT ?? 5178`;
- * pass `0` for an ephemeral OS-assigned test port).
+ * Creates and starts listening on `host` and `port` (defaults to
+ * `OGMR_STUDIO_HOST || "127.0.0.1"` and `OGMR_STUDIO_PORT || PORT || 5178`;
+ * pass `port = 0` for an ephemeral OS-assigned test port).
  */
-export async function startStudioServer(port = DEFAULT_PORT): Promise<RunningStudioServer> {
+export async function startStudioServer(
+  port?: number,
+  host?: string,
+): Promise<RunningStudioServer> {
+  const listenHost =
+    host !== undefined && host.trim().length > 0 ? host.trim() : resolveStudioHost();
+  const listenPort = port === undefined ? resolveStudioPort() : port;
+  if (!Number.isInteger(listenPort) || listenPort < 0 || listenPort > 65535) {
+    throw new RangeError(
+      `Invalid Studio port ${String(listenPort)}: expected an integer between 0 and 65535`,
+    );
+  }
+
   const handle = createStudioServer();
-  await new Promise<void>((resolveListen, rejectListen) => {
-    handle.server.once('error', rejectListen);
-    handle.server.listen(port, () => {
-      handle.server.off('error', rejectListen);
-      resolveListen();
+  try {
+    await new Promise<void>((resolveListen, rejectListen) => {
+      handle.server.once('error', rejectListen);
+      handle.server.listen(listenPort, listenHost, () => {
+        handle.server.off('error', rejectListen);
+        resolveListen();
+      });
     });
-  });
+  } catch (err) {
+    try {
+      await handle.close();
+    } catch {
+      // Preserve primary listen error
+    }
+    throw err;
+  }
+
   const addr = handle.server.address() as AddressInfo | null;
-  const boundPort = addr?.port ?? port;
+  const boundHost = addr?.address ?? listenHost;
+  const boundPort = addr?.port ?? listenPort;
   return {
     server: handle.server,
+    host: boundHost,
     port: boundPort,
-    url: `http://localhost:${boundPort}`,
+    url: `http://${formatUrlHost(boundHost)}:${boundPort}`,
     close: handle.close,
   };
 }
@@ -682,7 +742,7 @@ function isMainEntry(): boolean {
 }
 
 if (isMainEntry()) {
-  const running = await startStudioServer(DEFAULT_PORT);
+  const running = await startStudioServer();
   console.log(
     `OGMR v1.0.0 Interactive Sandbox & Blueprint Studio on ${running.url}  (overview: ${running.url}/overview)`,
   );

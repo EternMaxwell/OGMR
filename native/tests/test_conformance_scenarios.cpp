@@ -1,4 +1,6 @@
 #include "conformance_harness.hpp"
+#include "support/oracle_process.hpp"
+#include "support/test_paths.hpp"
 
 #include <bit>
 #include <chrono>
@@ -11,21 +13,7 @@
 #include <set>
 #include <sstream>
 #include <string_view>
-#include <thread>
 #include <unordered_map>
-
-#ifdef _WIN32
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#else
-#include <sys/wait.h>
-#include <unistd.h>
-#endif
 
 namespace {
 
@@ -51,8 +39,8 @@ struct Ex1Rig {
         double shockDmg = 0.0, heatDmg = 0.0, novaDmg = 0.0;
         double unhMana = 0.0, unhFire = 0.0, unhIce = 0.0;
         uint32_t sensorOpens = 0, shockOpens = 0, heatOpens = 0, novaOpens = 0, unhOpens = 0, unhCloses = 0;
-        std::vector<OgmrChannelId> unhChIds;
-        std::vector<OgmrMeasureId> unhMeasureOrder;
+        std::vector<OgmrChannelId> unhChIds{};
+        std::vector<OgmrMeasureId> unhMeasureOrder{};
 
         void recordOut(OgmrConceptId cid, OgmrMeasureId mid, double budget, OgmrOutChannelContext octx) {
             if (cid == rig->cSensor) {
@@ -307,9 +295,9 @@ TEST(RuntimeConformance, Ex2_BallisticFireballVsFlamethrowerAndAllVariants) {
         double propConsumed = 0, healTotal = 0, enemy1Dmg = 0, enemy2Dmg = 0;
         double selfDetDmg = 0, sparksTrail = 0, wallExplosion = 0, flameJetDmg = 0;
         uint32_t boomCount = 0, ballClosed = 0, healAuraOpens = 0;
-        std::vector<OgmrChannelId> sparksChIds;
-        std::vector<OgmrChannelId> flameJetChIds;
-        std::vector<OgmrFlowKind> ballisticKinds;
+        std::vector<OgmrChannelId> sparksChIds{};
+        std::vector<OgmrChannelId> flameJetChIds{};
+        std::vector<OgmrFlowKind> ballisticKinds{};
         double lastCloseDist = 0.0;
 
         void recordSparks(OgmrChannelId cid, const BallLocus* bl, double amt) {
@@ -1100,8 +1088,8 @@ TEST(RuntimeConformance, Ex6_ReversibleShieldAllOutcomes) {
         bool shieldActive = false, shattered = false;
         double upkeep = 0.0, recoil = 0.0, cancelledTotal = 0.0;
         uint32_t cancelResidualCalls = 0u;
-        std::string recoilInLoc;
-        std::vector<OgmrCloseReason> reasons;
+        std::string recoilInLoc{};
+        std::vector<OgmrCloseReason> reasons{};
     };
 
     AdapterCallbacks cbs{};
@@ -1276,7 +1264,7 @@ TEST(RuntimeConformance, Ex7_CoincidenceGateAndAntiSpam) {
         bool fireLife = false;
         uint32_t summonCount = 0;
         double summonEnergy = 0.0;
-        std::string tags;
+        std::string tags{};
     };
 
     AdapterCallbacks cbs{};
@@ -1438,9 +1426,9 @@ TEST(RuntimeConformance, V100_LocusFiberIsolation_XinPerpXout) {
         int tick = 0;
         uint32_t unhOpens = 0, unhCloses = 0;
         bool unhCtxWasNull = false;
-        std::vector<std::pair<std::string, std::string>> carrierStepLoci; // (inLocus, outLocus)
-        std::pair<std::string, std::string> carrierCloseLoci;
-        std::vector<std::string> flowLoci, restLoci, unhLoci;
+        std::vector<std::pair<std::string, std::string>> carrierStepLoci{}; // (inLocus, outLocus)
+        std::pair<std::string, std::string> carrierCloseLoci{};
+        std::vector<std::string> flowLoci{}, restLoci{}, unhLoci{};
         double flowTotal = 0.0, restTotal = 0.0, unhTotal = 0.0;
 
         void recordDownstream(OgmrConceptId cid, double budget, OgmrBytesView inLoc, OgmrOutChannelContext octx) {
@@ -1616,7 +1604,7 @@ TEST(RuntimeConformance, V100_ControlVolumeCreationCostHoldAndCloseUnseal) {
         int entStep = 0;
         bool triggerImpact = false;
         double creationPaid = 0.0, hitDmg = 0.0, dumpAmt = 0.0;
-        std::string hitLoc, dumpLoc;
+        std::string hitLoc{}, dumpLoc{};
     } w{cEntity, cHit, cDump};
 
     AdapterCallbacks cbs{};
@@ -1972,8 +1960,8 @@ TEST(RuntimeConformance, V100_DiagnosticClampingFirewallAll5Codes) {
             int inStep = 0;
             int actStep = 0;
             double openBwOverride = 8.0;
-            std::vector<OgmrDiagnosticCode> codes;
-            std::vector<double> clamped;
+            std::vector<OgmrDiagnosticCode> codes{};
+            std::vector<double> clamped{};
             double match1Amt = 0.0, match2Amt = 0.0, flowAmt = 0.0;
         };
 
@@ -2438,8 +2426,8 @@ TEST(RuntimeConformance, Audit_SubstepEquivalence_PipeSemigroup_OrderB_And_Compo
 
         struct SubW {
             bool direct = true;
-            std::vector<double> dts, unhBudgets;
-            std::set<OgmrChannelId> unhChIds;
+            std::vector<double> dts{}, unhBudgets{};
+            std::set<OgmrChannelId> unhChIds{};
             uint32_t unhOpens = 0;
             double absorbed = 0.0, seenStepP = 0.0, seenCloseP = 0.0;
             uint64_t seenStepTag = 0, seenCloseTag = 0;
@@ -3802,7 +3790,7 @@ TEST(RuntimeConformance, V100_NearUnityFlowBudgetExactOneWithoutClamping) {
         double requestedConsume;
         double seenBudget = -1.0;
         double flowTotal = 0.0;
-        std::vector<OgmrDiagnostic> diags;
+        std::vector<OgmrDiagnostic> diags{};
     };
 
     AdapterCallbacks cbs{};
@@ -4376,9 +4364,20 @@ OgmrDiagnosticCode parseDiagnosticEnum(std::string_view s) {
 }
 
 TEST(RuntimeConformance, ConformanceVectorsRuntimeAll31) {
-    const std::filesystem::path vecPath =
-        std::filesystem::path(__FILE__).parent_path().parent_path().parent_path() /
-        "spec" / "vectors" / "runtime.json";
+    const auto vecDirOpt = ogmr_test::resolveVectorsDir();
+    if (!vecDirOpt) {
+        if (ogmr_test::isVectorsRequired()) {
+            FAIL() << "OGMR_REQUIRE_VECTORS is set, but no vectors directory is configured "
+                   << "(set OGMR_VECTORS_DIR, OGMR_SPEC_DIR, or pass -DOGMR_VECTORS_DIR=...).";
+        }
+        GTEST_SKIP() << "Conformance vectors directory not configured "
+                     << "(set OGMR_VECTORS_DIR, OGMR_SPEC_DIR, or pass -DOGMR_VECTORS_DIR=...).";
+    }
+    const std::filesystem::path vecDir = *vecDirOpt;
+    ASSERT_TRUE(std::filesystem::is_directory(vecDir))
+        << "Conformance vectors directory does not exist: " << ogmr_test::pathToUtf8String(vecDir)
+        << " (set OGMR_VECTORS_DIR or pass -DOGMR_VECTORS_DIR=...).";
+    const std::filesystem::path vecPath = vecDir / "runtime.json";
 
     std::ifstream in(vecPath, std::ios::binary);
     ASSERT_TRUE(in.good()) << "Failed to open " << vecPath;
@@ -5114,7 +5113,7 @@ TEST(RuntimeConformance, ContractiveFiniteBandwidthCycleAggregateCap) {
 
             struct CycleWorld {
                 OgmrConceptId cA, cB;
-                std::vector<double> aBudgets;
+                std::vector<double> aBudgets{};
                 double aConsumed = 0.0;
                 double outNoneTotal = 0.0;
                 OgmrCloseReason aCloseReason = OGMR_CLOSE_REASON_CANCELLED;
@@ -5252,7 +5251,7 @@ TEST(RuntimeConformance, ContractiveFiniteBandwidthCycleAggregateCap) {
 
             struct RevisitWorld {
                 OgmrConceptId cA, cB;
-                std::vector<double> aBudgets;
+                std::vector<double> aBudgets{};
                 double outNoneTotal = 0.0;
                 OgmrCloseReason aCloseReason = OGMR_CLOSE_REASON_CANCELLED;
                 uint32_t diagCount = 0u;
@@ -5491,7 +5490,7 @@ TEST(RuntimeConformance, CarryOnlyRoundingResidueDoesNotTriggerSpuriousMergeLoci
         struct MergeWorld {
             OgmrConceptId cA, cB;
             uint32_t mergeCalls = 0u;
-            std::vector<std::string> outNoneLoci;
+            std::vector<std::string> outNoneLoci{};
         } w{cA, cB};
 
         AdapterCallbacks cbs{};
@@ -6021,142 +6020,34 @@ static ExactLeanRat parseLeanRatExact(std::string_view s) {
     return out;
 }
 
-static bool isEnvFlagEnabled(const char* name) {
-#ifdef _WIN32
-    char* val = nullptr;
-    size_t len = 0u;
-    const bool on = (_dupenv_s(&val, &len, name) == 0) && (val != nullptr) && (val[0] == '1');
-    if (val) std::free(val);
-    return on;
-#else
-    const char* val = std::getenv(name);
-    return val != nullptr && val[0] == '1';
-#endif
-}
-
-static bool runLeanEvalProcess(const std::string& exePath,
-                               const std::string& input,
-                               std::string& output) {
-    output.clear();
-#ifdef _WIN32
-    SECURITY_ATTRIBUTES sa{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
-    HANDLE inR = nullptr, inW = nullptr, outR = nullptr, outW = nullptr;
-    if (!CreatePipe(&inR, &inW, &sa, 0u)) return false;
-    if (!CreatePipe(&outR, &outW, &sa, 0u)) {
-        CloseHandle(inR); CloseHandle(inW); return false;
-    }
-    SetHandleInformation(inW, HANDLE_FLAG_INHERIT, 0u);
-    SetHandleInformation(outR, HANDLE_FLAG_INHERIT, 0u);
-
-    STARTUPINFOA si{};
-    si.cb = sizeof(si);
-    si.dwFlags = STARTF_USESTDHANDLES;
-    si.hStdInput = inR;
-    si.hStdOutput = outW;
-    si.hStdError = outW;
-
-    PROCESS_INFORMATION pi{};
-    std::string cmd = "\"" + exePath + "\" --eval";
-    std::vector<char> cmdBuf(cmd.begin(), cmd.end());
-    cmdBuf.push_back('\0');
-    const BOOL ok = CreateProcessA(nullptr, cmdBuf.data(), nullptr, nullptr, TRUE,
-                                   CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
-    CloseHandle(inR);
-    CloseHandle(outW);
-    if (!ok) {
-        CloseHandle(inW); CloseHandle(outR); return false;
-    }
-
-    bool writeOk = true;
-    std::thread writer([&]() {
-        size_t off = 0u;
-        while (off < input.size()) {
-            DWORD written = 0u;
-            const DWORD chunk = static_cast<DWORD>(std::min<size_t>(input.size() - off, 32768u));
-            if (!WriteFile(inW, input.data() + off, chunk, &written, nullptr) || written == 0u) {
-                writeOk = false;
-                break;
-            }
-            off += written;
-        }
-        CloseHandle(inW);
-    });
-
-    char buf[4096];
-    DWORD nRead = 0u;
-    while (ReadFile(outR, buf, sizeof(buf), &nRead, nullptr) && nRead > 0u) {
-        output.append(buf, nRead);
-    }
-    CloseHandle(outR);
-    writer.join();
-
-    const DWORD waitRc = WaitForSingleObject(pi.hProcess, 30000u);
-    DWORD exitCode = 1u;
-    if (waitRc == WAIT_OBJECT_0) (void)GetExitCodeProcess(pi.hProcess, &exitCode);
-    else (void)TerminateProcess(pi.hProcess, 1u);
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
-    return writeOk && waitRc == WAIT_OBJECT_0 && exitCode == 0u;
-#else
-    int inPipe[2] = {-1, -1};
-    int outPipe[2] = {-1, -1};
-    if (pipe(inPipe) != 0) return false;
-    if (pipe(outPipe) != 0) { close(inPipe[0]); close(inPipe[1]); return false; }
-    const pid_t pid = fork();
-    if (pid < 0) {
-        close(inPipe[0]); close(inPipe[1]); close(outPipe[0]); close(outPipe[1]);
+static bool resolveOracleForTest(std::filesystem::path& outExe, bool oracleOnlyTest) {
+    const auto mode = ogmr_test::resolveOracleMode();
+    if (mode == ogmr_test::OracleMode::Off) {
         return false;
     }
-    if (pid == 0) {
-        dup2(inPipe[0], STDIN_FILENO);
-        dup2(outPipe[1], STDOUT_FILENO);
-        dup2(outPipe[1], STDERR_FILENO);
-        close(inPipe[0]); close(inPipe[1]); close(outPipe[0]); close(outPipe[1]);
-        execl(exePath.c_str(), exePath.c_str(), "--eval", static_cast<char*>(nullptr));
-        _exit(127);
-    }
-    close(inPipe[0]);
-    close(outPipe[1]);
-    bool writeOk = true;
-    std::thread writer([&]() {
-        size_t off = 0u;
-        while (off < input.size()) {
-            const ssize_t nw = write(inPipe[1], input.data() + off, input.size() - off);
-            if (nw <= 0) { writeOk = false; break; }
-            off += static_cast<size_t>(nw);
+    const auto exe = ogmr_test::resolveOracleExe();
+    if (!exe) {
+        if (mode == ogmr_test::OracleMode::Required) {
+            ADD_FAILURE() << "Lean differential oracle is required (OGMR_ORACLE_MODE=REQUIRED / OGMR_REQUIRE_ORACLE=1) "
+                          << "but ogmr_verify executable was not found ("
+                          << ogmr_test::describeOracleSearch() << ")";
         }
-        close(inPipe[1]);
-    });
-    char buf[4096];
-    for (;;) {
-        const ssize_t nr = read(outPipe[0], buf, sizeof(buf));
-        if (nr <= 0) break;
-        output.append(buf, static_cast<size_t>(nr));
+        (void)oracleOnlyTest;
+        return false;
     }
-    close(outPipe[0]);
-    writer.join();
-    int st = 0;
-    const bool waited = (waitpid(pid, &st, 0) == pid);
-    return writeOk && waited && WIFEXITED(st) && WEXITSTATUS(st) == 0;
-#endif
+    outExe = *exe;
+    return true;
 }
 
 TEST(RuntimeConformance, ExitWeightOneUlpProjectionMatchesLeanOracle) {
-    std::string exePath;
-#ifndef OGMR_VERIFY_EXE_PATH
-    if (isEnvFlagEnabled("OGMR_REQUIRE_ORACLE")) {
-        FAIL() << "OGMR_REQUIRE_ORACLE=1 but OGMR_VERIFY_EXE_PATH is undefined";
-    }
-    GTEST_SKIP() << "ogmr_verify not available";
-#else
-    exePath = OGMR_VERIFY_EXE_PATH;
-    if (!std::filesystem::exists(exePath)) {
-        if (isEnvFlagEnabled("OGMR_REQUIRE_ORACLE")) {
-            FAIL() << "OGMR_REQUIRE_ORACLE=1 but oracle missing at " << exePath;
+    std::filesystem::path exePath;
+    if (!resolveOracleForTest(exePath, true)) {
+        if (::testing::Test::HasFailure()) return;
+        if (ogmr_test::resolveOracleMode() == ogmr_test::OracleMode::Off) {
+            GTEST_SKIP() << "Oracle differential checks disabled (OGMR_ORACLE_MODE=OFF)";
         }
-        GTEST_SKIP() << "ogmr_verify not available at " << exePath;
+        GTEST_SKIP() << "ogmr_verify not available (" << ogmr_test::describeOracleSearch() << ")";
     }
-#endif
 
     struct ProjectionCase {
         std::string id;
@@ -6209,9 +6100,10 @@ TEST(RuntimeConformance, ExitWeightOneUlpProjectionMatchesLeanOracle) {
         batch << "END\n";
     }
 
-    std::string leanRaw;
-    ASSERT_TRUE(runLeanEvalProcess(exePath, batch.str(), leanRaw))
-        << "Lean oracle process failed: " << exePath;
+    const auto oracleRun = ogmr_test::runOracleEval(exePath, batch.str());
+    ASSERT_TRUE(oracleRun.ok)
+        << "Lean oracle process failed (" << ogmr_test::pathToUtf8String(exePath) << "): " << oracleRun.error;
+    const std::string& leanRaw = oracleRun.stdoutText;
 
     struct LeanParsed {
         std::string kind;
@@ -6377,11 +6269,11 @@ TEST(RuntimeConformance, ExitWeightOneUlpProjectionMatchesLeanOracle) {
         };
         struct DiffWorld {
             const std::vector<OgmrConceptId>* cIds = nullptr;
-            std::unordered_map<OgmrChannelId, uint32_t> ordMap;
+            std::unordered_map<OgmrChannelId, uint32_t> ordMap{};
             uint32_t nextOrd = 0u;
             uint32_t opens = 0u, steps = 0u, closes = 0u, diags = 0u;
             uint32_t d[5] = {0u, 0u, 0u, 0u, 0u};
-            std::vector<NativeTraceEv> events;
+            std::vector<NativeTraceEv> events{};
 
             uint32_t ordOf(OgmrChannelId cid) {
                 auto it = ordMap.find(cid);
@@ -6589,21 +6481,14 @@ TEST(RuntimeConformance, ExitWeightOneUlpProjectionMatchesLeanOracle) {
 /* ========================================================================= */
 
 TEST(RuntimeConformance, CancelResidualFourPassCanonicalDrainMatchesLeanOracle) {
-    std::string exePath;
-#ifndef OGMR_VERIFY_EXE_PATH
-    if (isEnvFlagEnabled("OGMR_REQUIRE_ORACLE")) {
-        FAIL() << "OGMR_REQUIRE_ORACLE=1 but OGMR_VERIFY_EXE_PATH is undefined";
-    }
-    GTEST_SKIP() << "ogmr_verify not available";
-#else
-    exePath = OGMR_VERIFY_EXE_PATH;
-    if (!std::filesystem::exists(exePath)) {
-        if (isEnvFlagEnabled("OGMR_REQUIRE_ORACLE")) {
-            FAIL() << "OGMR_REQUIRE_ORACLE=1 but oracle missing at " << exePath;
+    std::filesystem::path exePath;
+    if (!resolveOracleForTest(exePath, true)) {
+        if (::testing::Test::HasFailure()) return;
+        if (ogmr_test::resolveOracleMode() == ogmr_test::OracleMode::Off) {
+            GTEST_SKIP() << "Oracle differential checks disabled (OGMR_ORACLE_MODE=OFF)";
         }
-        GTEST_SKIP() << "ogmr_verify not available at " << exePath;
+        GTEST_SKIP() << "ogmr_verify not available (" << ogmr_test::describeOracleSearch() << ")";
     }
-#endif
 
     enum class DrainScenario {
         PassAOutChannel,
@@ -6723,9 +6608,10 @@ TEST(RuntimeConformance, CancelResidualFourPassCanonicalDrainMatchesLeanOracle) 
         }
     }
 
-    std::string leanRaw;
-    ASSERT_TRUE(runLeanEvalProcess(exePath, batch.str(), leanRaw))
-        << "Lean oracle process failed: " << exePath;
+    const auto oracleRun = ogmr_test::runOracleEval(exePath, batch.str());
+    ASSERT_TRUE(oracleRun.ok)
+        << "Lean oracle process failed (" << ogmr_test::pathToUtf8String(exePath) << "): " << oracleRun.error;
+    const std::string& leanRaw = oracleRun.stdoutText;
 
     struct LeanRow7 {
         ExactLeanRat inflow{}, convIn{}, convOut{}, absorbed{}, unhandled{}, held{}, cancelled{};
@@ -6953,12 +6839,12 @@ TEST(RuntimeConformance, CancelResidualFourPassCanonicalDrainMatchesLeanOracle) 
             double outC0Bw;
             uint32_t outC0LocTag;
             uint64_t expectedSourceTag;
-            std::unordered_map<OgmrChannelId, uint32_t> ordMap;
+            std::unordered_map<OgmrChannelId, uint32_t> ordMap{};
             uint32_t nextOrd = 0u;
             uint32_t opens = 0u, steps = 0u, closes = 0u, diags = 0u;
             uint32_t d[5] = {0u, 0u, 0u, 0u, 0u};
-            std::vector<NativeEv> events;
-            std::vector<NativeEv> crEvents;
+            std::vector<NativeEv> events{};
+            std::vector<NativeEv> crEvents{};
 
             uint32_t ordOf(OgmrChannelId cid) {
                 auto it = ordMap.find(cid);
@@ -7305,21 +7191,10 @@ TEST(RuntimeConformance, CancelResidualExactSevenBranchDyadicLedger) {
     }
 
     // Differential Lean 4 oracle verification for BOTH FIXED (0) and EXACT_SUBSTEP (1).
-    std::string exePath;
-#ifndef OGMR_VERIFY_EXE_PATH
-    if (isEnvFlagEnabled("OGMR_REQUIRE_ORACLE")) {
-        FAIL() << "OGMR_REQUIRE_ORACLE=1 but OGMR_VERIFY_EXE_PATH is undefined";
+    std::filesystem::path exePath;
+    if (!resolveOracleForTest(exePath, false)) {
+        return;
     }
-    GTEST_SKIP() << "ogmr_verify not available";
-#else
-    exePath = OGMR_VERIFY_EXE_PATH;
-    if (!std::filesystem::exists(exePath)) {
-        if (isEnvFlagEnabled("OGMR_REQUIRE_ORACLE")) {
-            FAIL() << "OGMR_REQUIRE_ORACLE=1 but oracle missing at " << exePath;
-        }
-        GTEST_SKIP() << "ogmr_verify not available at " << exePath;
-    }
-#endif
 
     const auto [epsN, epsD] = bin64ToExactRatStrings(1e-9);
     std::ostringstream batch;
@@ -7346,9 +7221,10 @@ TEST(RuntimeConformance, CancelResidualExactSevenBranchDyadicLedger) {
               << "END\n";
     }
 
-    std::string leanRaw;
-    ASSERT_TRUE(runLeanEvalProcess(exePath, batch.str(), leanRaw))
-        << "Lean oracle process failed: " << exePath;
+    const auto oracleRun = ogmr_test::runOracleEval(exePath, batch.str());
+    ASSERT_TRUE(oracleRun.ok)
+        << "Lean oracle process failed (" << ogmr_test::pathToUtf8String(exePath) << "): " << oracleRun.error;
+    const std::string& leanRaw = oracleRun.stdoutText;
 
     uint32_t verifiedLeanModes = 0u;
     std::istringstream iss(leanRaw);
@@ -7483,7 +7359,7 @@ TEST(RuntimeConformance, CancelResidualOverflowChunkingAndSubnormalContract) {
         struct ChunkWorld {
             const std::vector<double>* supplies;
             size_t tick = 0u;
-            std::vector<double> cbs;
+            std::vector<double> cbs{};
         } cw{&supplies};
 
         AdapterCallbacks cbs{};
@@ -7590,7 +7466,7 @@ TEST(RuntimeConformance, CancelResidualOverflowChunkingAndSubnormalContract) {
 
         struct SplitWorld {
             double supply;
-            std::vector<double> cbs;
+            std::vector<double> cbs{};
         } sw{supply};
 
         AdapterCallbacks cbs{};
@@ -7712,8 +7588,8 @@ TEST(RuntimeConformance, CancelResidualOverflowChunkingAndSubnormalContract) {
 
             struct FourEntryWorld {
                 const std::vector<double>* amts;
-                std::unordered_map<OgmrChannelId, uint32_t> entryIdxByCh;
-                std::vector<double> cbs;
+                std::unordered_map<OgmrChannelId, uint32_t> entryIdxByCh{};
+                std::vector<double> cbs{};
             } fw{&entryAmts};
 
             AdapterCallbacks cbs{};

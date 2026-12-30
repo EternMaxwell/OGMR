@@ -1,7 +1,4 @@
-import { existsSync } from "node:fs";
-import { createRequire } from "node:module";
-import { fileURLToPath } from "node:url";
-import path from "node:path";
+import { loadNativeAddon } from "./load-addon.ts";
 
 /* ========================================================================= */
 /* 1. Authoritative Enumerations & Value Sentinels                           */
@@ -614,29 +611,7 @@ interface OgmrNativeAddon {
   executionRelease(exec: NativeHandle): boolean;
 }
 
-const require = createRequire(import.meta.url);
-function resolveAddonPath(): string {
-  const override = process.env.OGMR_NODE_ADDON;
-  if (override !== undefined && override.length > 0) {
-    return path.resolve(override);
-  }
-  const baseDir = path.dirname(fileURLToPath(import.meta.url));
-  const candidates = [
-    "../build/ogmr_node.node",
-    "../build/Release/ogmr_node.node",
-    "../build/RelWithDebInfo/ogmr_node.node",
-    "../build/Debug/ogmr_node.node",
-  ];
-  for (const rel of candidates) {
-    const candidate = path.resolve(baseDir, rel);
-    if (existsSync(candidate)) {
-      return candidate;
-    }
-  }
-  return path.resolve(baseDir, "../build/ogmr_node.node");
-}
-const addonPath = resolveAddonPath();
-const addon = require(addonPath) as OgmrNativeAddon;
+const addon = loadNativeAddon<OgmrNativeAddon>();
 
 addon._setErrorFactory(
   (
@@ -650,8 +625,11 @@ addon._setErrorFactory(
 export const VERSION: VersionInfo = Object.freeze({ ...addon.version });
 
 const INTERNAL_CTOR = Symbol("ogmr.internalCtor");
-const INTERNAL_GET_CALLBACKS = Symbol("ogmr.getCallbacks");
 const nativeHandles = new WeakMap<object, NativeHandle>();
+const adapterCallbacks = new WeakMap<
+  object,
+  Readonly<AdapterCallbackBag<unknown>>
+>();
 
 interface AdapterCallbackBag<W> {
   inChannelOpen?: InChannelOpenFn<W> | null;
@@ -697,7 +675,7 @@ export class Context {
 }
 
 export class Lexicon {
-  constructor(token: symbol, handle: NativeHandle) {
+  constructor(token: symbol, handle: object) {
     if (token !== INTERNAL_CTOR) {
       throw new TypeError("Lexicon must be constructed via LexiconBuilder.build()");
     }
@@ -854,7 +832,7 @@ function wrapInstanceInfo(raw: NativeInstanceInfo): InstanceInfo {
 }
 
 export class Graph {
-  constructor(token: symbol, handle: NativeHandle) {
+  constructor(token: symbol, handle: object) {
     if (token !== INTERNAL_CTOR) {
       throw new TypeError("Graph must be constructed via GraphBuilder.build()");
     }
@@ -995,25 +973,14 @@ export class GraphBuilder {
 
 export class Adapter<W = unknown> {
   declare readonly _worldType?: (world: W) => void;
-  private _callbacks: Readonly<AdapterCallbackBag<W>> | null;
   private _ownedRefs: number;
 
-  constructor(
-    token: symbol,
-    handle: NativeHandle,
-    callbacks?: Readonly<AdapterCallbackBag<W>>,
-  ) {
+  constructor(token: symbol, handle: object) {
     if (token !== INTERNAL_CTOR) {
       throw new TypeError("Adapter must be constructed via AdapterBuilder.build()");
     }
     nativeHandles.set(this, handle);
-    this._callbacks = callbacks ?? Object.freeze({});
     this._ownedRefs = 1;
-  }
-
-  /** @internal */
-  [INTERNAL_GET_CALLBACKS](): Readonly<AdapterCallbackBag<W>> | null {
-    return this._callbacks;
   }
 
   addRef(): void {
@@ -1028,7 +995,7 @@ export class Adapter<W = unknown> {
     if (this._ownedRefs > 0) {
       this._ownedRefs--;
       if (this._ownedRefs === 0) {
-        this._callbacks = null;
+        adapterCallbacks.delete(this);
       }
     }
   }
@@ -1149,11 +1116,14 @@ export class AdapterBuilder<W = unknown> {
       requireHandle(this, "AdapterBuilder"),
       this._callbacks,
     );
-    return new Adapter<W>(
-      INTERNAL_CTOR,
-      handle,
-      Object.freeze({ ...this._callbacks }),
+    const adapter = new Adapter<W>(INTERNAL_CTOR, handle);
+    adapterCallbacks.set(
+      adapter,
+      Object.freeze({ ...this._callbacks }) as Readonly<
+        AdapterCallbackBag<unknown>
+      >,
     );
+    return adapter;
   }
 
   release(): void {
@@ -1172,10 +1142,10 @@ export interface ExecutionHandle extends Disposable {
 }
 
 export class Execution<W = unknown> implements ExecutionHandle {
-  private _callbacks: Readonly<AdapterCallbackBag<W>> | null;
+  private _callbacks: Readonly<AdapterCallbackBag<unknown>> | null;
 
   constructor(graph: Graph, adapter: Adapter<W>, desc?: ExecutionDesc) {
-    const callbacks = adapter[INTERNAL_GET_CALLBACKS]();
+    const callbacks = adapterCallbacks.get(adapter) ?? null;
     nativeHandles.set(
       this,
       addon.executionCreate(

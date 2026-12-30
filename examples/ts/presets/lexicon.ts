@@ -23,7 +23,7 @@ import {
   type ConceptId,
   type MeasureId,
   type ParamDesc,
-} from "../../../bindings/node/src/index.ts";
+} from "@ogmr/node";
 import type {
   LexiconId,
   V1ConceptDoc,
@@ -1929,7 +1929,7 @@ function inferLexiconIdFromGraph(doc: V1GraphDoc): LexiconId {
 }
 
 /**
- * Builds all 5 layered OGMR v1.0.0 lexicons inside `ogmr.dll` using real
+ * Builds all 5 layered OGMR v1.0.0 lexicons inside the native OGMR runtime using real
  * `LexiconBuilder.import()` composition:
  * - `core` (`ogmr.core.v1`)
  * - `physical` (`ogmr.physical.v1` importing `core`)

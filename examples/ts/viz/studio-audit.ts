@@ -38,7 +38,7 @@ import {
   OgmrError,
   Status,
   VERSION,
-} from '../../../bindings/node/src/index.ts';
+} from '@ogmr/node';
 import {
   ALCHEMY_LEXICON_ID,
   CORE_LEXICON_ID,
@@ -356,7 +356,7 @@ function createHeadlessEditor(
 }
 
 /* ========================================================================= */
-/* 2. Native `ogmr.dll`, Raw HTTP & Live SSE Helpers                         */
+/* 2. Native OGMR Runtime, Raw HTTP & Live SSE Helpers                       */
 /* ========================================================================= */
 
 function compileNativeGraph(lexicon: Lexicon, doc: unknown): Graph {
@@ -2061,7 +2061,7 @@ async function main(): Promise<void> {
       assert.deepEqual(
         getFlattenedMeasureNames(minimal.lexicon, gCleanSpaced),
         ['m', 'k'],
-        '"A" vs " A " must stay [m, k] on ogmr.dll (never collapse to [k, k])',
+        '"A" vs " A " must stay [m, k] in the OGMR runtime (never collapse to [k, k])',
       );
       assert.equal(gCleanSpaced.getChannelAt(0).fromNodeId, 1);
       assert.equal(gCleanSpaced.getChannelAt(0).toNodeId, 2);
@@ -2150,7 +2150,7 @@ async function main(): Promise<void> {
       const probe: Record<string, unknown> = {};
       assert.equal(probe.nodes, undefined, 'Object.prototype must never be polluted');
 
-      return '"__proto__", "constructor", "toString" survived normalize/clean/canonicalize/BlueprintEditor/inspect/ogmr.dll with 0 prototype pollution';
+      return '"__proto__", "constructor", "toString" survived normalize/clean/canonicalize/BlueprintEditor/inspect/OGMR runtime with 0 prototype pollution';
     });
 
     // 5d-r2. M-04 Round-2: `inspectSeq` race check verifying older inspection cannot overwrite Apply
@@ -2442,7 +2442,7 @@ async function main(): Promise<void> {
       const { editor } = createHeadlessEditor(bp, hostDoc, serializedRegistry, PHYSICAL_LEXICON_ID);
       editor.scopePath = ['slot'];
 
-      // Router -> manifest normalizes none -> rest and compiles cleanly on ogmr.dll
+      // Router -> manifest normalizes none -> rest and compiles cleanly in the OGMR runtime
       assert.equal(editor.replaceActiveScopeWithPreset(manifestPresetA, { title: 'manifest-A' }), true);
       assert.equal(
         editor.graph?.channels?.[0]?.exit,
@@ -2467,7 +2467,7 @@ async function main(): Promise<void> {
         assert.equal(g.getChannelCount(), 1);
       }
 
-      // Manifest ('flow') -> router normalizes flow -> none and compiles cleanly on ogmr.dll
+      // Manifest ('flow') -> router normalizes flow -> none and compiles cleanly in the OGMR runtime
       assert.equal(editor.replaceActiveScopeWithPreset(routerPreset, { title: 'router-back' }), true);
       assert.equal(
         editor.graph?.channels?.[0]?.exit,

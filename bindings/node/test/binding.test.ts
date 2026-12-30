@@ -1,8 +1,5 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
 import { describe, it } from "node:test";
-import { fileURLToPath } from "node:url";
 
 import {
   AdapterBuilder,
@@ -28,7 +25,7 @@ import {
   StepMode,
   ValidationErrorCode,
   VERSION,
-} from "../src/index.ts";
+} from "@ogmr/node";
 import type {
   CancelResidualInfo,
   ChannelOpenContext,
@@ -45,10 +42,8 @@ import type {
   OutChannelOpenInfo,
   OutChannelPulseInfo,
   OutChannelStreamInfo,
-} from "../src/index.ts";
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = path.resolve(__dirname, "../../..");
+} from "@ogmr/node";
+import { readVectorJson } from "./fixtures.ts";
 
 function approxEqual(actual: number, expected: number, eps = 1e-9): void {
   if (!Number.isFinite(expected)) {
@@ -2080,13 +2075,8 @@ function buildPrereqLexicons(
 }
 
 describe("OGMR Node-API Binding: Spec Conformance Vectors", () => {
-  const lexVectors = JSON.parse(
-    fs.readFileSync(path.join(REPO_ROOT, "spec/vectors/lexicon.json"), "utf8"),
-  ) as LexiconVectorsFile;
-
-  const graphVectors = JSON.parse(
-    fs.readFileSync(path.join(REPO_ROOT, "spec/vectors/graph.json"), "utf8"),
-  ) as GraphVectorsFile;
+  const lexVectors = readVectorJson<LexiconVectorsFile>("lexicon.json");
+  const graphVectors = readVectorJson<GraphVectorsFile>("graph.json");
 
   it("loads and verifies all 18 Lexicon vectors (8 valid + 10 invalid)", () => {
     assert.equal(lexVectors.valid.length, 8);

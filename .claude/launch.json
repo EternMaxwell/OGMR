@@ -4,7 +4,7 @@
     {
       "name": "ogmr-viewer",
       "runtimeExecutable": "node",
-      "runtimeArgs": ["viz/server.ts"],
+      "runtimeArgs": ["examples/ts/viz/server.ts"],
       "port": 5178
     }
   ]

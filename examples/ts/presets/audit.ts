@@ -2,7 +2,7 @@
  * OGMR v1.0.0 4-Tier Multi-Domain Behavioral Audit Suite (`examples/ts/presets/audit.ts`).
  *
  * Uncompromising, fail-closed live verification of the 5-lexicon, 8-world,
- * 442-preset + 106-card + 30-wand architecture against native `ogmr.dll`:
+ * 442-preset + 106-card + 30-wand architecture against the native OGMR runtime:
  *
  * - Tier A: Layered lexicon schema & `LexiconBuilder.import()` composition audit,
  *   zero arbitrary enum-dispatch parameter check, deliberate fail-closed
@@ -43,7 +43,6 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import Ajv2020Module from "ajv/dist/2020.js";
 import type { ErrorObject, ValidateFunction } from "ajv/dist/2020.js";
 
@@ -55,7 +54,8 @@ import {
   OgmrError,
   ValidationErrorCode,
   VERSION,
-} from "../../../bindings/node/src/index.ts";
+} from "@ogmr/node";
+import { resolveSchemasDir } from "../test/spec-paths.ts";
 import {
   decodeLocus,
   encodeLocus,
@@ -129,9 +129,6 @@ import {
 /* ========================================================================= */
 /* 1. Constants, Reporting Structures & Ajv Bootstrap                        */
 /* ========================================================================= */
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = path.resolve(__dirname, "../../..");
 
 const DT = 1 / 30;
 const MAX_TICKS_B = 90; // 3.0s at 30 Hz
@@ -556,11 +553,12 @@ function main(): void {
   };
 
   const ajv = createAjv2020();
+  const schemasDir = resolveSchemasDir();
   const lexiconSchema = JSON.parse(
-    fs.readFileSync(path.join(REPO_ROOT, "spec/schemas/lexicon.schema.json"), "utf8"),
+    fs.readFileSync(path.join(schemasDir, "lexicon.schema.json"), "utf8"),
   ) as object;
   const graphSchema = JSON.parse(
-    fs.readFileSync(path.join(REPO_ROOT, "spec/schemas/graph.schema.json"), "utf8"),
+    fs.readFileSync(path.join(schemasDir, "graph.schema.json"), "utf8"),
   ) as object;
   const validateLexiconDoc = ajv.compile(lexiconSchema);
   const validateGraphDoc = ajv.compile(graphSchema);

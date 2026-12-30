@@ -1,5 +1,6 @@
 #include "ogmr/ogmr.h"
 #include "../src/runtime.hpp"
+#include "support/test_paths.hpp"
 
 #include <gtest/gtest.h>
 
@@ -28,7 +29,19 @@
 #include <utility>
 #include <vector>
 
-#if defined(OGMR_STATIC) && !defined(__SANITIZE_ADDRESS__)
+#if defined(__SANITIZE_ADDRESS__)
+#define OGMR_TEST_ASAN_ACTIVE 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define OGMR_TEST_ASAN_ACTIVE 1
+#else
+#define OGMR_TEST_ASAN_ACTIVE 0
+#endif
+#else
+#define OGMR_TEST_ASAN_ACTIVE 0
+#endif
+
+#if defined(OGMR_STATIC) && !OGMR_TEST_ASAN_ACTIVE
 #ifdef _MSC_VER
 #include <malloc.h>
 #endif
@@ -115,7 +128,7 @@ struct AllocRecord {
 };
 
 struct InTrackingAllocGuard {
-#if defined(OGMR_STATIC) && !defined(__SANITIZE_ADDRESS__)
+#if defined(OGMR_STATIC) && !OGMR_TEST_ASAN_ACTIVE
     bool prev;
     InTrackingAllocGuard() noexcept : prev(g_inTrackingAlloc) { g_inTrackingAlloc = true; }
     ~InTrackingAllocGuard() noexcept { g_inTrackingAlloc = prev; }
@@ -123,7 +136,7 @@ struct InTrackingAllocGuard {
 };
 
 struct ForbidGlobalNewGuard {
-#if defined(OGMR_STATIC) && !defined(__SANITIZE_ADDRESS__)
+#if defined(OGMR_STATIC) && !OGMR_TEST_ASAN_ACTIVE
     bool prev;
     size_t startViolations;
     ForbidGlobalNewGuard() noexcept
@@ -2960,7 +2973,7 @@ TEST(CApiTcb, Cyclic256SccZeroGlobalNewAndEmptyMergeLocusAlignment) {
 /* 13. Allocator Interposition, Builder Reentrancy, Recycling & Last-Owner   */
 /* ========================================================================= */
 
-#if defined(OGMR_STATIC) && !defined(__SANITIZE_ADDRESS__)
+#if defined(OGMR_STATIC) && !OGMR_TEST_ASAN_ACTIVE
 TEST(CApiTcb, GlobalNewInterpositionGuard) {
     constexpr std::align_val_t a{64};
     g_globalNewViolations = 0;
@@ -4829,8 +4842,19 @@ TEST(CApiV1, JsonRoundTripNamedRefsAtomicRollbackAndAllocatorOom) {
 }
 
 TEST(CApiV1, ConformanceVectorsLexiconAndGraph) {
-    const std::filesystem::path vecDir =
-        std::filesystem::path(__FILE__).parent_path().parent_path().parent_path() / "spec" / "vectors";
+    const auto vecDirOpt = ogmr_test::resolveVectorsDir();
+    if (!vecDirOpt) {
+        if (ogmr_test::isVectorsRequired()) {
+            FAIL() << "OGMR_REQUIRE_VECTORS is set, but no vectors directory is configured "
+                   << "(set OGMR_VECTORS_DIR, OGMR_SPEC_DIR, or pass -DOGMR_VECTORS_DIR=...).";
+        }
+        GTEST_SKIP() << "Conformance vectors directory not configured "
+                     << "(set OGMR_VECTORS_DIR, OGMR_SPEC_DIR, or pass -DOGMR_VECTORS_DIR=...).";
+    }
+    const std::filesystem::path vecDir = *vecDirOpt;
+    ASSERT_TRUE(std::filesystem::is_directory(vecDir))
+        << "Conformance vectors directory does not exist: " << ogmr_test::pathToUtf8String(vecDir)
+        << " (set OGMR_VECTORS_DIR or pass -DOGMR_VECTORS_DIR=...).";
 
     // =====================================================================
     // Part A: All 18 Lexicon Conformance Vectors (spec/vectors/lexicon.json)
@@ -6249,7 +6273,7 @@ TEST(CApiV1, OpenContextBandwidthSealedHoldClampingAndCloseOnOpen) {
             struct BwInWorld {
                 double bwToSet = 0.0;
                 double seenBudget = -1.0;
-                std::vector<OgmrDiagnosticCode> diags;
+                std::vector<OgmrDiagnosticCode> diags{};
             } bw{bwCases[i]};
             OgmrAdapter adp = nullptr;
             AdapterHooks h{};
@@ -6331,7 +6355,7 @@ TEST(CApiV1, OpenContextBandwidthSealedHoldClampingAndCloseOnOpen) {
                 double aBudgetTick1 = -1.0;
                 double bAbsorbed = 0.0;
                 OgmrFlowKind bFlowKind = OGMR_FLOW_KIND_CONTINUOUS;
-                std::vector<OgmrDiagnosticCode> diags;
+                std::vector<OgmrDiagnosticCode> diags{};
             } bw{cA, cB, bwCases[i]};
             OgmrAdapter adp = nullptr;
             AdapterHooks h{};
@@ -6399,12 +6423,12 @@ TEST(CApiV1, OpenContextBandwidthSealedHoldClampingAndCloseOnOpen) {
             int aSteps = 0;
             int aCloses = 0;
             OgmrCloseReason aCloseReason = OGMR_CLOSE_REASON_DEPLETED;
-            std::string aCloseOutLoc;
+            std::string aCloseOutLoc{};
             OgmrFlowKind bFlowKind = OGMR_FLOW_KIND_CONTINUOUS;
             int bPulseSteps = 0;
             int bStreamSteps = 0;
             double bAbsorbed = 0.0;
-            std::string bInLoc;
+            std::string bInLoc{};
         } cw{cA, cB};
 
         OgmrAdapter adp = nullptr;
@@ -6926,7 +6950,7 @@ TEST(CApiTcb, CrossContextJsonSinkIsolationAndExpiredTokenPrecedence) {
             uint32_t lexSinkCalls = 0u;
             uint32_t graphSinkCalls = 0u;
             double outBudget = 0.0;
-            std::string outSeenInLocus;
+            std::string outSeenInLocus{};
             uint32_t diagCount = 0u;
         } probe{lexB, gB};
 
@@ -8926,7 +8950,7 @@ TEST(CApiV1, CancelResidualCallbackFirewallsAlignmentAndSilentCancel) {
 TEST(CApiV1, UnifiedGraphDirectAddNodeAddChannelAndExecute) {
     TrackingAllocator ta;
     OgmrAllocator alloc = ta.vtable();
-    OgmrContextDesc cd{&alloc};
+    OgmrContextDesc cd{&alloc, 0u, 0.0};
     OgmrContext ctx = nullptr;
     ASSERT_EQ(ogmrContextCreate(&cd, &ctx), OGMR_STATUS_OK);
 
@@ -9055,7 +9079,7 @@ TEST(CApiV1, UnifiedGraphDirectAddNodeAddChannelAndExecute) {
 TEST(CApiV1, UnifiedGraphMixedGlueNodesInstancesGetInstanceNodeAndOomRollback) {
     TrackingAllocator ta;
     OgmrAllocator alloc = ta.vtable();
-    OgmrContextDesc cd{&alloc};
+    OgmrContextDesc cd{&alloc, 0u, 0.0};
     OgmrContext ctx = nullptr;
     ASSERT_EQ(ogmrContextCreate(&cd, &ctx), OGMR_STATUS_OK);
 
@@ -9347,7 +9371,7 @@ TEST(CApiV1, UnifiedGraphMixedGlueNodesInstancesGetInstanceNodeAndOomRollback) {
 TEST(CApiV1, UnifiedGraphThreeLevelNestedCompositionAndBidirectionalProvenance) {
     TrackingAllocator ta;
     OgmrAllocator alloc = ta.vtable();
-    OgmrContextDesc cd{&alloc};
+    OgmrContextDesc cd{&alloc, 0u, 0.0};
     OgmrContext ctx = nullptr;
     ASSERT_EQ(ogmrContextCreate(&cd, &ctx), OGMR_STATUS_OK);
 
@@ -9665,7 +9689,7 @@ std::atomic<uint32_t> gZeroEntryCallbackHits{0u};
 TEST(CApiV1, UnifiedGraphZeroEntryReusableRoundTripAndExecutionRejection) {
     TrackingAllocator ta;
     OgmrAllocator alloc = ta.vtable();
-    OgmrContextDesc cd{&alloc};
+    OgmrContextDesc cd{&alloc, 0u, 0.0};
     OgmrContext ctx = nullptr;
     ASSERT_EQ(ogmrContextCreate(&cd, &ctx), OGMR_STATUS_OK);
 
@@ -9894,7 +9918,7 @@ TEST(CApiV1, UnifiedGraphZeroEntryReusableRoundTripAndExecutionRejection) {
 TEST(CApiV1, UnifiedChoice2AJsonOmitsLexiconMetadataAndRoundTrips) {
     TrackingAllocator ta;
     OgmrAllocator alloc = ta.vtable();
-    OgmrContextDesc cd{&alloc};
+    OgmrContextDesc cd{&alloc, 0u, 0.0};
     OgmrContext ctx = nullptr;
     ASSERT_EQ(ogmrContextCreate(&cd, &ctx), OGMR_STATUS_OK);
 
@@ -10008,7 +10032,7 @@ TEST(CApiV1, UnifiedChoice2AJsonOmitsLexiconMetadataAndRoundTrips) {
 TEST(CApiV1, UnifiedGraphJsonNestedSubgraphsErrorMatrix) {
     TrackingAllocator ta;
     OgmrAllocator alloc = ta.vtable();
-    OgmrContextDesc cd{&alloc};
+    OgmrContextDesc cd{&alloc, 0u, 0.0};
     OgmrContext ctx = nullptr;
     ASSERT_EQ(ogmrContextCreate(&cd, &ctx), OGMR_STATUS_OK);
 
@@ -10288,7 +10312,7 @@ TEST(CApiV1, UnifiedGraphJsonNestedSubgraphsErrorMatrix) {
 TEST(CApiV1, UnresolvedConceptDiagnosticsN03) {
     TrackingAllocator ta;
     OgmrAllocator alloc = ta.vtable();
-    OgmrContextDesc cd{&alloc};
+    OgmrContextDesc cd{&alloc, 0u, 0.0};
     OgmrContext ctx = nullptr;
     ASSERT_EQ(ogmrContextCreate(&cd, &ctx), OGMR_STATUS_OK);
 
@@ -10500,7 +10524,7 @@ TEST(CApiV1, UnresolvedConceptDiagnosticsN03) {
 TEST(CApiV1, InlineSubgraphErrorZeroesRootCoordinatesM02) {
     TrackingAllocator ta;
     OgmrAllocator alloc = ta.vtable();
-    OgmrContextDesc cd{&alloc};
+    OgmrContextDesc cd{&alloc, 0u, 0.0};
     OgmrContext ctx = nullptr;
     ASSERT_EQ(ogmrContextCreate(&cd, &ctx), OGMR_STATUS_OK);
 
@@ -10641,7 +10665,7 @@ TEST(CApiV1, InlineSubgraphErrorZeroesRootCoordinatesM02) {
 TEST(CApiV1, ExternalNamedGraphMatrixM01) {
     TrackingAllocator ta;
     OgmrAllocator alloc = ta.vtable();
-    OgmrContextDesc cd{&alloc};
+    OgmrContextDesc cd{&alloc, 0u, 0.0};
     OgmrContext ctx = nullptr;
     ASSERT_EQ(ogmrContextCreate(&cd, &ctx), OGMR_STATUS_OK);
 

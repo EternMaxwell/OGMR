@@ -1,6 +1,8 @@
 name = "ogmr_formal"
 version = "1.0.0"
 defaultTargets = ["OGMR", "ogmr_verify", "ogmr_spec_gen"]
+# Cap per-worker heap (3072 MiB) and intra-module parallelism (2 threads) so
+# `lake build` stays predictable on memory-constrained workstations and CI runners.
 moreLeanArgs = ["-M", "3072", "-j", "2"]
 
 [[lean_lib]]
