@@ -64,7 +64,10 @@ import {
   makeSpatialLocusData,
   type SpatialShape,
 } from "../kits/locus.ts";
-import { inspectGraphForWorld } from "../viz/lexicons-api.ts";
+import {
+  inspectGraphForWorld,
+  type GraphValidatorAdapter,
+} from "../viz/lexicons-api.ts";
 import { SessionManager } from "../viz/session.ts";
 import { hasContinuousJet, recordTrace } from "../viz/trace.ts";
 import { createOccultAdapter } from "../worlds/occult/adapter.ts";
@@ -483,6 +486,13 @@ function executeGraphInScene(params: {
   });
 
   try {
+    const adapterErr = scene.validateGraph(params.graph);
+    if (adapterErr !== null) {
+      throw new Error(
+        `adapter.validateGraph failed on ${params.presetId}@${params.world}: code=${adapterErr.code}, measureId=${adapterErr.measureId}, conceptId=${adapterErr.conceptId}`,
+      );
+    }
+
     scene.cast(params.graph, params.budget, {
       ...(params.castPreset !== undefined ? { preset: params.castPreset } : {}),
       streamTicks,
@@ -572,6 +582,11 @@ function main(): void {
     spatialAdapter: sharedSpatialAdapter,
     socialAdapter: sharedSocialAdapter,
     occultAdapter: sharedOccultAdapter,
+  };
+  const adapterForWorld = (world: WorldName): GraphValidatorAdapter => {
+    if (world === "social") return sharedSocialAdapter;
+    if (world === "occult") return sharedOccultAdapter;
+    return sharedSpatialAdapter;
   };
 
   // Cache compiled graphs for reuse between Tier A, B, and C
@@ -835,18 +850,34 @@ function main(): void {
         }
       }
 
-      // Strict declared lexicon compilation
+      // Strict declared lexicon compilation + native adapter.validateGraph() pre-flight
       const declaredLex = registry.forGraph(doc);
+      const world = primaryWorldForPreset(entry, doc);
+      const runtimeLex = runtimeLexiconForWorld(registry, world);
       try {
-        const strictG = compileGraphDoc(declaredLex.lexicon, doc);
-        const world = primaryWorldForPreset(entry, doc);
-        const runtimeLex = runtimeLexiconForWorld(registry, world);
+        let rtG: Graph;
         if (runtimeLex.id === declaredLex.id) {
-          runtimeGraphs.set(entry.id, strictG);
+          rtG = compileGraphDoc(declaredLex.lexicon, doc);
         } else {
+          const strictG = compileGraphDoc(declaredLex.lexicon, doc);
           strictG.release();
-          const rtG = compileGraphDoc(runtimeLex.lexicon, doc);
+          rtG = compileGraphDoc(runtimeLex.lexicon, doc);
+        }
+        let transferred = false;
+        try {
+          const vErr = adapterForWorld(world).validateGraph(rtG);
+          if (vErr !== null) {
+            presetFailures.push(
+              `${entry.id} [validateGraph@${world}]: code=${vErr.code} (m=${vErr.measureId}, c=${vErr.conceptId})`,
+            );
+            continue;
+          }
           runtimeGraphs.set(entry.id, rtG);
+          transferred = true;
+        } finally {
+          if (!transferred) {
+            rtG.release();
+          }
         }
       } catch (err) {
         presetFailures.push(
@@ -859,9 +890,71 @@ function main(): void {
       "all-442-presets-schema-compile",
       presetFailures.length === 0,
       presetFailures.length === 0
-        ? `all ${ALL_PRESETS.length}/${ALL_PRESETS.length} presets passed Ajv2020 + strict doc.lexicon + runtime compilation`
+        ? `all ${ALL_PRESETS.length}/${ALL_PRESETS.length} presets passed Ajv2020 + strict doc.lexicon + runtime compile + adapter.validateGraph()`
         : `${presetFailures.length} failed: ${presetFailures.slice(0, 4).join(" | ")}`,
     );
+
+    // A5b: Strict specialized adapter zero-global-fallback cross-domain isolation
+    {
+      const strictCodes = new Set<ValidationErrorCode>([
+        ValidationErrorCode.UNHANDLED_IN_MEASURE,
+        ValidationErrorCode.UNHANDLED_OUT_CONCEPT,
+        ValidationErrorCode.UNHANDLED_OUT_NONE,
+      ]);
+      const gPhys = runtimeGraphs.get("fixture:firebolt");
+      const gSoc = runtimeGraphs.get("fixture:social-rumor-debate");
+      const gOcc = runtimeGraphs.get("fixture:occult-bloodline-ward");
+
+      if (!gPhys || !gSoc || !gOcc) {
+        const missing: string[] = [];
+        if (!gPhys) missing.push("fixture:firebolt");
+        if (!gSoc) missing.push("fixture:social-rumor-debate");
+        if (!gOcc) missing.push("fixture:occult-bloodline-ward");
+        record(
+          "A",
+          "specialized-adapter-strict-isolation",
+          false,
+          `missing compiled fixture(s) for cross-domain isolation: ${missing.join(", ")}`,
+        );
+      } else {
+        const isoChecks: ReadonlyArray<{
+          label: string;
+          adapter: GraphValidatorAdapter;
+          graph: Graph;
+          expectNull: boolean;
+        }> = [
+          { label: "phys@spatial", adapter: sharedSpatialAdapter, graph: gPhys, expectNull: true },
+          { label: "soc@social", adapter: sharedSocialAdapter, graph: gSoc, expectNull: true },
+          { label: "occ@occult", adapter: sharedOccultAdapter, graph: gOcc, expectNull: true },
+          { label: "soc@spatial", adapter: sharedSpatialAdapter, graph: gSoc, expectNull: false },
+          { label: "occ@spatial", adapter: sharedSpatialAdapter, graph: gOcc, expectNull: false },
+          { label: "phys@social", adapter: sharedSocialAdapter, graph: gPhys, expectNull: false },
+          { label: "occ@social", adapter: sharedSocialAdapter, graph: gOcc, expectNull: false },
+          { label: "phys@occult", adapter: sharedOccultAdapter, graph: gPhys, expectNull: false },
+          { label: "soc@occult", adapter: sharedOccultAdapter, graph: gSoc, expectNull: false },
+        ];
+
+        const isoFailures: string[] = [];
+        for (const ic of isoChecks) {
+          const res = ic.adapter.validateGraph(ic.graph);
+          if (ic.expectNull) {
+            if (res !== null) isoFailures.push(`${ic.label} expected null, got code=${res.code}`);
+          } else {
+            if (res === null || !strictCodes.has(res.code)) {
+              isoFailures.push(`${ic.label} expected strict UNHANDLED_* error, got ${res ? res.code : "null"}`);
+            }
+          }
+        }
+        record(
+          "A",
+          "specialized-adapter-strict-isolation",
+          isoFailures.length === 0,
+          isoFailures.length === 0
+            ? "3/3 domain adapters accepted native graphs and rejected all 6 cross-domain graphs via validateGraph() (0 global fallbacks)"
+            : isoFailures.join(" | "),
+        );
+      }
+    }
 
     // All 106 solo cards + 30 named wands
     const cardWandFailures: string[] = [];
@@ -882,7 +975,14 @@ function main(): void {
       }
       try {
         const g = compileGraphDoc(registry.alchemy.lexicon, compiled.graph);
-        g.release();
+        try {
+          const vErr = sharedSpatialAdapter.validateGraph(g);
+          if (vErr !== null) {
+            cardWandFailures.push(`card:${cardName} [validateGraph]: code=${vErr.code}`);
+          }
+        } finally {
+          g.release();
+        }
       } catch (err) {
         cardWandFailures.push(
           `card:${cardName} [compile]: ${err instanceof Error ? err.message : String(err)}`,
@@ -909,7 +1009,14 @@ function main(): void {
       }
       try {
         const g = compileGraphDoc(registry.alchemy.lexicon, compiled.graph);
-        g.release();
+        try {
+          const vErr = sharedSpatialAdapter.validateGraph(g);
+          if (vErr !== null) {
+            cardWandFailures.push(`wand:${w.id} [validateGraph]: code=${vErr.code}`);
+          }
+        } finally {
+          g.release();
+        }
       } catch (err) {
         cardWandFailures.push(
           `wand:${w.id} [compile]: ${err instanceof Error ? err.message : String(err)}`,

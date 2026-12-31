@@ -40,9 +40,11 @@ import { lookOf, type Drawable, type Panel } from './draw.ts';
 import {
   describeLexiconWorldIncompatibility,
   flattenGraphDoc,
+  formatValidationError,
   isAutoInNode,
   isCompiledLexiconRegistry,
   isLexiconCompatibleWithWorld,
+  type FormattedValidationError,
 } from './lexicons-api.ts';
 
 /* ========================================================================= */
@@ -118,6 +120,7 @@ export interface TraceRunStats {
   cancelled: boolean;
   t: number;
   error: string | null;
+  validationError?: FormattedValidationError | null;
   adapterErrors: number;
   imbalance: number;
   delivered: number;
@@ -497,7 +500,7 @@ export function recordTrace(
         ? registryOrLex.byId[declaredLex]
         : worldLex
       : registryOrLex;
-    const compatible =
+    let compatible =
       unknownDeclaredLex === null && isLexiconCompatibleWithWorld(validationLex.id, scene.name);
 
     const look = lookOf(scene);
@@ -540,6 +543,7 @@ export function recordTrace(
     const seenRipples = new Set<string>();
 
     let error: string | null = null;
+    let validationError: FormattedValidationError | null = null;
     let adapterErrors = 0;
     let maxImbalance = 0;
     let t = 0;
@@ -723,62 +727,73 @@ export function recordTrace(
         // 2. Compile execution Graph on the world's runtime lexicon for 1:1 Adapter ID parity
         graph = compileGraphDoc(worldLex.lexicon, graphDoc);
 
-        const streamTicks = hasContinuousJet(graphDoc, validationLex) ? 24 : 1;
-        const { execution } = scene.cast(graph, budget, { locus, streamTicks });
+        const adapterErr = scene.validateGraph(graph);
+        if (adapterErr !== null) {
+          validationError = formatValidationError(worldLex, adapterErr, graphDoc);
+          error = `Adapter rejected graph (${validationError?.name ?? adapterErr.code})`;
+          if (graph.getEntryCount() >= 1) {
+            compatible = false;
+          }
+          adapterErrors++;
+          done = false;
+        } else {
+          const streamTicks = hasContinuousJet(graphDoc, validationLex) ? 24 : 1;
+          const { execution } = scene.cast(graph, budget, { locus, streamTicks });
 
-        let stepCount = 0;
-        let quiet = 0;
-        while (stepCount < maxSteps) {
-          if (stepCount > 0) {
-            const activeNow = scene.activeRunCount() > 0;
-            if (activeNow) {
-              if (t >= maxSeconds) break;
+          let stepCount = 0;
+          let quiet = 0;
+          while (stepCount < maxSteps) {
+            if (stepCount > 0) {
+              const activeNow = scene.activeRunCount() > 0;
+              if (activeNow) {
+                if (t >= maxSeconds) break;
+              } else {
+                if (quiet >= settle || t >= maxSeconds + settle) break;
+              }
+            }
+
+            scene.step(dt);
+            stepCount++;
+            t += dt;
+
+            const coords = look.nodeCoords?.();
+            const view = scene.getView();
+            recordViewSnapshot(view, coords);
+
+            const ledger = scene.getLedger();
+            const totalIn = sumValues(ledger.inflow);
+            const totalAbs = sumValues(ledger.absorbed);
+            const totalUnh = sumValues(ledger.unhandled);
+            const totalCan = ledgerScalar((ledger as { cancelled?: unknown }).cancelled);
+            const sceneMaxImb =
+              typeof (ledger as { maxImbalance?: unknown }).maxImbalance === 'number'
+                ? (ledger as { maxImbalance: number }).maxImbalance
+                : 0;
+            const rawImb = Math.max(0, totalAbs + totalUnh + totalCan - totalIn, sceneMaxImb);
+            if (rawImb > 1e-9 && rawImb > maxImbalance) {
+              maxImbalance = rawImb;
+            }
+
+            if (scene.activeRunCount() === 0) {
+              if (settle > 0) {
+                quiet += dt;
+              }
             } else {
-              if (quiet >= settle || t >= maxSeconds + settle) break;
+              quiet = 0;
+            }
+
+            if (stepCount % every === 0) {
+              pushFrame(t);
             }
           }
 
-          scene.step(dt);
-          stepCount++;
-          t += dt;
-
-          const coords = look.nodeCoords?.();
-          const view = scene.getView();
-          recordViewSnapshot(view, coords);
-
-          const ledger = scene.getLedger();
-          const totalIn = sumValues(ledger.inflow);
-          const totalAbs = sumValues(ledger.absorbed);
-          const totalUnh = sumValues(ledger.unhandled);
-          const totalCan = ledgerScalar((ledger as { cancelled?: unknown }).cancelled);
-          const sceneMaxImb =
-            typeof (ledger as { maxImbalance?: unknown }).maxImbalance === 'number'
-              ? (ledger as { maxImbalance: number }).maxImbalance
-              : 0;
-          const rawImb = Math.max(0, totalAbs + totalUnh + totalCan - totalIn, sceneMaxImb);
-          if (rawImb > 1e-9 && rawImb > maxImbalance) {
-            maxImbalance = rawImb;
+          const finalState = execution.getState();
+          if (finalState === ExecutionState.ACTIVE || scene.activeRunCount() > 0) {
+            cancelled = true;
+            scene.cancelAll();
           }
-
-          if (scene.activeRunCount() === 0) {
-            if (settle > 0) {
-              quiet += dt;
-            }
-          } else {
-            quiet = 0;
-          }
-
-          if (stepCount % every === 0) {
-            pushFrame(t);
-          }
+          done = true;
         }
-
-        const finalState = execution.getState();
-        if (finalState === ExecutionState.ACTIVE || scene.activeRunCount() > 0) {
-          cancelled = true;
-          scene.cancelAll();
-        }
-        done = true;
       } catch (err) {
         error = err instanceof OgmrError ? err.message : err instanceof Error ? err.message : String(err);
         adapterErrors++;
@@ -879,6 +894,7 @@ export function recordTrace(
         cancelled,
         t,
         error,
+        ...(validationError ? { validationError } : {}),
         adapterErrors,
         imbalance: maxImbalance,
         delivered: totalAbsorbed,

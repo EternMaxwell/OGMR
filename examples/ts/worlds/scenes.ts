@@ -18,6 +18,7 @@ import {
   Graph,
   StepMode,
   type ExecutionHandle,
+  type ValidationError,
 } from '@ogmr/node';
 import {
   ALCHEMY_LEXICON_ID,
@@ -261,6 +262,7 @@ export interface Scene<
   metrics(): Record<string, number>;
   dispose(): void;
   defaultLocus(presetOrOverride?: string | LocusOverride): SandboxLocus;
+  validateGraph(graph: Graph): ValidationError | null;
   cast(graph: Graph, budget: number, opts?: CastOptions): { runId: number; execution: ExecutionHandle };
   step(dt: number): void;
   cancelAll(): void;
@@ -947,6 +949,10 @@ function buildSpatialScene<W>(config: {
     },
     metrics: config.metrics,
     defaultLocus: config.defaultLocus,
+    validateGraph(graph: Graph): ValidationError | null {
+      assertNotDisposed(disposed);
+      return config.adapter.validateGraph(graph);
+    },
     cast(graph: Graph, budget: number, opts: CastOptions = {}) {
       assertNotDisposed(disposed);
       const runId = nextRunId++;
@@ -1258,6 +1264,10 @@ function buildSocialScene(
       };
     },
     defaultLocus,
+    validateGraph(graph: Graph): ValidationError | null {
+      assertNotDisposed(disposed);
+      return adapter.validateGraph(graph);
+    },
     cast(graph: Graph, budget: number, castOpts: CastOptions = {}) {
       assertNotDisposed(disposed);
       const runId = nextRunId++;
@@ -1549,6 +1559,10 @@ function buildOccultScene(
       return world.metrics();
     },
     defaultLocus,
+    validateGraph(graph: Graph): ValidationError | null {
+      assertNotDisposed(disposed);
+      return adapter.validateGraph(graph);
+    },
     cast(graph: Graph, budget: number, castOpts: CastOptions = {}) {
       assertNotDisposed(disposed);
       const runId = nextRunId++;

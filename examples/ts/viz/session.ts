@@ -1009,6 +1009,21 @@ export class LiveSession {
         );
       }
 
+      const adapterErr = sc.validateGraph(graph);
+      if (adapterErr !== null) {
+        const validationError = formatValidationError(
+          worldLex,
+          adapterErr,
+          parsedDoc,
+          jsonText,
+        );
+        return {
+          ok: false,
+          error: `Adapter rejected graph (${validationError?.name ?? adapterErr.code})`,
+          validationError,
+        };
+      }
+
       const streamTicks = parsedDoc && hasContinuousJet(parsedDoc, validationLex) ? 24 : 1;
       const { runId } = sc.cast(graph, budget, { locus, streamTicks });
       this.totalCasts++;

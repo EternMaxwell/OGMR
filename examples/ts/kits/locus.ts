@@ -1,5 +1,5 @@
 /**
- * Polymorphic Typed Binary Locus Codec for OGMR v1.0.0 opaque `Uint8Array` loci (`kits/locus.ts`).
+ * Polymorphic Typed Binary Locus Codec for OGMR opaque `Uint8Array` loci (`kits/locus.ts`).
  *
  * Geometry and relational scopes live INSIDE the opaque binary Locus rather than in concept
  * mode-dispatch parameters. Encodes 3 domain locus families deterministically with zero external
@@ -14,6 +14,7 @@
  *     (`entityId`, optional `targetEntityId`, `groupId`, `fromEntity`, `rite`) -- ZERO spatial
  *     coordinates.
  */
+import { LOCUS_TAG_ANY, type LocusTag } from '@ogmr/node';
 import { addScaled, isFiniteVec, norm, scale, ZERO, type Vec3 } from './vec.ts';
 
 /**
@@ -89,6 +90,47 @@ export interface OccultLocusData {
 }
 
 export type SandboxLocus = SpatialLocusData | SocialLocusData | OccultLocusData;
+
+/**
+ * Non-zero OGMR `LocusTag` values (`1..5`) for `SpatialLocusData` shapes.
+ * Tag `0` remains reserved for `LOCUS_TAG_ANY`.
+ */
+export const SPATIAL_LOCUS_TAG = {
+  POINT: 1,
+  POLYGON: 2,
+  CONE: 3,
+  WALL: 4,
+  RING: 5,
+} as const;
+export type SpatialLocusTag = (typeof SPATIAL_LOCUS_TAG)[keyof typeof SPATIAL_LOCUS_TAG];
+
+/**
+ * Non-zero OGMR `LocusTag` values (`1..6`) for `SocialLocusData` scopes.
+ * Tag `0` remains reserved for `LOCUS_TAG_ANY`.
+ */
+export const SOCIAL_LOCUS_TAG = {
+  ACTOR: 1,
+  NEIGHBORS: 2,
+  FACTION: 3,
+  RIVALS: 4,
+  CITY: 5,
+  EDGE: 6,
+} as const;
+export type SocialLocusTag = (typeof SOCIAL_LOCUS_TAG)[keyof typeof SOCIAL_LOCUS_TAG];
+
+/**
+ * Non-zero OGMR `LocusTag` values (`1..6`) for `OccultLocusData` scopes.
+ * Tag `0` remains reserved for `LOCUS_TAG_ANY`.
+ */
+export const OCCULT_LOCUS_TAG = {
+  ENTITY: 1,
+  BLOODLINE: 2,
+  COVENANT: 3,
+  SANCTUM: 4,
+  RELIC: 5,
+  PAIR: 6,
+} as const;
+export type OccultLocusTag = (typeof OCCULT_LOCUS_TAG)[keyof typeof OCCULT_LOCUS_TAG];
 
 const TAG_SPATIAL = 0x01;
 const TAG_SOCIAL = 0x02;
@@ -363,6 +405,94 @@ export function isSocialLocus(loc: SandboxLocus | null | undefined): loc is Soci
 
 export function isOccultLocus(loc: SandboxLocus | null | undefined): loc is OccultLocusData {
   return loc !== null && loc !== undefined && loc.kind === 'occult';
+}
+
+/**
+ * Strict codec-consistent classifier for binary `SpatialLocusData` buffers.
+ *
+ * Returns a non-zero `SPATIAL_LOCUS_TAG` (`1..5`) if and only if `decodeLocus(bytes)`
+ * succeeds with a valid `SpatialLocusData` (validating header flags, finite frame
+ * coordinates, optional shape bounds/finiteness, optional `pairPos`, strict UTF-8
+ * strings, and zero trailing bytes). Never throws; returns `LOCUS_TAG_ANY` (`0`)
+ * for non-spatial, malformed, truncated, or trailing-byte buffers.
+ */
+export function classifySpatialLocus(bytes: Uint8Array): LocusTag {
+  const decoded = decodeLocus(bytes);
+  if (!isSpatialLocus(decoded)) {
+    return LOCUS_TAG_ANY;
+  }
+  const shape = decoded.shape;
+  if (!shape || shape.kind === 'point') {
+    return SPATIAL_LOCUS_TAG.POINT;
+  }
+  switch (shape.kind) {
+    case 'polygon':
+      return SPATIAL_LOCUS_TAG.POLYGON;
+    case 'cone':
+      return SPATIAL_LOCUS_TAG.CONE;
+    case 'wall':
+      return SPATIAL_LOCUS_TAG.WALL;
+    case 'ring':
+      return SPATIAL_LOCUS_TAG.RING;
+  }
+}
+
+/**
+ * Strict codec-consistent classifier for binary `SocialLocusData` buffers.
+ *
+ * Returns a non-zero `SOCIAL_LOCUS_TAG` (`1..6`) if and only if `decodeLocus(bytes)`
+ * succeeds with a valid `SocialLocusData` (validating header flags, scope tag,
+ * mandatory `actorId` and optional UTF-8 strings, optional `depth`, and zero trailing
+ * bytes). Never throws; returns `LOCUS_TAG_ANY` (`0`) otherwise.
+ */
+export function classifySocialLocus(bytes: Uint8Array): LocusTag {
+  const decoded = decodeLocus(bytes);
+  if (!isSocialLocus(decoded)) {
+    return LOCUS_TAG_ANY;
+  }
+  switch (decoded.scope) {
+    case 'actor':
+      return SOCIAL_LOCUS_TAG.ACTOR;
+    case 'neighbors':
+      return SOCIAL_LOCUS_TAG.NEIGHBORS;
+    case 'faction':
+      return SOCIAL_LOCUS_TAG.FACTION;
+    case 'rivals':
+      return SOCIAL_LOCUS_TAG.RIVALS;
+    case 'city':
+      return SOCIAL_LOCUS_TAG.CITY;
+    case 'edge':
+      return SOCIAL_LOCUS_TAG.EDGE;
+  }
+}
+
+/**
+ * Strict codec-consistent classifier for binary `OccultLocusData` buffers.
+ *
+ * Returns a non-zero `OCCULT_LOCUS_TAG` (`1..6`) if and only if `decodeLocus(bytes)`
+ * succeeds with a valid `OccultLocusData` (validating header flags, scope tag,
+ * mandatory `entityId` and optional UTF-8 strings, and zero trailing bytes).
+ * Never throws; returns `LOCUS_TAG_ANY` (`0`) otherwise.
+ */
+export function classifyOccultLocus(bytes: Uint8Array): LocusTag {
+  const decoded = decodeLocus(bytes);
+  if (!isOccultLocus(decoded)) {
+    return LOCUS_TAG_ANY;
+  }
+  switch (decoded.scope) {
+    case 'entity':
+      return OCCULT_LOCUS_TAG.ENTITY;
+    case 'bloodline':
+      return OCCULT_LOCUS_TAG.BLOODLINE;
+    case 'covenant':
+      return OCCULT_LOCUS_TAG.COVENANT;
+    case 'sanctum':
+      return OCCULT_LOCUS_TAG.SANCTUM;
+    case 'relic':
+      return OCCULT_LOCUS_TAG.RELIC;
+    case 'pair':
+      return OCCULT_LOCUS_TAG.PAIR;
+  }
 }
 
 /** Construct a canonical `SpatialLocusData` with normalised `forward` and `normal`. */
@@ -962,7 +1092,7 @@ export function mergeSpatialLociWeighted(
 }
 
 /**
- * 0-homogeneous polymorphic weighted locus merger for OGMR v1.0.0 adapters:
+ * 0-homogeneous polymorphic weighted locus merger for OGMR adapters:
  * - Spatial entries merge via `mergeSpatialLociWeighted`.
  * - Non-spatial (`social`/`occult`) or mixed entries select the highest positive-weight entry
  *   deterministically (rescaled by `maxWeight` for 0-homogeneity).

@@ -1,36 +1,57 @@
 /**
- * Pure 0D OGMR v1.0.0 World-Adapter for `SocialWorld` (`worlds/social/adapter.ts` -- `ogmr.social.v1`).
+ * Pure 0D OGMR Specialized World-Adapter for `SocialWorld`
+ * (`worlds/social/adapter.ts` -- `ogmr.social.v1`).
  *
  * ZERO spatial coordinates, vectors, or layout hints are read or produced anywhere in this
  * adapter. Every locus is a pure 0D `SocialLocusData` (`scope`, `actorId`, optional
  * `targetActorId`, `factionId`, `depth`, `fromActor`, `topic`) encoded via `kits/locus.ts`.
  *
- * Grounds all 22 `ogmr.social.v1` concepts (3 core + 5 speech/political + 5 reversible
- * institutions + 6 locus scopers + 3 sensors) across all 12 native social measures with
- * exact open-system conservation (`0.0e+0` imbalance, zero diagnostics, honest saturation,
- * full `cancelResidual` tracking, `OUT(NONE)` unhandled tracking, and 0-homogeneous `mergeLoci`).
+ * Uses OGMR native Adapter Specialization with zero global IN/OUT fallbacks:
+ * - Strict coverage (`IN | OUT_CONCEPT | OUT_NONE | LOCUS_TOTAL`) + `UnhandledLocusPolicy.REST`
+ * - Strict codec-validated `classifySocialLocus` dispatching across all 6 `SOCIAL_LOCUS_TAG`
+ *   scopes (matching `decodeLocus`)
+ * - Per-measure `setInHandler` and `OUT(NONE)` `setOutHandler` across all 12 native measures
+ * - Modular per-concept `setOutHandler` covering all 22 `ogmr.social.v1` concepts, with native
+ *   per-scope (`RIVALS` mobilize, `EDGE` forge_pact) and per-measure (`express`, `propagate`,
+ *   `sense_measure`) specializations
+ * - Homogeneous per-scope `setMergeLociForLocus` for all 6 `SOCIAL_LOCUS_TAG` values +
+ *   heterogeneous global `setMergeLoci` fallback
+ * - Exact open-system conservation (`0.0e+0` imbalance, zero diagnostics, honest saturation,
+ *   and full `cancelResidual` tracking).
  */
 import {
   Adapter,
   AdapterBuilder,
+  AdapterStrictFlags,
   CloseReason,
   CONCEPT_ID_NONE,
   Context,
+  LOCUS_TAG_ANY,
+  MEASURE_ID_NONE,
+  UnhandledLocusPolicy,
   type CancelResidualInfo,
   type ChannelId,
   type DiagnosticInfo,
+  type InHandler,
   type LocusMergeEntry,
+  type LocusSink,
   type MeasureId,
+  type OutChannelCloseInfo,
   type OutChannelContext,
+  type OutConceptHandler,
+  type OutNoneHandler,
 } from '@ogmr/node';
 import type { CompiledLexicon } from '../../presets/lexicon.ts';
 import {
+  classifySocialLocus,
   decodeLocus,
   encodeLocus,
   isSocialLocus,
   makeSocialLocusData,
+  SOCIAL_LOCUS_TAG,
   withSocialScope,
   type SocialLocusData,
+  type SocialScope,
 } from '../../kits/locus.ts';
 import { clamp } from '../../kits/util.ts';
 import type {
@@ -166,8 +187,8 @@ function buildConversionShrinkTable(lexicon: CompiledLexicon): Map<string, { rat
     allIds.add(id);
   }
   for (const c of lexicon.doc.conversions ?? []) {
-    const fromId = lexicon.measures[c.from];
-    const toId = lexicon.measures[c.to];
+    const fromId = Object.hasOwn(lexicon.measures, c.from) ? lexicon.measures[c.from] : undefined;
+    const toId = Object.hasOwn(lexicon.measures, c.to) ? lexicon.measures[c.to] : undefined;
     if (fromId === undefined || toId === undefined) continue;
     allIds.add(fromId);
     allIds.add(toId);
@@ -289,9 +310,11 @@ interface ActiveInstitutionState {
   readonly channelId: ChannelId;
   readonly kind: SocialInstitutionKind;
   readonly measureName: string;
-  readonly strength: number;
-  readonly anchorId: string;
-  readonly actorIds: string[];
+  strength: number;
+  anchorId: string;
+  actorIds: string[];
+  locus: SocialLocusData;
+  spec: SocialInstitutionSpec;
 }
 
 interface ActiveSensorState {
@@ -332,6 +355,15 @@ interface GraphEventInput {
   instance?: number;
   node?: number;
   actorId?: string;
+}
+
+function setOwnNumber(rec: Record<string, number>, key: string, value: number): void {
+  Object.defineProperty(rec, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
 }
 
 function chKey(sourceTag: bigint, channelId: ChannelId): string {
@@ -461,59 +493,6 @@ function resolveSocialTargets(world: SocialWorld, loc: SocialLocusData): string[
   return world.resolveScope(loc.scope, loc.actorId);
 }
 
-function applySocialScoper(
-  world: SocialWorld,
-  conceptName: string,
-  params: readonly number[],
-  loc: SocialLocusData,
-): SocialLocusData {
-  const originSpeaker = loc.fromActor ?? loc.actorId;
-  const currentActor = world.actor(loc.actorId);
-
-  switch (conceptName) {
-    case 'scope_neighbors': {
-      const depth = Math.max(1, Math.floor(paramAt(params, 0, 1)));
-      return withSocialScope(loc, 'neighbors', { depth, fromActor: originSpeaker });
-    }
-    case 'scope_faction': {
-      const factionId = currentActor?.faction ?? loc.factionId;
-      return withSocialScope(loc, 'faction', {
-        ...(factionId !== undefined ? { factionId } : {}),
-        fromActor: originSpeaker,
-      });
-    }
-    case 'scope_rivals': {
-      const factionId = currentActor?.faction ?? loc.factionId;
-      return withSocialScope(loc, 'rivals', {
-        ...(factionId !== undefined ? { factionId } : {}),
-        fromActor: originSpeaker,
-      });
-    }
-    case 'scope_city': {
-      return withSocialScope(loc, 'city', { fromActor: originSpeaker });
-    }
-    case 'scope_bridge': {
-      // Preserve multi-actor bridge scope losslessly across binary SocialLocusData encoding.
-      return withSocialScope(loc, 'edge', {
-        factionId: BRIDGE_SCOPE_MARKER,
-        fromActor: originSpeaker,
-      });
-    }
-    case 'bind_speaker': {
-      const speakerId = world.actor(originSpeaker) ? originSpeaker : loc.actorId;
-      const speaker = world.actor(speakerId);
-      return makeSocialLocusData(speakerId, {
-        scope: 'actor',
-        fromActor: speakerId,
-        ...(speaker ? { factionId: speaker.faction } : {}),
-        ...(loc.topic !== undefined ? { topic: loc.topic } : {}),
-      });
-    }
-    default:
-      return loc;
-  }
-}
-
 function pickPactEndpoints(
   world: SocialWorld,
   loc: SocialLocusData,
@@ -542,57 +521,44 @@ function pickPactEndpoints(
   return { fromId, toId: fallback };
 }
 
-function evaluateSocialSensor(
+function evaluateMeasureSensorFallback(
   world: SocialWorld,
-  conceptName: 'sense_measure' | 'sense_leader' | 'sense_swing',
   measureName: string,
   params: readonly number[],
   loc: SocialLocusData,
-): { matched: boolean; peakActorId: string; matchedIds: string[]; readiness: number; label: string } {
+): SocialSensorEvalResult {
+  if (!isSocialMeasure(measureName)) {
+    return {
+      matched: false,
+      peakActorId: loc.actorId,
+      matchedIds: [],
+      readiness: 0,
+      label: 'unsupported',
+    };
+  }
+  return evaluateTypedMeasureSensor(world, measureName, params, loc);
+}
+
+function evaluateLeaderSensor(
+  world: SocialWorld,
+  loc: SocialLocusData,
+): SocialSensorEvalResult {
   const actorIds = resolveSocialTargets(world, loc);
+  const res = world.senseLeader(actorIds);
+  return {
+    matched: res.leaderId !== null,
+    peakActorId: res.leaderId ?? loc.actorId,
+    matchedIds: res.leaderId ? [res.leaderId] : [],
+    readiness: res.leaderId !== null ? 1 : 0,
+    label: res.leaderId ? `leader:${res.leaderId}` : 'no-leader',
+  };
+}
 
-  if (conceptName === 'sense_measure') {
-    const threshold = paramAt(params, 0, 10);
-    if (!isSocialMeasure(measureName)) {
-      return {
-        matched: false,
-        peakActorId: loc.actorId,
-        matchedIds: [],
-        readiness: 0,
-        label: 'unsupported',
-      };
-    }
-    const res = world.senseMeasure(actorIds, measureName, threshold);
-    let peakActorId = res.matchedIds[0] ?? loc.actorId;
-    let peakVal = -1;
-    for (const id of res.matchedIds.length > 0 ? res.matchedIds : actorIds) {
-      const a = world.actor(id);
-      if (a && a.stats[measureName] > peakVal) {
-        peakVal = a.stats[measureName];
-        peakActorId = a.id;
-      }
-    }
-    return {
-      matched: res.triggered,
-      peakActorId,
-      matchedIds: res.matchedIds,
-      readiness: clamp(res.max / Math.max(threshold, 1e-6), 0, 1),
-      label: `${measureName}>=${threshold.toFixed(0)}`,
-    };
-  }
-
-  if (conceptName === 'sense_leader') {
-    const res = world.senseLeader(actorIds);
-    return {
-      matched: res.leaderId !== null,
-      peakActorId: res.leaderId ?? loc.actorId,
-      matchedIds: res.leaderId ? [res.leaderId] : [],
-      readiness: res.leaderId !== null ? 1 : 0,
-      label: res.leaderId ? `leader:${res.leaderId}` : 'no-leader',
-    };
-  }
-
-  // sense_swing
+function evaluateSwingSensor(
+  world: SocialWorld,
+  loc: SocialLocusData,
+): SocialSensorEvalResult {
+  const actorIds = resolveSocialTargets(world, loc);
   const res = world.senseSwing(actorIds);
   const swingTarget = res.swingIds[0] ?? res.lowestConvictionId ?? loc.actorId;
   return {
@@ -654,29 +620,6 @@ function syncPropagationThreadViz(world: SocialWorld, st: PropagateState): void 
   }
   world.syncThreadArray();
 }
-
-const SCOPER_CONCEPTS: ReadonlySet<string> = new Set([
-  'scope_neighbors',
-  'scope_faction',
-  'scope_rivals',
-  'scope_city',
-  'scope_bridge',
-  'bind_speaker',
-]);
-
-const INSTITUTION_CONCEPTS: ReadonlySet<string> = new Set([
-  'censor',
-  'amplify',
-  'forge_pact',
-  'ostracize',
-  'polarize',
-]);
-
-const SENSOR_CONCEPTS: ReadonlySet<string> = new Set([
-  'sense_measure',
-  'sense_leader',
-  'sense_swing',
-]);
 
 /* ========================================================================= */
 /* 3. Per-World Mutable `SocialSession`                                      */
@@ -917,7 +860,7 @@ export class SocialSession {
     const out: Record<string, number> = {};
     for (const [m, acc] of this.compCancelledByMeasure) {
       const v = compValue(acc);
-      if (v > 0) out[m] = v;
+      if (v > 0) setOwnNumber(out, m, v);
     }
     return out;
   }
@@ -1088,7 +1031,7 @@ export class SocialSession {
   getLedger(): SocialLedgerSnapshot {
     const toObj = (m: Map<string, number>): Record<string, number> => {
       const rec: Record<string, number> = {};
-      for (const [k, v] of m) rec[k] = v;
+      for (const [k, v] of m) setOwnNumber(rec, k, v);
       return rec;
     };
     const inflow = toObj(this.inflow);
@@ -1182,42 +1125,289 @@ export function createSocialSession(
 }
 
 /* ========================================================================= */
-/* 4. Immediate Action Settlement (Shared by Pulse & Stream)                 */
+/* 4. Modular OGMR Specialized Social Handlers                               */
 /* ========================================================================= */
 
-function settleImmediateSocialConcept(
-  session: SocialSession,
-  runId: number,
-  channelId: ChannelId,
-  conceptName: string,
-  measureId: MeasureId,
-  measureName: string,
-  params: readonly number[],
-  budget: number,
-  inLocusBytes: Uint8Array,
-  outCtx: OutChannelContext,
-  pulseKind: 'pulse' | 'stream',
-): void {
-  const loc = resolveSocialLocus(session.world, inLocusBytes);
+type MeasureNameLookup = (id: MeasureId) => string;
 
-  // ---- Scopers (forward 100% with updated outLocus, zero consumption) ----
-  if (SCOPER_CONCEPTS.has(conceptName)) {
-    const scoped = applySocialScoper(session.world, conceptName, params, loc);
-    outCtx.setOutLocus(encodeLocus(scoped));
-    outCtx.consume(0);
+interface SocialSensorEvalResult {
+  readonly matched: boolean;
+  readonly peakActorId: string;
+  readonly matchedIds: string[];
+  readonly readiness: number;
+  readonly label: string;
+}
+
+function finalizeSocialClose(
+  session: SocialSession,
+  info: OutChannelCloseInfo,
+  measureName: string,
+  conceptName: string,
+): void {
+  const runId = runIdOf(session, info.sourceTag);
+  session.pushPulse({
+    channelId: Number(info.channelId),
+    runId,
+    kind: 'close',
+    measure: measureName,
+    concept: conceptName,
+    amount: 0,
+  });
+  if (info.reason === CloseReason.CANCELLED) {
+    session.activeRunIds.delete(runId);
+  }
+}
+
+/* ---- 4a. Per-Measure IN & OUT(NONE) Handlers ---------------------------- */
+
+function makeSocialInHandler(measureName: string): InHandler<SocialSession> {
+  return {
+    open: (session, info, openCtx) => {
+      const runId = runIdOf(session, info.sourceTag);
+      const cfg = session.runConfigs.get(info.sourceTag);
+      const totalBudget = cfg ? cfg.totalBudget : session.defaultBudget;
+      const entryCount = Math.max(1, info.entryCount);
+      const streamTicks = cfg ? cfg.streamTicks : 1;
+      const perEntry = totalBudget / entryCount;
+      const perTick = streamTicks <= 1 ? perEntry : perEntry / streamTicks;
+
+      const key = chKey(info.sourceTag, info.channelId);
+      session.activeRunIds.add(runId);
+      session.inChannels.set(key, {
+        runId,
+        remaining: perEntry,
+        perTick: Math.max(perTick, 1e-12),
+        ticksLeft: streamTicks,
+      });
+
+      const loc = resolveSocialLocus(session.world, info.inLocus, cfg?.initialLocus);
+      openCtx.setOutLocus(encodeLocus(loc));
+      session.pushPulse({
+        channelId: Number(info.channelId),
+        runId,
+        kind: 'in',
+        measure: measureName,
+        concept: null,
+        amount: perEntry,
+      });
+    },
+    step: (session, info, inCtx) => {
+      const key = chKey(info.sourceTag, info.channelId);
+      const st = session.inChannels.get(key);
+      if (!st) {
+        inCtx.close();
+        return;
+      }
+      if (info.dTau <= 0) return;
+
+      const rawSlice = st.ticksLeft <= 1 ? st.remaining : Math.min(st.remaining, st.perTick);
+      const amount = Math.min(rawSlice, info.budget);
+      if (amount > 0) {
+        inCtx.supply(amount);
+        session.recordInflow(measureName, amount, st.runId, info.measureId);
+        st.remaining = Math.max(0, st.remaining - amount);
+        st.ticksLeft = Math.max(0, st.ticksLeft - 1);
+      }
+      if (st.remaining <= 1e-12 || st.ticksLeft <= 0) {
+        inCtx.close();
+      }
+    },
+    close: (session, info) => {
+      session.inChannels.delete(chKey(info.sourceTag, info.channelId));
+      if (info.reason === CloseReason.CANCELLED) {
+        session.activeRunIds.delete(runIdOf(session, info.sourceTag));
+      }
+    },
+  };
+}
+
+function makeSocialOutNoneHandler(measureName: string): OutNoneHandler<SocialSession> {
+  const record = (
+    session: SocialSession,
+    sourceTag: bigint,
+    channelId: ChannelId,
+    budget: number,
+  ): void => {
+    const runId = runIdOf(session, sourceTag);
+    session.recordUnhandled(measureName, budget, runId);
     session.pushPulse({
       channelId: Number(channelId),
       runId,
-      kind: pulseKind,
+      kind: 'unhandled',
       measure: measureName,
-      concept: conceptName,
+      concept: null,
       amount: budget,
     });
-    return;
-  }
+  };
 
-  // ---- split_echo(count, decay) ----
-  if (conceptName === 'split_echo') {
+  return {
+    pulse: (session, info) => {
+      record(session, info.sourceTag, info.channelId, info.budget);
+    },
+    stream: (session, info) => {
+      record(session, info.sourceTag, info.channelId, info.budget);
+    },
+  };
+}
+
+/* ---- 4b. Core Timing & Echo Handlers (3) -------------------------------- */
+
+function makeHoldHandler(mName: MeasureNameLookup): OutConceptHandler<SocialSession> {
+  return {
+    open: (session, info, openCtx) => {
+      const runId = runIdOf(session, info.sourceTag);
+      const key = chKey(info.sourceTag, info.channelId);
+      const loc = resolveSocialLocus(session.world, info.inLocus);
+      const duration = clamp(paramAt(info.params, 0, 1.0), 0.02, 60);
+      session.holds.set(key, {
+        vizId: session.allocVizId(),
+        runId,
+        channelId: info.channelId,
+        duration,
+        elapsed: 0,
+        anchorId: loc.actorId,
+      });
+      openCtx.setBandwidth(0);
+      openCtx.setOutLocus(encodeLocus(loc));
+      session.pushEvent({
+        run: runId,
+        type: 'activate',
+        detail: `hold armed (${duration.toFixed(2)}s) @ ${loc.actorId}`,
+        node: Number(info.channelId),
+        actorId: loc.actorId,
+      });
+    },
+    pulse: (_session, _info, outCtx) => {
+      outCtx?.consume(0);
+    },
+    stream: (session, info, outCtx) => {
+      if (outCtx === null) return;
+      const key = chKey(info.sourceTag, info.channelId);
+      const h = session.holds.get(key);
+      if (!h) {
+        outCtx.close();
+        return;
+      }
+      if (info.dTau <= 0) return;
+      h.elapsed += info.dTau;
+      if (h.elapsed >= h.duration) {
+        outCtx.consume(0);
+        outCtx.close();
+        session.emitRipple({
+          ttl: 0.65,
+          actorId: h.anchorId,
+          radius: 1.0,
+          kind: 'rest',
+          concept: 'hold',
+          label: 'unseal',
+        });
+      }
+    },
+    close: (session, info) => {
+      session.holds.delete(chKey(info.sourceTag, info.channelId));
+      finalizeSocialClose(session, info, mName(info.measureId), 'hold');
+    },
+  };
+}
+
+function makePulseRepeatHandler(mName: MeasureNameLookup): OutConceptHandler<SocialSession> {
+  return {
+    open: (session, info, openCtx) => {
+      const runId = runIdOf(session, info.sourceTag);
+      const key = chKey(info.sourceTag, info.channelId);
+      const loc = resolveSocialLocus(session.world, info.inLocus);
+      const count = Math.max(1, Math.floor(paramAt(info.params, 0, 3)));
+      const interval = clamp(paramAt(info.params, 1, 0.25), 0.02, 10);
+      session.repeats.set(key, {
+        vizId: session.allocVizId(),
+        runId,
+        channelId: info.channelId,
+        totalBursts: count,
+        remainingBursts: count,
+        interval,
+        timer: 0,
+        anchorId: loc.actorId,
+      });
+      openCtx.setBandwidth(0);
+      openCtx.setOutLocus(encodeLocus(loc));
+      session.pushEvent({
+        run: runId,
+        type: 'activate',
+        detail: `pulse_repeat (${count}x every ${interval.toFixed(2)}s) @ ${loc.actorId}`,
+        node: Number(info.channelId),
+        actorId: loc.actorId,
+      });
+    },
+    pulse: (_session, _info, outCtx) => {
+      outCtx?.consume(0);
+    },
+    stream: (session, info, outCtx) => {
+      if (outCtx === null) return;
+      const runId = runIdOf(session, info.sourceTag);
+      const key = chKey(info.sourceTag, info.channelId);
+      const rep = session.repeats.get(key);
+      if (!rep) {
+        outCtx.close();
+        return;
+      }
+      if (info.dTau <= 0) return;
+      const loc = resolveSocialLocus(session.world, info.inLocus);
+      rep.anchorId = loc.actorId;
+      rep.timer += info.dTau;
+
+      while (rep.remainingBursts > 0 && rep.timer >= rep.interval) {
+        rep.timer -= rep.interval;
+        rep.remainingBursts--;
+        session.emitRipple({
+          ttl: 0.5,
+          actorId: rep.anchorId,
+          radius: 0.9,
+          kind: 'pulse',
+          concept: 'pulse_repeat',
+          label: `burst ${rep.totalBursts - rep.remainingBursts}/${rep.totalBursts}`,
+        });
+      }
+
+      if (rep.remainingBursts <= 0) {
+        const encoded = encodeLocus(loc);
+        const gains = makeExactEqualGains(rep.totalBursts, 0.85);
+        outCtx.consume(0);
+        outCtx.setOutLocus(encoded);
+        for (const g of gains) {
+          outCtx.addMatch(encoded, g);
+        }
+        outCtx.close();
+        session.pushEvent({
+          run: runId,
+          type: 'fire',
+          detail: `pulse_repeat released ${rep.totalBursts} burst(s) @ ${rep.anchorId}`,
+          node: Number(info.channelId),
+          actorId: rep.anchorId,
+        });
+      }
+    },
+    close: (session, info) => {
+      session.repeats.delete(chKey(info.sourceTag, info.channelId));
+      finalizeSocialClose(session, info, mName(info.measureId), 'pulse_repeat');
+    },
+  };
+}
+
+function makeSplitEchoHandler(mName: MeasureNameLookup): OutConceptHandler<SocialSession> {
+  const settle = (
+    session: SocialSession,
+    sourceTag: bigint,
+    channelId: ChannelId,
+    measureId: MeasureId,
+    params: readonly number[],
+    budget: number,
+    inLocus: Uint8Array,
+    outCtx: OutChannelContext | null,
+    pulseKind: 'pulse' | 'stream',
+  ): void => {
+    if (outCtx === null) return;
+    const runId = runIdOf(session, sourceTag);
+    const loc = resolveSocialLocus(session.world, inLocus);
     const count = Math.max(1, Math.floor(paramAt(params, 0, 3)));
     const decay = clamp(paramAt(params, 1, 0.65), 0.1, 0.95);
     const gains = makeExactGeometricGains(count, decay, 0.9);
@@ -1239,15 +1429,226 @@ function settleImmediateSocialConcept(
       channelId: Number(channelId),
       runId,
       kind: pulseKind,
-      measure: measureName,
+      measure: mName(measureId),
       concept: 'split_echo',
       amount: budget,
     });
-    return;
-  }
+  };
 
-  // ---- express(rate) ----
-  if (conceptName === 'express') {
+  return {
+    open: (session, info, openCtx) => {
+      const loc = resolveSocialLocus(session.world, info.inLocus);
+      openCtx.setOutLocus(encodeLocus(loc));
+    },
+    pulse: (session, info, outCtx) => {
+      settle(
+        session,
+        info.sourceTag,
+        info.channelId,
+        info.measureId,
+        info.params,
+        info.budget,
+        info.inLocus,
+        outCtx,
+        'pulse',
+      );
+    },
+    stream: (session, info, outCtx) => {
+      settle(
+        session,
+        info.sourceTag,
+        info.channelId,
+        info.measureId,
+        info.params,
+        info.budget,
+        info.inLocus,
+        outCtx,
+        'stream',
+      );
+    },
+    close: (session, info) => {
+      finalizeSocialClose(session, info, mName(info.measureId), 'split_echo');
+    },
+  };
+}
+
+/* ---- 4c. 0D Relational Locus Scoper Handlers (6) ------------------------ */
+
+type SocialScoperFn = (
+  world: SocialWorld,
+  params: readonly number[],
+  loc: SocialLocusData,
+) => SocialLocusData;
+
+function makeSocialScoperHandler(
+  conceptName: string,
+  transform: SocialScoperFn,
+  mName: MeasureNameLookup,
+): OutConceptHandler<SocialSession> {
+  const settle = (
+    session: SocialSession,
+    sourceTag: bigint,
+    channelId: ChannelId,
+    measureId: MeasureId,
+    params: readonly number[],
+    budget: number,
+    inLocus: Uint8Array,
+    outCtx: OutChannelContext | null,
+    pulseKind: 'pulse' | 'stream',
+  ): void => {
+    if (outCtx === null) return;
+    const runId = runIdOf(session, sourceTag);
+    const loc = resolveSocialLocus(session.world, inLocus);
+    const scoped = transform(session.world, params, loc);
+    outCtx.setOutLocus(encodeLocus(scoped));
+    outCtx.consume(0);
+    session.pushPulse({
+      channelId: Number(channelId),
+      runId,
+      kind: pulseKind,
+      measure: mName(measureId),
+      concept: conceptName,
+      amount: budget,
+    });
+  };
+
+  return {
+    open: (session, info, openCtx) => {
+      const runId = runIdOf(session, info.sourceTag);
+      const loc = resolveSocialLocus(session.world, info.inLocus);
+      const scoped = transform(session.world, info.params, loc);
+      openCtx.setOutLocus(encodeLocus(scoped));
+      session.pushPulse({
+        channelId: Number(info.channelId),
+        runId,
+        kind: 'out-open',
+        measure: mName(info.measureId),
+        concept: conceptName,
+        amount: 0,
+      });
+    },
+    pulse: (session, info, outCtx) => {
+      settle(
+        session,
+        info.sourceTag,
+        info.channelId,
+        info.measureId,
+        info.params,
+        info.budget,
+        info.inLocus,
+        outCtx,
+        'pulse',
+      );
+    },
+    stream: (session, info, outCtx) => {
+      settle(
+        session,
+        info.sourceTag,
+        info.channelId,
+        info.measureId,
+        info.params,
+        info.budget,
+        info.inLocus,
+        outCtx,
+        'stream',
+      );
+    },
+    close: (session, info) => {
+      finalizeSocialClose(session, info, mName(info.measureId), conceptName);
+    },
+  };
+}
+
+const SOCIAL_SCOPER_TRANSFORMS: ReadonlyMap<string, SocialScoperFn> = new Map<
+  string,
+  SocialScoperFn
+>([
+  [
+    'scope_neighbors',
+    (_world, params, loc) => {
+      const depth = Math.max(1, Math.floor(paramAt(params, 0, 1)));
+      return withSocialScope(loc, 'neighbors', {
+        depth,
+        targetActorId: undefined,
+        fromActor: loc.fromActor ?? loc.actorId,
+      });
+    },
+  ],
+  [
+    'scope_faction',
+    (world, _params, loc) => {
+      const factionId = world.actor(loc.actorId)?.faction ?? loc.factionId;
+      return withSocialScope(loc, 'faction', {
+        ...(factionId !== undefined ? { factionId } : {}),
+        targetActorId: undefined,
+        fromActor: loc.fromActor ?? loc.actorId,
+      });
+    },
+  ],
+  [
+    'scope_rivals',
+    (world, _params, loc) => {
+      const factionId = world.actor(loc.actorId)?.faction ?? loc.factionId;
+      return withSocialScope(loc, 'rivals', {
+        ...(factionId !== undefined ? { factionId } : {}),
+        targetActorId: undefined,
+        fromActor: loc.fromActor ?? loc.actorId,
+      });
+    },
+  ],
+  [
+    'scope_city',
+    (_world, _params, loc) =>
+      withSocialScope(loc, 'city', {
+        targetActorId: undefined,
+        fromActor: loc.fromActor ?? loc.actorId,
+      }),
+  ],
+  [
+    'scope_bridge',
+    (_world, _params, loc) =>
+      // Preserve multi-actor bridge scope losslessly across binary SocialLocusData encoding.
+      withSocialScope(loc, 'edge', {
+        factionId: BRIDGE_SCOPE_MARKER,
+        targetActorId: undefined,
+        fromActor: loc.fromActor ?? loc.actorId,
+      }),
+  ],
+  [
+    'bind_speaker',
+    (world, _params, loc) => {
+      const originSpeaker = loc.fromActor ?? loc.actorId;
+      const speakerId = world.actor(originSpeaker) ? originSpeaker : loc.actorId;
+      const speaker = world.actor(speakerId);
+      return makeSocialLocusData(speakerId, {
+        scope: 'actor',
+        fromActor: speakerId,
+        ...(speaker ? { factionId: speaker.faction } : {}),
+        ...(loc.topic !== undefined ? { topic: loc.topic } : {}),
+      });
+    },
+  ],
+]);
+
+/* ---- 4d. Speech & Political Action Handlers (5) ------------------------- */
+
+function makeExpressHandler(
+  resolveMeasureName: MeasureNameLookup,
+): OutConceptHandler<SocialSession> {
+  const settle = (
+    session: SocialSession,
+    sourceTag: bigint,
+    channelId: ChannelId,
+    measureId: MeasureId,
+    budget: number,
+    inLocus: Uint8Array,
+    outCtx: OutChannelContext | null,
+    pulseKind: 'pulse' | 'stream',
+  ): void => {
+    if (outCtx === null) return;
+    const runId = runIdOf(session, sourceTag);
+    const measureName = resolveMeasureName(measureId);
+    const loc = resolveSocialLocus(session.world, inLocus);
     session.recordConversionTraffic(measureId, budget, runId);
     const actorIds = resolveSocialTargets(session.world, loc);
     const res = session.world.express(actorIds, measureName, budget, { runId });
@@ -1280,353 +1681,81 @@ function settleImmediateSocialConcept(
       concept: 'express',
       amount: absorbed,
     });
-    return;
-  }
+  };
 
-  // ---- debate(pressure) ----
-  if (conceptName === 'debate') {
-    session.recordConversionTraffic(measureId, budget, runId);
-    const rawPressure = paramAt(params, 0, 12);
-    const effPressure = clamp(0.4 + rawPressure * 0.12, 0.2, 4);
-    const actorIds = resolveSocialTargets(session.world, loc);
-    const res = session.world.debate(actorIds, measureName, budget, effPressure);
-    const absorbed = clamp(res.absorbed, 0, budget);
-    outCtx.consume(absorbed);
-    session.recordAbsorbed(measureName, absorbed, runId);
-    if (res.debunked > 0) {
-      const targetId = res.affected[0] ?? loc.actorId;
-      const matchLoc = makeSocialLocusData(targetId, {
-        scope: 'actor',
-        fromActor: loc.fromActor ?? loc.actorId,
-        ...(loc.topic !== undefined ? { topic: loc.topic } : {}),
-      });
-      const encoded = encodeLocus(matchLoc);
-      outCtx.setOutLocus(encoded);
-      outCtx.addMatch(encoded, 1.0);
-      session.emitRipple({
-        ttl: 0.65,
-        actorId: targetId,
-        radius: 1.05,
-        kind: 'match',
-        concept: 'debate',
-        label: `debunk -${res.debunked.toFixed(1)}`,
-      });
-      session.pushEvent({
-        run: runId,
-        type: 'debate',
-        detail: `debate cleared ${res.debunked.toFixed(1)} hostile narrative across ${res.affected.length} actor(s)`,
-        node: Number(channelId),
-        actorId: targetId,
-      });
-    }
-    session.pushPulse({
-      channelId: Number(channelId),
-      runId,
-      kind: pulseKind,
-      measure: measureName,
-      concept: 'debate',
-      amount: absorbed,
-    });
-    return;
-  }
-
-  // ---- leak(virality) ----
-  if (conceptName === 'leak') {
-    session.recordConversionTraffic(measureId, budget, runId);
-    const virality = paramAt(params, 0, 2);
-    const actorIds = resolveSocialTargets(session.world, loc);
-    const res = session.world.leak(actorIds, measureName, budget, virality);
-    const absorbed = clamp(res.absorbed, 0, budget);
-    outCtx.consume(absorbed);
-    session.recordAbsorbed(measureName, absorbed, runId);
-    if (res.leaked > 0) {
-      const targetId = res.affected[0] ?? loc.actorId;
-      const matchLoc = makeSocialLocusData(targetId, {
-        scope: 'actor',
-        fromActor: loc.fromActor ?? loc.actorId,
-        ...(loc.topic !== undefined ? { topic: loc.topic } : {}),
-      });
-      const encoded = encodeLocus(matchLoc);
-      outCtx.setOutLocus(encoded);
-      outCtx.addMatch(encoded, 1.0);
-      session.emitRipple({
-        ttl: 0.65,
-        actorId: targetId,
-        radius: 1.05,
-        kind: 'match',
-        concept: 'leak',
-        label: `leak +${res.leaked.toFixed(1)}`,
-      });
-      session.pushEvent({
-        run: runId,
-        type: 'leak',
-        detail: `covert leak injected ${res.leaked.toFixed(1)} into ${res.affected.length} actor(s)`,
-        node: Number(channelId),
-        actorId: targetId,
-      });
-    }
-    session.pushPulse({
-      channelId: Number(channelId),
-      runId,
-      kind: pulseKind,
-      measure: measureName,
-      concept: 'leak',
-      amount: absorbed,
-    });
-    return;
-  }
-
-  // ---- mobilize(threshold) ----
-  if (conceptName === 'mobilize') {
-    session.recordConversionTraffic(measureId, budget, runId);
-    const threshold = paramAt(params, 0, 20);
-    const actorIds = resolveSocialTargets(session.world, loc);
-    const originActor = session.world.actor(loc.fromActor ?? loc.actorId);
-    const sourceFaction: Faction | undefined =
-      loc.scope === 'rivals' && loc.factionId
-        ? (loc.factionId as Faction)
-        : originActor?.faction;
-    const res = session.world.mobilize(actorIds, measureName, budget, threshold, sourceFaction);
-    const absorbed = clamp(res.absorbed, 0, budget);
-    outCtx.consume(absorbed);
-    session.recordAbsorbed(measureName, absorbed, runId);
-
-    const matchedIds = res.flippedIds.length > 0 ? res.flippedIds : res.ralliedIds;
-    if (matchedIds.length > 0) {
-      const gains = makeExactEqualGains(matchedIds.length);
-      for (let i = 0; i < matchedIds.length; i++) {
-        const targetId = matchedIds[i]!;
-        const targetLoc = makeSocialLocusData(targetId, {
-          scope: 'actor',
-          fromActor: loc.fromActor ?? loc.actorId,
-          ...(sourceFaction !== undefined ? { factionId: sourceFaction } : {}),
-          ...(loc.topic !== undefined ? { topic: loc.topic } : {}),
-        });
-        const encoded = encodeLocus(targetLoc);
-        if (i === matchedIds.length - 1) outCtx.setOutLocus(encoded);
-        outCtx.addMatch(encoded, gains[i]!);
-        session.emitRipple({
-          ttl: 0.75,
-          actorId: targetId,
-          radius: 1.15,
-          kind: 'fire',
-          concept: 'mobilize',
-          label: res.flippedIds.includes(targetId) ? `flipped -> ${sourceFaction ?? 'ally'}` : 'rallied',
-        });
+  return {
+    open: (session, info, openCtx) => {
+      const runId = runIdOf(session, info.sourceTag);
+      const key = chKey(info.sourceTag, info.channelId);
+      const measureName = resolveMeasureName(info.measureId);
+      const loc = resolveSocialLocus(session.world, info.inLocus);
+      const rate = paramAt(info.params, 0, 0);
+      if (rate > 0) {
+        openCtx.setBandwidth(clamp(rate, 0.01, 500));
       }
-      session.pushEvent({
-        run: runId,
-        type: 'mobilize',
-        detail: `mobilize flipped=${res.flippedIds.length} rallied=${res.ralliedIds.length} (${absorbed.toFixed(1)} ${measureName})`,
-        node: Number(channelId),
-        actorId: matchedIds[0],
+      session.emitters.set(key, {
+        vizId: session.allocVizId(),
+        runId,
+        channelId: info.channelId,
+        conceptName: 'express',
+        measureName,
+        anchorId: loc.actorId,
+        elapsed: 0,
       });
-    }
-    session.pushPulse({
-      channelId: Number(channelId),
-      runId,
-      kind: pulseKind,
-      measure: measureName,
-      concept: 'mobilize',
-      amount: absorbed,
-    });
-    return;
-  }
-
-  // ---- Instant Social Sensors (timeout === 0) ----
-  if (SENSOR_CONCEPTS.has(conceptName)) {
-    const sensorKind = conceptName as 'sense_measure' | 'sense_leader' | 'sense_swing';
-    const evalRes = evaluateSocialSensor(session.world, sensorKind, measureName, params, loc);
-    outCtx.consume(0);
-    if (evalRes.matched) {
-      emitSocialSensorMatches(session.world, loc, evalRes.matchedIds, evalRes.peakActorId, outCtx);
-      session.emitRipple({
-        ttl: 0.65,
-        actorId: evalRes.peakActorId,
-        radius: 1.0,
-        kind: 'fire',
-        concept: conceptName,
-        label: evalRes.label,
-      });
-    }
-    session.pushPulse({
-      channelId: Number(channelId),
-      runId,
-      kind: pulseKind,
-      measure: measureName,
-      concept: conceptName,
-      amount: budget,
-    });
-    return;
-  }
-
-  // Unknown or non-consuming concept fallback: leave unconsumed so REST/unhandled tracks honestly.
-  outCtx.consume(0);
+      openCtx.setOutLocus(encodeLocus(loc));
+    },
+    pulse: (session, info, outCtx) => {
+      settle(
+        session,
+        info.sourceTag,
+        info.channelId,
+        info.measureId,
+        info.budget,
+        info.inLocus,
+        outCtx,
+        'pulse',
+      );
+    },
+    stream: (session, info, outCtx) => {
+      const em = session.emitters.get(chKey(info.sourceTag, info.channelId));
+      if (em && info.dTau > 0) {
+        em.elapsed += info.dTau;
+      }
+      settle(
+        session,
+        info.sourceTag,
+        info.channelId,
+        info.measureId,
+        info.budget,
+        info.inLocus,
+        outCtx,
+        'stream',
+      );
+    },
+    close: (session, info) => {
+      session.emitters.delete(chKey(info.sourceTag, info.channelId));
+      finalizeSocialClose(session, info, resolveMeasureName(info.measureId), 'express');
+    },
+  };
 }
 
-/* ========================================================================= */
-/* 5. Stateless Immutable OGMR v1.0.0 Social Adapter                         */
-/* ========================================================================= */
-
-/**
- * Builds ONE stateless immutable `Adapter<SocialSession>` implementing all 22
- * `ogmr.social.v1` concepts over pure 0D `SocialLocusData`.
- */
-export function createSocialAdapter(
-  ctx: Context,
-  lexicon: CompiledLexicon,
-): Adapter<SocialSession> {
-  const mName = (id: MeasureId): string => lexicon.measureNames.get(id) ?? `m#${id}`;
-  const cName = (id: number): string | null => lexicon.conceptNames.get(id) ?? null;
-
-  using ab = new AdapterBuilder<SocialSession>(ctx);
-
-  // ---- 1. inChannelOpen ----
-  ab.setInChannelOpen((session, info, openCtx) => {
-    const runId = runIdOf(session, info.sourceTag);
-    const cfg = session.runConfigs.get(info.sourceTag);
-    const totalBudget = cfg ? cfg.totalBudget : session.defaultBudget;
-    const entryCount = Math.max(1, info.entryCount);
-    const streamTicks = cfg ? cfg.streamTicks : 1;
-    const perEntry = totalBudget / entryCount;
-    const perTick = streamTicks <= 1 ? perEntry : perEntry / streamTicks;
-
-    const key = chKey(info.sourceTag, info.channelId);
-    session.activeRunIds.add(runId);
-    session.inChannels.set(key, {
-      runId,
-      remaining: perEntry,
-      perTick: Math.max(perTick, 1e-12),
-      ticksLeft: streamTicks,
-    });
-
-    const loc = resolveSocialLocus(session.world, info.inLocus, cfg?.initialLocus);
-    openCtx.setOutLocus(encodeLocus(loc));
-    session.pushPulse({
-      channelId: Number(info.channelId),
-      runId,
-      kind: 'in',
-      measure: mName(info.measureId),
-      concept: null,
-      amount: perEntry,
-    });
-  });
-
-  // ---- 2. inChannelStep ----
-  ab.setInChannelStep((session, info, inCtx) => {
-    const key = chKey(info.sourceTag, info.channelId);
-    const st = session.inChannels.get(key);
-    if (!st) {
-      inCtx.close();
-      return;
-    }
-    if (info.dTau <= 0) return;
-
-    const rawSlice = st.ticksLeft <= 1 ? st.remaining : Math.min(st.remaining, st.perTick);
-    const amount = Math.min(rawSlice, info.budget);
-    if (amount > 0) {
-      inCtx.supply(amount);
-      session.recordInflow(mName(info.measureId), amount, st.runId, info.measureId);
-      st.remaining = Math.max(0, st.remaining - amount);
-      st.ticksLeft = Math.max(0, st.ticksLeft - 1);
-    }
-    if (st.remaining <= 1e-12 || st.ticksLeft <= 0) {
-      inCtx.close();
-    }
-  });
-
-  // ---- 3. inChannelClose ----
-  ab.setInChannelClose((session, info) => {
-    session.inChannels.delete(chKey(info.sourceTag, info.channelId));
-    if (info.reason === CloseReason.CANCELLED) {
-      session.activeRunIds.delete(runIdOf(session, info.sourceTag));
-    }
-  });
-
-  // ---- 4. outChannelOpen ----
-  ab.setOutChannelOpen((session, info, openCtx) => {
-    const runId = runIdOf(session, info.sourceTag);
-    const key = chKey(info.sourceTag, info.channelId);
-    const measureName = mName(info.measureId);
-    const conceptName = cName(info.conceptId);
-    const loc = resolveSocialLocus(session.world, info.inLocus);
-
-    if (!conceptName) {
-      openCtx.setOutLocus(encodeLocus(loc));
-      return;
-    }
-
-    // ---- Scopers: update outLocus at open so pre-split FLOW routes with scoped locus ----
-    if (SCOPER_CONCEPTS.has(conceptName)) {
-      const scoped = applySocialScoper(session.world, conceptName, info.params, loc);
-      openCtx.setOutLocus(encodeLocus(scoped));
-      session.pushPulse({
-        channelId: Number(info.channelId),
-        runId,
-        kind: 'out-open',
-        measure: measureName,
-        concept: conceptName,
-        amount: 0,
-      });
-      return;
-    }
-
-    // ---- hold(duration): B_eff = 0 sealed hold ----
-    if (conceptName === 'hold') {
-      const duration = clamp(paramAt(info.params, 0, 1.0), 0.02, 60);
-      session.holds.set(key, {
-        vizId: session.allocVizId(),
-        runId,
-        channelId: info.channelId,
-        duration,
-        elapsed: 0,
-        anchorId: loc.actorId,
-      });
-      openCtx.setBandwidth(0);
-      openCtx.setOutLocus(encodeLocus(loc));
-      session.pushEvent({
-        run: runId,
-        type: 'activate',
-        detail: `hold armed (${duration.toFixed(2)}s) @ ${loc.actorId}`,
-        node: Number(info.channelId),
-        actorId: loc.actorId,
-      });
-      return;
-    }
-
-    // ---- pulse_repeat(count, interval): B_eff = 0 sealed timed bursts ----
-    if (conceptName === 'pulse_repeat') {
-      const count = Math.max(1, Math.floor(paramAt(info.params, 0, 3)));
-      const interval = clamp(paramAt(info.params, 1, 0.25), 0.02, 10);
-      session.repeats.set(key, {
-        vizId: session.allocVizId(),
-        runId,
-        channelId: info.channelId,
-        totalBursts: count,
-        remainingBursts: count,
-        interval,
-        timer: 0,
-        anchorId: loc.actorId,
-      });
-      openCtx.setBandwidth(0);
-      openCtx.setOutLocus(encodeLocus(loc));
-      session.pushEvent({
-        run: runId,
-        type: 'activate',
-        detail: `pulse_repeat (${count}x every ${interval.toFixed(2)}s) @ ${loc.actorId}`,
-        node: Number(info.channelId),
-        actorId: loc.actorId,
-      });
-      return;
-    }
-
-    // ---- propagate(maxHops, minTrust, hopDelay): B_eff = 0 sealed multi-hop graph walk ----
-    if (conceptName === 'propagate') {
+function makePropagateHandler(
+  resolveMeasureName: MeasureNameLookup,
+  fixedIsHostile: boolean | null,
+): OutConceptHandler<SocialSession> {
+  return {
+    open: (session, info, openCtx) => {
+      const runId = runIdOf(session, info.sourceTag);
+      const key = chKey(info.sourceTag, info.channelId);
+      const measureName = resolveMeasureName(info.measureId);
+      const loc = resolveSocialLocus(session.world, info.inLocus);
       const maxHops = Math.max(1, Math.floor(paramAt(info.params, 0, 4)));
       const minTrust = clamp(paramAt(info.params, 1, 0.2), 0, 1);
       const hopDelay = clamp(Math.min(paramAt(info.params, 2, 0.14), 0.14), 0.05, 0.14);
       const isHostile =
-        isSocialMeasure(measureName) && HOSTILE_SOCIAL_MEASURES.has(measureName);
+        fixedIsHostile !== null
+          ? fixedIsHostile
+          : isSocialMeasure(measureName) && HOSTILE_SOCIAL_MEASURES.has(measureName);
       const visited = new Set<string>([loc.actorId]);
       const preview = session.world.stepPropagation(loc.actorId, minTrust, visited, {
         hostile: isHostile,
@@ -1679,276 +1808,14 @@ export function createSocialAdapter(
         concept: 'propagate',
         amount: 0,
       });
-      return;
-    }
-
-    // ---- express(rate): finite bandwidth when rate > 0 ----
-    if (conceptName === 'express') {
-      const rate = paramAt(info.params, 0, 0);
-      if (rate > 0) {
-        openCtx.setBandwidth(clamp(rate, 0.01, 500));
-      }
-      session.emitters.set(key, {
-        vizId: session.allocVizId(),
-        runId,
-        channelId: info.channelId,
-        conceptName: 'express',
-        measureName,
-        anchorId: loc.actorId,
-        elapsed: 0,
-      });
-      openCtx.setOutLocus(encodeLocus(loc));
-      return;
-    }
-
-    // ---- Reversible Social Institutions (5) ----
-    if (INSTITUTION_CONCEPTS.has(conceptName)) {
-      const kind = conceptName as SocialInstitutionKind;
-      const rawParam0 = paramAt(info.params, 0, kind === 'amplify' ? 1.6 : kind === 'censor' ? 15 : 0.35);
-      const upkeep = clamp(paramAt(info.params, 1, 8), 0.5, 200);
-      const actorIds = resolveSocialTargets(session.world, loc);
-      const handle = session.allocHandle();
-
-      let spec: SocialInstitutionSpec;
-      let effectiveStrength: number;
-      if (kind === 'censor') {
-        effectiveStrength = clamp(rawParam0 / 16, 0.1, 0.95);
-        spec = { actorIds, strength: effectiveStrength, ownerRunId: runId };
-      } else if (kind === 'amplify') {
-        effectiveStrength = clamp(rawParam0, 1.05, 4.0);
-        spec = { actorIds, strength: effectiveStrength, ownerRunId: runId };
-      } else if (kind === 'forge_pact') {
-        effectiveStrength = clamp(rawParam0, 0.05, 1.0);
-        const pactPool =
-          loc.targetActorId &&
-          loc.targetActorId !== loc.actorId &&
-          session.world.actor(loc.targetActorId) &&
-          !actorIds.includes(loc.targetActorId)
-            ? [...actorIds, loc.targetActorId]
-            : actorIds;
-        if (loc.scope === 'edge' && loc.factionId !== BRIDGE_SCOPE_MARKER && loc.targetActorId) {
-          spec = {
-            fromId: loc.actorId,
-            toId: loc.targetActorId,
-            actorIds: pactPool,
-            strength: effectiveStrength,
-            ownerRunId: runId,
-          };
-        } else if (pactPool.length >= 2) {
-          spec = { actorIds: pactPool, strength: effectiveStrength, ownerRunId: runId };
-        } else {
-          const { fromId, toId } = pickPactEndpoints(session.world, loc, pactPool);
-          spec = { fromId, toId, actorIds: pactPool, strength: effectiveStrength, ownerRunId: runId };
-        }
-      } else {
-        effectiveStrength = clamp(rawParam0, 0.05, 1.0);
-        spec = { actorIds, strength: effectiveStrength, ownerRunId: runId };
-      }
-
-      session.world.setInstitution(handle, kind, spec);
-      session.institutions.set(key, {
-        handle,
-        vizId: session.allocVizId(),
-        runId,
-        channelId: info.channelId,
-        kind,
-        measureName,
-        strength: effectiveStrength,
-        anchorId: loc.actorId,
-        actorIds,
-      });
-      openCtx.setBandwidth(upkeep);
-      openCtx.setOutLocus(encodeLocus(loc));
-      session.emitRipple({
-        ttl: 0.75,
-        actorId: loc.actorId,
-        radius: 1.15,
-        kind: 'modulate',
-        concept: kind,
-        label: `${kind} (${actorIds.length})`,
-      });
-      session.pushEvent({
-        run: runId,
-        type: 'institution-open',
-        detail: `${kind} opened (strength=${effectiveStrength.toFixed(2)}, upkeep=${upkeep.toFixed(1)}/s) @ ${loc.actorId}`,
-        node: Number(info.channelId),
-        actorId: loc.actorId,
-      });
-      session.pushPulse({
-        channelId: Number(info.channelId),
-        runId,
-        kind: 'out-open',
-        measure: measureName,
-        concept: kind,
-        amount: 0,
-      });
-      return;
-    }
-
-    // ---- Social Sensors (3): timeout === 0 instant, timeout > 0 B_eff = 0 sealed wait ----
-    if (SENSOR_CONCEPTS.has(conceptName)) {
-      const sensorKind = conceptName as 'sense_measure' | 'sense_leader' | 'sense_swing';
-      const timeoutIdx = sensorKind === 'sense_measure' ? 1 : 0;
-      const timeout = clamp(paramAt(info.params, timeoutIdx, 0), 0, 30);
-      if (timeout > 0) {
-        openCtx.setBandwidth(0);
-        session.sensors.set(key, {
-          vizId: session.allocVizId(),
-          runId,
-          channelId: info.channelId,
-          conceptName: sensorKind,
-          timeout,
-          elapsed: 0,
-          ready: 0,
-          anchorId: loc.actorId,
-        });
-      }
-      openCtx.setOutLocus(encodeLocus(loc));
-      session.pushPulse({
-        channelId: Number(info.channelId),
-        runId,
-        kind: 'out-open',
-        measure: measureName,
-        concept: sensorKind,
-        amount: 0,
-      });
-      return;
-    }
-
-    openCtx.setOutLocus(encodeLocus(loc));
-  });
-
-  // ---- 5. outChannelPulse ----
-  ab.setOutChannelPulse((session, info, outCtx) => {
-    const runId = runIdOf(session, info.sourceTag);
-    const measureName = mName(info.measureId);
-    if (info.conceptId === CONCEPT_ID_NONE || outCtx === null) {
-      session.recordUnhandled(measureName, info.budget, runId);
-      session.pushPulse({
-        channelId: Number(info.channelId),
-        runId,
-        kind: 'unhandled',
-        measure: measureName,
-        concept: null,
-        amount: info.budget,
-      });
-      return;
-    }
-    const conceptName = cName(info.conceptId);
-    if (!conceptName) {
-      outCtx.consume(0);
-      return;
-    }
-    settleImmediateSocialConcept(
-      session,
-      runId,
-      info.channelId,
-      conceptName,
-      info.measureId,
-      measureName,
-      info.params,
-      info.budget,
-      info.inLocus,
-      outCtx,
-      'pulse',
-    );
-  });
-
-  // ---- 6. outChannelStream ----
-  ab.setOutChannelStream((session, info, outCtx) => {
-    const runId = runIdOf(session, info.sourceTag);
-    const measureName = mName(info.measureId);
-    if (info.conceptId === CONCEPT_ID_NONE || outCtx === null) {
-      session.recordUnhandled(measureName, info.budget, runId);
-      session.pushPulse({
-        channelId: Number(info.channelId),
-        runId,
-        kind: 'unhandled',
-        measure: measureName,
-        concept: null,
-        amount: info.budget,
-      });
-      return;
-    }
-
-    const key = chKey(info.sourceTag, info.channelId);
-    const conceptName = cName(info.conceptId);
-    if (!conceptName) {
-      outCtx.consume(0);
-      return;
-    }
-
-    // ---- hold(duration) ----
-    if (conceptName === 'hold') {
-      const h = session.holds.get(key);
-      if (!h) {
-        outCtx.close();
-        return;
-      }
-      if (info.dTau <= 0) return;
-      h.elapsed += info.dTau;
-      if (h.elapsed >= h.duration) {
-        outCtx.consume(0);
-        outCtx.close();
-        session.emitRipple({
-          ttl: 0.65,
-          actorId: h.anchorId,
-          radius: 1.0,
-          kind: 'rest',
-          concept: 'hold',
-          label: 'unseal',
-        });
-      }
-      return;
-    }
-
-    // ---- pulse_repeat(count, interval) ----
-    if (conceptName === 'pulse_repeat') {
-      const rep = session.repeats.get(key);
-      if (!rep) {
-        outCtx.close();
-        return;
-      }
-      if (info.dTau <= 0) return;
-      const loc = resolveSocialLocus(session.world, info.inLocus);
-      rep.anchorId = loc.actorId;
-      rep.timer += info.dTau;
-
-      while (rep.remainingBursts > 0 && rep.timer >= rep.interval) {
-        rep.timer -= rep.interval;
-        rep.remainingBursts--;
-        session.emitRipple({
-          ttl: 0.5,
-          actorId: rep.anchorId,
-          radius: 0.9,
-          kind: 'pulse',
-          concept: 'pulse_repeat',
-          label: `burst ${rep.totalBursts - rep.remainingBursts}/${rep.totalBursts}`,
-        });
-      }
-
-      if (rep.remainingBursts <= 0) {
-        const encoded = encodeLocus(loc);
-        const gains = makeExactEqualGains(rep.totalBursts, 0.85);
-        outCtx.consume(0);
-        outCtx.setOutLocus(encoded);
-        for (const g of gains) {
-          outCtx.addMatch(encoded, g);
-        }
-        outCtx.close();
-        session.pushEvent({
-          run: runId,
-          type: 'fire',
-          detail: `pulse_repeat released ${rep.totalBursts} burst(s) @ ${rep.anchorId}`,
-          node: Number(info.channelId),
-          actorId: rep.anchorId,
-        });
-      }
-      return;
-    }
-
-    // ---- propagate(maxHops, minTrust, hopDelay) ----
-    if (conceptName === 'propagate') {
+    },
+    pulse: (_session, _info, outCtx) => {
+      outCtx?.consume(0);
+    },
+    stream: (session, info, outCtx) => {
+      if (outCtx === null) return;
+      const runId = runIdOf(session, info.sourceTag);
+      const key = chKey(info.sourceTag, info.channelId);
       const st = session.propagations.get(key);
       if (!st) {
         outCtx.close();
@@ -1957,7 +1824,9 @@ export function createSocialAdapter(
       if (info.dTau <= 0) return;
 
       const isHostile =
-        isSocialMeasure(st.measureName) && HOSTILE_SOCIAL_MEASURES.has(st.measureName);
+        fixedIsHostile !== null
+          ? fixedIsHostile
+          : isSocialMeasure(st.measureName) && HOSTILE_SOCIAL_MEASURES.has(st.measureName);
 
       if (!st.stopped) {
         st.timer += info.dTau;
@@ -2064,18 +1933,493 @@ export function createSocialAdapter(
         });
         outCtx.close();
       }
-      return;
-    }
+    },
+    close: (session, info) => {
+      const key = chKey(info.sourceTag, info.channelId);
+      const prop = session.propagations.get(key);
+      if (prop) {
+        session.world.activeThreads.delete(prop.vizId);
+        session.world.syncThreadArray();
+        session.propagations.delete(key);
+      }
+      finalizeSocialClose(session, info, resolveMeasureName(info.measureId), 'propagate');
+    },
+  };
+}
 
-    // ---- Reversible Social Institutions (5): sustain upkeep ----
-    if (INSTITUTION_CONCEPTS.has(conceptName)) {
+function makeDebateHandler(mName: MeasureNameLookup): OutConceptHandler<SocialSession> {
+  const settle = (
+    session: SocialSession,
+    sourceTag: bigint,
+    channelId: ChannelId,
+    measureId: MeasureId,
+    params: readonly number[],
+    budget: number,
+    inLocus: Uint8Array,
+    outCtx: OutChannelContext | null,
+    pulseKind: 'pulse' | 'stream',
+  ): void => {
+    if (outCtx === null) return;
+    const runId = runIdOf(session, sourceTag);
+    const measureName = mName(measureId);
+    const loc = resolveSocialLocus(session.world, inLocus);
+    session.recordConversionTraffic(measureId, budget, runId);
+    const rawPressure = paramAt(params, 0, 12);
+    const effPressure = clamp(0.4 + rawPressure * 0.12, 0.2, 4);
+    const actorIds = resolveSocialTargets(session.world, loc);
+    const res = session.world.debate(actorIds, measureName, budget, effPressure);
+    const absorbed = clamp(res.absorbed, 0, budget);
+    outCtx.consume(absorbed);
+    session.recordAbsorbed(measureName, absorbed, runId);
+    if (res.debunked > 0) {
+      const targetId = res.affected[0] ?? loc.actorId;
+      const matchLoc = makeSocialLocusData(targetId, {
+        scope: 'actor',
+        fromActor: loc.fromActor ?? loc.actorId,
+        ...(loc.topic !== undefined ? { topic: loc.topic } : {}),
+      });
+      const encoded = encodeLocus(matchLoc);
+      outCtx.setOutLocus(encoded);
+      outCtx.addMatch(encoded, 1.0);
+      session.emitRipple({
+        ttl: 0.65,
+        actorId: targetId,
+        radius: 1.05,
+        kind: 'match',
+        concept: 'debate',
+        label: `debunk -${res.debunked.toFixed(1)}`,
+      });
+      session.pushEvent({
+        run: runId,
+        type: 'debate',
+        detail: `debate cleared ${res.debunked.toFixed(1)} hostile narrative across ${res.affected.length} actor(s)`,
+        node: Number(channelId),
+        actorId: targetId,
+      });
+    }
+    session.pushPulse({
+      channelId: Number(channelId),
+      runId,
+      kind: pulseKind,
+      measure: measureName,
+      concept: 'debate',
+      amount: absorbed,
+    });
+  };
+
+  return {
+    open: (session, info, openCtx) => {
+      openCtx.setOutLocus(encodeLocus(resolveSocialLocus(session.world, info.inLocus)));
+    },
+    pulse: (session, info, outCtx) => {
+      settle(
+        session,
+        info.sourceTag,
+        info.channelId,
+        info.measureId,
+        info.params,
+        info.budget,
+        info.inLocus,
+        outCtx,
+        'pulse',
+      );
+    },
+    stream: (session, info, outCtx) => {
+      settle(
+        session,
+        info.sourceTag,
+        info.channelId,
+        info.measureId,
+        info.params,
+        info.budget,
+        info.inLocus,
+        outCtx,
+        'stream',
+      );
+    },
+    close: (session, info) => {
+      finalizeSocialClose(session, info, mName(info.measureId), 'debate');
+    },
+  };
+}
+
+function makeLeakHandler(mName: MeasureNameLookup): OutConceptHandler<SocialSession> {
+  const settle = (
+    session: SocialSession,
+    sourceTag: bigint,
+    channelId: ChannelId,
+    measureId: MeasureId,
+    params: readonly number[],
+    budget: number,
+    inLocus: Uint8Array,
+    outCtx: OutChannelContext | null,
+    pulseKind: 'pulse' | 'stream',
+  ): void => {
+    if (outCtx === null) return;
+    const runId = runIdOf(session, sourceTag);
+    const measureName = mName(measureId);
+    const loc = resolveSocialLocus(session.world, inLocus);
+    session.recordConversionTraffic(measureId, budget, runId);
+    const virality = paramAt(params, 0, 2);
+    const actorIds = resolveSocialTargets(session.world, loc);
+    const res = session.world.leak(actorIds, measureName, budget, virality);
+    const absorbed = clamp(res.absorbed, 0, budget);
+    outCtx.consume(absorbed);
+    session.recordAbsorbed(measureName, absorbed, runId);
+    if (res.leaked > 0) {
+      const targetId = res.affected[0] ?? loc.actorId;
+      const matchLoc = makeSocialLocusData(targetId, {
+        scope: 'actor',
+        fromActor: loc.fromActor ?? loc.actorId,
+        ...(loc.topic !== undefined ? { topic: loc.topic } : {}),
+      });
+      const encoded = encodeLocus(matchLoc);
+      outCtx.setOutLocus(encoded);
+      outCtx.addMatch(encoded, 1.0);
+      session.emitRipple({
+        ttl: 0.65,
+        actorId: targetId,
+        radius: 1.05,
+        kind: 'match',
+        concept: 'leak',
+        label: `leak +${res.leaked.toFixed(1)}`,
+      });
+      session.pushEvent({
+        run: runId,
+        type: 'leak',
+        detail: `covert leak injected ${res.leaked.toFixed(1)} into ${res.affected.length} actor(s)`,
+        node: Number(channelId),
+        actorId: targetId,
+      });
+    }
+    session.pushPulse({
+      channelId: Number(channelId),
+      runId,
+      kind: pulseKind,
+      measure: measureName,
+      concept: 'leak',
+      amount: absorbed,
+    });
+  };
+
+  return {
+    open: (session, info, openCtx) => {
+      openCtx.setOutLocus(encodeLocus(resolveSocialLocus(session.world, info.inLocus)));
+    },
+    pulse: (session, info, outCtx) => {
+      settle(
+        session,
+        info.sourceTag,
+        info.channelId,
+        info.measureId,
+        info.params,
+        info.budget,
+        info.inLocus,
+        outCtx,
+        'pulse',
+      );
+    },
+    stream: (session, info, outCtx) => {
+      settle(
+        session,
+        info.sourceTag,
+        info.channelId,
+        info.measureId,
+        info.params,
+        info.budget,
+        info.inLocus,
+        outCtx,
+        'stream',
+      );
+    },
+    close: (session, info) => {
+      finalizeSocialClose(session, info, mName(info.measureId), 'leak');
+    },
+  };
+}
+
+const SOCIAL_FACTIONS: ReadonlySet<string> = new Set<Faction>([
+  'guild',
+  'court',
+  'watch',
+  'shadow',
+]);
+
+function isSocialFaction(value: string | undefined): value is Faction {
+  return value !== undefined && SOCIAL_FACTIONS.has(value);
+}
+
+type MobilizeFactionResolver = (
+  world: SocialWorld,
+  loc: SocialLocusData,
+) => Faction | undefined;
+
+const baselineMobilizeFaction: MobilizeFactionResolver = (world, loc) =>
+  world.actor(loc.fromActor ?? loc.actorId)?.faction;
+
+// Native dispatch pins the opening locus tag, while continuous stream refills
+// can update `inLocus` to a different scope (e.g. `rivals` -> `faction`).
+// Always check the current decoded `loc.scope === 'rivals'` before using
+// `loc.factionId`, falling back to baseline origin-actor faction logic otherwise.
+const resolveMobilizeFaction: MobilizeFactionResolver = (world, loc) =>
+  loc.scope === 'rivals' && isSocialFaction(loc.factionId)
+    ? loc.factionId
+    : baselineMobilizeFaction(world, loc);
+
+function makeMobilizeHandler(
+  mName: MeasureNameLookup,
+  resolveSourceFaction: MobilizeFactionResolver = resolveMobilizeFaction,
+): OutConceptHandler<SocialSession> {
+  const settle = (
+    session: SocialSession,
+    sourceTag: bigint,
+    channelId: ChannelId,
+    measureId: MeasureId,
+    params: readonly number[],
+    budget: number,
+    inLocus: Uint8Array,
+    outCtx: OutChannelContext | null,
+    pulseKind: 'pulse' | 'stream',
+  ): void => {
+    if (outCtx === null) return;
+    const runId = runIdOf(session, sourceTag);
+    const measureName = mName(measureId);
+    const loc = resolveSocialLocus(session.world, inLocus);
+    session.recordConversionTraffic(measureId, budget, runId);
+    const threshold = paramAt(params, 0, 20);
+    const actorIds = resolveSocialTargets(session.world, loc);
+    const sourceFaction = resolveSourceFaction(session.world, loc);
+    const res = session.world.mobilize(actorIds, measureName, budget, threshold, sourceFaction);
+    const absorbed = clamp(res.absorbed, 0, budget);
+    outCtx.consume(absorbed);
+    session.recordAbsorbed(measureName, absorbed, runId);
+
+    const matchedIds = res.flippedIds.length > 0 ? res.flippedIds : res.ralliedIds;
+    if (matchedIds.length > 0) {
+      const gains = makeExactEqualGains(matchedIds.length);
+      for (let i = 0; i < matchedIds.length; i++) {
+        const targetId = matchedIds[i]!;
+        const targetLoc = makeSocialLocusData(targetId, {
+          scope: 'actor',
+          fromActor: loc.fromActor ?? loc.actorId,
+          ...(sourceFaction !== undefined ? { factionId: sourceFaction } : {}),
+          ...(loc.topic !== undefined ? { topic: loc.topic } : {}),
+        });
+        const encoded = encodeLocus(targetLoc);
+        if (i === matchedIds.length - 1) outCtx.setOutLocus(encoded);
+        outCtx.addMatch(encoded, gains[i]!);
+        session.emitRipple({
+          ttl: 0.75,
+          actorId: targetId,
+          radius: 1.15,
+          kind: 'fire',
+          concept: 'mobilize',
+          label: res.flippedIds.includes(targetId)
+            ? `flipped -> ${sourceFaction ?? 'ally'}`
+            : 'rallied',
+        });
+      }
+      session.pushEvent({
+        run: runId,
+        type: 'mobilize',
+        detail: `mobilize flipped=${res.flippedIds.length} rallied=${res.ralliedIds.length} (${absorbed.toFixed(1)} ${measureName})`,
+        node: Number(channelId),
+        actorId: matchedIds[0],
+      });
+    }
+    session.pushPulse({
+      channelId: Number(channelId),
+      runId,
+      kind: pulseKind,
+      measure: measureName,
+      concept: 'mobilize',
+      amount: absorbed,
+    });
+  };
+
+  return {
+    open: (session, info, openCtx) => {
+      openCtx.setOutLocus(encodeLocus(resolveSocialLocus(session.world, info.inLocus)));
+      session.pushPulse({
+        channelId: Number(info.channelId),
+        runId: runIdOf(session, info.sourceTag),
+        kind: 'out-open',
+        measure: mName(info.measureId),
+        concept: 'mobilize',
+        amount: 0,
+      });
+    },
+    pulse: (session, info, outCtx) => {
+      settle(
+        session,
+        info.sourceTag,
+        info.channelId,
+        info.measureId,
+        info.params,
+        info.budget,
+        info.inLocus,
+        outCtx,
+        'pulse',
+      );
+    },
+    stream: (session, info, outCtx) => {
+      settle(
+        session,
+        info.sourceTag,
+        info.channelId,
+        info.measureId,
+        info.params,
+        info.budget,
+        info.inLocus,
+        outCtx,
+        'stream',
+      );
+    },
+    close: (session, info) => {
+      finalizeSocialClose(session, info, mName(info.measureId), 'mobilize');
+    },
+  };
+}
+
+/* ---- 4e. Reversible Civic Institution Handlers (5) ---------------------- */
+
+type InstitutionSpecBuilder = (
+  session: SocialSession,
+  loc: SocialLocusData,
+  actorIds: string[],
+  rawParam0: number,
+  runId: number,
+) => { spec: SocialInstitutionSpec; effectiveStrength: number };
+
+function sameStringArray(
+  a: readonly string[] | undefined,
+  b: readonly string[] | undefined,
+): boolean {
+  const la = a?.length ?? 0;
+  const lb = b?.length ?? 0;
+  if (la !== lb) return false;
+  for (let i = 0; i < la; i++) {
+    if (a![i] !== b![i]) return false;
+  }
+  return true;
+}
+
+function sameInstitutionSpec(a: SocialInstitutionSpec, b: SocialInstitutionSpec): boolean {
+  return (
+    a.fromId === b.fromId &&
+    a.toId === b.toId &&
+    a.faction === b.faction &&
+    a.strength === b.strength &&
+    sameStringArray(a.actorIds, b.actorIds)
+  );
+}
+
+function makeInstitutionHandler(
+  kind: SocialInstitutionKind,
+  defaultParam0: number,
+  buildSpec: InstitutionSpecBuilder,
+  mName: MeasureNameLookup,
+  syncOnStream = false,
+): OutConceptHandler<SocialSession> {
+  return {
+    open: (session, info, openCtx) => {
+      const runId = runIdOf(session, info.sourceTag);
+      const key = chKey(info.sourceTag, info.channelId);
+      const measureName = mName(info.measureId);
+      const loc = resolveSocialLocus(session.world, info.inLocus);
+      const rawParam0 = paramAt(info.params, 0, defaultParam0);
+      const upkeep = clamp(paramAt(info.params, 1, 8), 0.5, 200);
+      const actorIds = resolveSocialTargets(session.world, loc);
+      const handle = session.allocHandle();
+      const { spec, effectiveStrength } = buildSpec(session, loc, actorIds, rawParam0, runId);
+
+      session.world.setInstitution(handle, kind, spec);
+      session.institutions.set(key, {
+        handle,
+        vizId: session.allocVizId(),
+        runId,
+        channelId: info.channelId,
+        kind,
+        measureName,
+        strength: effectiveStrength,
+        anchorId: loc.actorId,
+        actorIds,
+        locus: loc,
+        spec,
+      });
+      openCtx.setBandwidth(upkeep);
+      openCtx.setOutLocus(encodeLocus(loc));
+      session.emitRipple({
+        ttl: 0.75,
+        actorId: loc.actorId,
+        radius: 1.15,
+        kind: 'modulate',
+        concept: kind,
+        label: `${kind} (${actorIds.length})`,
+      });
+      session.pushEvent({
+        run: runId,
+        type: 'institution-open',
+        detail: `${kind} opened (strength=${effectiveStrength.toFixed(2)}, upkeep=${upkeep.toFixed(1)}/s) @ ${loc.actorId}`,
+        node: Number(info.channelId),
+        actorId: loc.actorId,
+      });
+      session.pushPulse({
+        channelId: Number(info.channelId),
+        runId,
+        kind: 'out-open',
+        measure: measureName,
+        concept: kind,
+        amount: 0,
+      });
+    },
+    pulse: (session, info, outCtx) => {
+      outCtx?.consume(0);
+      session.pushPulse({
+        channelId: Number(info.channelId),
+        runId: runIdOf(session, info.sourceTag),
+        kind: 'pulse',
+        measure: mName(info.measureId),
+        concept: kind,
+        amount: 0,
+      });
+    },
+    stream: (session, info, outCtx) => {
+      if (outCtx === null) return;
+      const runId = runIdOf(session, info.sourceTag);
+      const key = chKey(info.sourceTag, info.channelId);
       const inst = session.institutions.get(key);
       if (!inst) {
         outCtx.consume(0);
         outCtx.close();
         return;
       }
+      if (syncOnStream) {
+        const loc = resolveSocialLocus(session.world, info.inLocus);
+        if (compareSocialLocus(loc, inst.locus) !== 0) {
+          const rawParam0 = paramAt(info.params, 0, defaultParam0);
+          const nextActorIds = resolveSocialTargets(session.world, loc);
+          const { spec: nextSpec } = buildSpec(session, loc, nextActorIds, rawParam0, runId);
+          inst.locus = loc;
+          outCtx.setOutLocus(encodeLocus(loc));
+          if (!sameInstitutionSpec(inst.spec, nextSpec)) {
+            session.world.removeInstitution(inst.handle);
+            // Recompute after rollback so the previous reversible pact edge
+            // cannot influence graph-scoped targets or endpoint selection.
+            const cleanActorIds = resolveSocialTargets(session.world, loc);
+            const rebuilt = buildSpec(session, loc, cleanActorIds, rawParam0, runId);
+            session.world.setInstitution(inst.handle, kind, rebuilt.spec);
+            inst.strength = rebuilt.effectiveStrength;
+            inst.anchorId = loc.actorId;
+            inst.actorIds = cleanActorIds;
+            inst.spec = rebuilt.spec;
+          } else {
+            inst.anchorId = loc.actorId;
+          }
+        }
+      }
       if (info.budget > 0) {
+        const measureName = mName(info.measureId);
         session.recordConversionTraffic(info.measureId, info.budget, runId);
         outCtx.consume(info.budget);
         session.recordAbsorbed(measureName, info.budget, runId);
@@ -2088,22 +2432,184 @@ export function createSocialAdapter(
           amount: info.budget,
         });
       }
-      return;
-    }
+    },
+    close: (session, info) => {
+      const runId = runIdOf(session, info.sourceTag);
+      const key = chKey(info.sourceTag, info.channelId);
+      const inst = session.institutions.get(key);
+      if (inst) {
+        session.world.removeInstitution(inst.handle);
+        session.institutions.delete(key);
+        const reasonStr =
+          info.reason === CloseReason.CANCELLED
+            ? 'cancelled'
+            : info.reason === CloseReason.BY_WORLD
+              ? 'by-world'
+              : 'depleted';
+        session.pushEvent({
+          run: runId,
+          type: 'institution-close',
+          detail: `${inst.kind} removed (${reasonStr}) @ ${inst.anchorId}`,
+          node: Number(info.channelId),
+          actorId: inst.anchorId,
+        });
+      }
+      finalizeSocialClose(session, info, mName(info.measureId), kind);
+    },
+  };
+}
 
-    // ---- Sealed-wait Social Sensors (timeout > 0) ----
-    if (SENSOR_CONCEPTS.has(conceptName)) {
+function buildForgePactSpec(
+  session: SocialSession,
+  loc: SocialLocusData,
+  actorIds: string[],
+  rawParam0: number,
+  runId: number,
+): { spec: SocialInstitutionSpec; effectiveStrength: number } {
+  const effectiveStrength = clamp(rawParam0, 0.05, 1.0);
+  const directEdge = loc.scope === 'edge' && loc.factionId !== BRIDGE_SCOPE_MARKER;
+  const allowTargetPeer = loc.scope === 'actor' || directEdge;
+  const pactPool =
+    allowTargetPeer &&
+    loc.targetActorId &&
+    loc.targetActorId !== loc.actorId &&
+    session.world.actor(loc.targetActorId) &&
+    !actorIds.includes(loc.targetActorId)
+      ? [...actorIds, loc.targetActorId]
+      : actorIds;
+  if (
+    directEdge &&
+    loc.targetActorId &&
+    loc.targetActorId !== loc.actorId &&
+    session.world.actor(loc.targetActorId)
+  ) {
+    return {
+      effectiveStrength,
+      spec: {
+        fromId: loc.actorId,
+        toId: loc.targetActorId,
+        actorIds: pactPool,
+        strength: effectiveStrength,
+        ownerRunId: runId,
+      },
+    };
+  }
+  if (pactPool.length >= 2) {
+    return {
+      effectiveStrength,
+      spec: { actorIds: pactPool, strength: effectiveStrength, ownerRunId: runId },
+    };
+  }
+  const { fromId, toId } = pickPactEndpoints(session.world, loc, pactPool);
+  return {
+    effectiveStrength,
+    spec: { fromId, toId, actorIds: pactPool, strength: effectiveStrength, ownerRunId: runId },
+  };
+}
+
+/* ---- 4f. Social Sensor Handlers (3) ------------------------------------- */
+
+function makeSocialSensorHandler(
+  sensorKind: 'sense_measure' | 'sense_leader' | 'sense_swing',
+  timeoutIdx: number,
+  resolveMeasureName: MeasureNameLookup,
+  evaluateFn: (
+    world: SocialWorld,
+    measureName: string,
+    params: readonly number[],
+    loc: SocialLocusData,
+  ) => SocialSensorEvalResult,
+): OutConceptHandler<SocialSession> {
+  const settleInstant = (
+    session: SocialSession,
+    sourceTag: bigint,
+    channelId: ChannelId,
+    measureId: MeasureId,
+    params: readonly number[],
+    budget: number,
+    inLocus: Uint8Array,
+    outCtx: OutChannelContext | null,
+    pulseKind: 'pulse' | 'stream',
+  ): void => {
+    if (outCtx === null) return;
+    const runId = runIdOf(session, sourceTag);
+    const measureName = resolveMeasureName(measureId);
+    const loc = resolveSocialLocus(session.world, inLocus);
+    const evalRes = evaluateFn(session.world, measureName, params, loc);
+    outCtx.consume(0);
+    if (evalRes.matched) {
+      emitSocialSensorMatches(session.world, loc, evalRes.matchedIds, evalRes.peakActorId, outCtx);
+      session.emitRipple({
+        ttl: 0.65,
+        actorId: evalRes.peakActorId,
+        radius: 1.0,
+        kind: 'fire',
+        concept: sensorKind,
+        label: evalRes.label,
+      });
+    }
+    session.pushPulse({
+      channelId: Number(channelId),
+      runId,
+      kind: pulseKind,
+      measure: measureName,
+      concept: sensorKind,
+      amount: budget,
+    });
+  };
+
+  return {
+    open: (session, info, openCtx) => {
+      const runId = runIdOf(session, info.sourceTag);
+      const key = chKey(info.sourceTag, info.channelId);
+      const measureName = resolveMeasureName(info.measureId);
+      const loc = resolveSocialLocus(session.world, info.inLocus);
+      const timeout = clamp(paramAt(info.params, timeoutIdx, 0), 0, 30);
+      if (timeout > 0) {
+        openCtx.setBandwidth(0);
+        session.sensors.set(key, {
+          vizId: session.allocVizId(),
+          runId,
+          channelId: info.channelId,
+          conceptName: sensorKind,
+          timeout,
+          elapsed: 0,
+          ready: 0,
+          anchorId: loc.actorId,
+        });
+      }
+      openCtx.setOutLocus(encodeLocus(loc));
+      session.pushPulse({
+        channelId: Number(info.channelId),
+        runId,
+        kind: 'out-open',
+        measure: measureName,
+        concept: sensorKind,
+        amount: 0,
+      });
+    },
+    pulse: (session, info, outCtx) => {
+      settleInstant(
+        session,
+        info.sourceTag,
+        info.channelId,
+        info.measureId,
+        info.params,
+        info.budget,
+        info.inLocus,
+        outCtx,
+        'pulse',
+      );
+    },
+    stream: (session, info, outCtx) => {
+      if (outCtx === null) return;
+      const key = chKey(info.sourceTag, info.channelId);
       const sens = session.sensors.get(key);
       if (sens) {
+        const measureName = resolveMeasureName(info.measureId);
         const loc = resolveSocialLocus(session.world, info.inLocus);
         sens.anchorId = loc.actorId;
-        const evalRes = evaluateSocialSensor(
-          session.world,
-          sens.conceptName,
-          measureName,
-          info.params,
-          loc,
-        );
+        const evalRes = evaluateFn(session.world, measureName, info.params, loc);
         if (evalRes.matched) {
           outCtx.consume(0);
           emitSocialSensorMatches(
@@ -2145,161 +2651,307 @@ export function createSocialAdapter(
         }
         return;
       }
+
+      settleInstant(
+        session,
+        info.sourceTag,
+        info.channelId,
+        info.measureId,
+        info.params,
+        info.budget,
+        info.inLocus,
+        outCtx,
+        'stream',
+      );
+    },
+    close: (session, info) => {
+      session.sensors.delete(chKey(info.sourceTag, info.channelId));
+      finalizeSocialClose(session, info, resolveMeasureName(info.measureId), sensorKind);
+    },
+  };
+}
+
+function evaluateTypedMeasureSensor(
+  world: SocialWorld,
+  measureName: SocialMeasureName,
+  params: readonly number[],
+  loc: SocialLocusData,
+): SocialSensorEvalResult {
+  const actorIds = resolveSocialTargets(world, loc);
+  const threshold = paramAt(params, 0, 10);
+  const res = world.senseMeasure(actorIds, measureName, threshold);
+  let peakActorId = res.matchedIds[0] ?? loc.actorId;
+  let peakVal = -1;
+  for (const id of res.matchedIds.length > 0 ? res.matchedIds : actorIds) {
+    const a = world.actor(id);
+    if (a && a.stats[measureName] > peakVal) {
+      peakVal = a.stats[measureName];
+      peakActorId = a.id;
     }
+  }
+  return {
+    matched: res.triggered,
+    peakActorId,
+    matchedIds: res.matchedIds,
+    readiness: clamp(res.max / Math.max(threshold, 1e-6), 0, 1),
+    label: `${measureName}>=${threshold.toFixed(0)}`,
+  };
+}
 
-    // ---- Immediate or rate-limited express, debate, leak, mobilize, split_echo, scopers, instant sensors ----
-    const em = session.emitters.get(key);
-    if (em && info.dTau > 0) {
-      em.elapsed += info.dTau;
-    }
-    settleImmediateSocialConcept(
-      session,
-      runId,
-      info.channelId,
-      conceptName,
-      info.measureId,
-      measureName,
-      info.params,
-      info.budget,
-      info.inLocus,
-      outCtx,
-      'stream',
-    );
-  });
+/* ---- 4g. Pure 0D Social Merge Helper (Per-Scope & Global Fallback) ------ */
 
-  // ---- 7. outChannelClose ----
-  ab.setOutChannelClose((session, info) => {
-    const runId = runIdOf(session, info.sourceTag);
-    const key = chKey(info.sourceTag, info.channelId);
+const MERGE_TIE_REL_TOL = 1e-12;
 
-    const prop = session.propagations.get(key);
-    if (prop) {
-      session.world.activeThreads.delete(prop.vizId);
-      session.world.syncThreadArray();
-      session.propagations.delete(key);
-    }
+function compareStrings(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
 
-    const inst = session.institutions.get(key);
-    if (inst) {
-      session.world.removeInstitution(inst.handle);
-      session.institutions.delete(key);
-      const reasonStr =
-        info.reason === CloseReason.CANCELLED
-          ? 'cancelled'
-          : info.reason === CloseReason.BY_WORLD
-            ? 'by-world'
-            : 'depleted';
-      session.pushEvent({
-        run: runId,
-        type: 'institution-close',
-        detail: `${inst.kind} removed (${reasonStr}) @ ${inst.anchorId}`,
-        node: Number(info.channelId),
-        actorId: inst.anchorId,
-      });
-    }
+function compareOptionalStrings(a: string | undefined, b: string | undefined): number {
+  const cmp = compareStrings(a ?? '', b ?? '');
+  if (cmp !== 0) return cmp;
+  return (a === undefined ? 0 : 1) - (b === undefined ? 0 : 1);
+}
 
-    session.holds.delete(key);
-    session.repeats.delete(key);
-    session.sensors.delete(key);
-    session.emitters.delete(key);
+function compareOptionalNumbers(a: number | undefined, b: number | undefined): number {
+  const cmp = (a ?? 0) - (b ?? 0);
+  if (cmp !== 0) return cmp;
+  return (a === undefined ? 0 : 1) - (b === undefined ? 0 : 1);
+}
 
-    session.pushPulse({
-      channelId: Number(info.channelId),
-      runId,
-      kind: 'close',
-      measure: mName(info.measureId),
-      concept: cName(info.conceptId),
-      amount: 0,
-    });
-    if (info.reason === CloseReason.CANCELLED) {
-      session.activeRunIds.delete(runId);
-    }
-  });
+function compareSocialLocus(a: SocialLocusData, b: SocialLocusData): number {
+  return (
+    compareStrings(a.scope, b.scope) ||
+    compareStrings(a.actorId, b.actorId) ||
+    compareOptionalStrings(a.targetActorId, b.targetActorId) ||
+    compareOptionalStrings(a.factionId, b.factionId) ||
+    compareOptionalStrings(a.fromActor, b.fromActor) ||
+    compareOptionalStrings(a.topic, b.topic) ||
+    compareOptionalNumbers(a.depth, b.depth)
+  );
+}
 
-  // ---- 8. mergeLoci (pure 0D, 0-homogeneous & permutation-symmetric) ----
-  ab.setMergeLoci((session, entries: readonly LocusMergeEntry[], sink) => {
-    let maxWeight = 0;
-    for (const entry of entries) {
-      if (Number.isFinite(entry.weight) && entry.weight > maxWeight) {
-        maxWeight = entry.weight;
+interface GroupedSocialEntry {
+  readonly loc: SocialLocusData;
+  readonly weight: number;
+}
+
+function pickDominantLocus(sortedEntries: readonly GroupedSocialEntry[]): SocialLocusData {
+  let maxW = -1;
+  for (const e of sortedEntries) {
+    if (e.weight > maxW) maxW = e.weight;
+  }
+  const tol = maxW * MERGE_TIE_REL_TOL;
+  for (const e of sortedEntries) {
+    if (maxW - e.weight <= tol) return e.loc;
+  }
+  return sortedEntries[0]!.loc;
+}
+
+function pickTopWeightedId(
+  sortedIds: readonly string[],
+  weights: ReadonlyMap<string, number>,
+): string | undefined {
+  if (sortedIds.length === 0) return undefined;
+  let maxW = -1;
+  for (const id of sortedIds) {
+    const w = weights.get(id) ?? 0;
+    if (w > maxW) maxW = w;
+  }
+  if (!(maxW > 0)) return sortedIds[0];
+  const tol = maxW * MERGE_TIE_REL_TOL;
+  for (const id of sortedIds) {
+    const w = weights.get(id) ?? 0;
+    if (maxW - w <= tol) return id;
+  }
+  return sortedIds[0];
+}
+
+function mergeSocialEntries(
+  session: SocialSession,
+  entries: readonly LocusMergeEntry[],
+  sink: LocusSink,
+  fixedScope?: SocialScope,
+): boolean {
+  const validEntries: Array<{ weight: number; loc: SocialLocusData }> = [];
+  let maxRawWeight = 0;
+
+  for (const entry of entries) {
+    if (!Number.isFinite(entry.weight) || !(entry.weight > 0)) continue;
+    const loc = decodeLocus(entry.locus);
+    if (isSocialLocus(loc) && session.world.actor(loc.actorId)) {
+      validEntries.push({ weight: entry.weight, loc });
+      if (entry.weight > maxRawWeight) {
+        maxRawWeight = entry.weight;
       }
     }
+  }
 
-    const weightsByActor = new Map<string, number>();
-    let dominantLoc: SocialLocusData | null = null;
-    let dominantWeight = -1;
+  if (validEntries.length === 0) {
+    const fallback = session.world.actorList()[0]?.id ?? 'tavern';
+    sink.write(encodeLocus(makeSocialLocusData(fallback, { scope: fixedScope ?? 'actor' })));
+    return true;
+  }
 
-    for (const entry of entries) {
-      if (!Number.isFinite(entry.weight) || !(entry.weight > 0)) continue;
-      const loc = decodeLocus(entry.locus);
-      if (isSocialLocus(loc) && session.world.actor(loc.actorId)) {
-        const w = maxWeight > 0 ? entry.weight / maxWeight : 1;
-        weightsByActor.set(loc.actorId, (weightsByActor.get(loc.actorId) ?? 0) + w);
-        if (
-          w > dominantWeight + 1e-12 ||
-          (Math.abs(w - dominantWeight) <= 1e-12 &&
-            dominantLoc &&
-            loc.actorId < dominantLoc.actorId)
-        ) {
-          dominantWeight = w;
-          dominantLoc = loc;
-        }
+  // Sort by complete total order over all locus metadata and group identical loci
+  // using permutation-invariant compensated summation on weights normalized by the
+  // exact global maximum raw weight.
+  validEntries.sort((a, b) => compareSocialLocus(a.loc, b.loc));
+
+  const grouped: GroupedSocialEntry[] = [];
+  const rawWeightsByActor = new Map<string, number[]>();
+
+  let i = 0;
+  while (i < validEntries.length) {
+    const base = validEntries[i]!;
+    const groupWeights: number[] = [];
+    while (i < validEntries.length && compareSocialLocus(base.loc, validEntries[i]!.loc) === 0) {
+      const normW = maxRawWeight > 0 ? validEntries[i]!.weight / maxRawWeight : 1;
+      groupWeights.push(normW);
+      let actorWeights = rawWeightsByActor.get(base.loc.actorId);
+      if (!actorWeights) {
+        actorWeights = [];
+        rawWeightsByActor.set(base.loc.actorId, actorWeights);
       }
+      actorWeights.push(normW);
+      i++;
     }
+    grouped.push({ loc: base.loc, weight: compSumExact(groupWeights) });
+  }
 
-    const uniqueIds = [...weightsByActor.keys()].sort();
-    if (uniqueIds.length === 0) {
-      const fallback = session.world.actorList()[0]?.id ?? 'tavern';
-      sink.write(encodeLocus(makeSocialLocusData(fallback, { scope: 'actor' })));
-      return true;
-    }
+  const weightsByActor = new Map<string, number>();
+  for (const [id, ws] of rawWeightsByActor) {
+    weightsByActor.set(id, compSumExact(ws));
+  }
 
-    if (uniqueIds.length === 1) {
-      const only = dominantLoc ?? makeSocialLocusData(uniqueIds[0]!, { scope: 'actor' });
-      sink.write(encodeLocus(only));
-      return true;
-    }
+  const dominantLoc = pickDominantLocus(grouped);
+  const uniqueIds = [...weightsByActor.keys()].sort();
+  let chosen: string;
 
-    // Common highest-centrality trust neighbor (ties broken deterministically by trust sum, then ID).
+  if (uniqueIds.length === 1) {
+    chosen = uniqueIds[0]!;
+  } else {
+    // Common highest-centrality trust neighbor (ties broken deterministically by
+    // exact global max degree, exact global max trust sum, then lexicographic ID).
     const sets = uniqueIds.map(
       (id) => new Set([id, ...session.world.neighbors(id).map((n) => n.actor.id)]),
     );
     const commonCandidates = [...sets[0]!].filter((cand) => sets.every((s) => s.has(cand))).sort();
 
-    let bestId: string | null = null;
-    let bestDegree = -1;
-    let bestTrustSum = -1;
-    for (const cand of commonCandidates) {
-      const nb = session.world.neighbors(cand);
-      const deg = nb.length;
-      const trustSum = nb.reduce((s, x) => s + x.trust, 0);
-      if (deg > bestDegree || (deg === bestDegree && trustSum > bestTrustSum + 1e-12)) {
-        bestDegree = deg;
-        bestTrustSum = trustSum;
-        bestId = cand;
+    let bestId: string | undefined;
+    if (commonCandidates.length > 0) {
+      const scored = commonCandidates.map((cand) => {
+        const nb = session.world.neighbors(cand);
+        return {
+          id: cand,
+          deg: nb.length,
+          trustSum: compSumExact(nb.map((x) => x.trust)),
+        };
+      });
+      let maxDeg = -1;
+      for (const s of scored) {
+        if (s.deg > maxDeg) maxDeg = s.deg;
       }
+      const maxDegCandidates = scored.filter((s) => s.deg === maxDeg);
+      let maxTrustSum = -1;
+      for (const s of maxDegCandidates) {
+        if (s.trustSum > maxTrustSum) maxTrustSum = s.trustSum;
+      }
+      const trustTol = Math.max(1, maxTrustSum) * MERGE_TIE_REL_TOL;
+      bestId =
+        maxDegCandidates.find((s) => maxTrustSum - s.trustSum <= trustTol)?.id ??
+        maxDegCandidates[0]!.id;
     }
 
-    if (bestId === null) {
-      let bestWeight = -1;
-      for (const id of uniqueIds) {
-        const w = weightsByActor.get(id) ?? 0;
-        if (w > bestWeight) {
-          bestWeight = w;
-          bestId = id;
+    chosen = bestId ?? pickTopWeightedId(uniqueIds, weightsByActor) ?? uniqueIds[0]!;
+  }
+
+  const mergedScope: SocialScope = fixedScope ?? dominantLoc.scope;
+  let metaSource = dominantLoc;
+  let mergedFactionId: string | undefined;
+  let mergedTargetActorId: string | undefined;
+
+  if (mergedScope === 'edge') {
+    const edgeEntries = grouped.filter((g) => g.loc.scope === 'edge');
+    const bridgeEntries = edgeEntries.filter((g) => g.loc.factionId === BRIDGE_SCOPE_MARKER);
+    const directEdgeEntries = edgeEntries.filter((g) => g.loc.factionId !== BRIDGE_SCOPE_MARKER);
+
+    const bridgeWeight = compSumExact(bridgeEntries.map((g) => g.weight));
+    const directWeight = compSumExact(directEdgeEntries.map((g) => g.weight));
+    const edgeMaxWeight = Math.max(bridgeWeight, directWeight);
+    const edgeTol = edgeMaxWeight * MERGE_TIE_REL_TOL;
+
+    let isBridge: boolean;
+    if (bridgeEntries.length === 0) {
+      isBridge = false;
+    } else if (directEdgeEntries.length === 0) {
+      isBridge = true;
+    } else if (bridgeWeight - directWeight > edgeTol) {
+      isBridge = true;
+    } else if (directWeight - bridgeWeight > edgeTol) {
+      isBridge = false;
+    } else {
+      isBridge = dominantLoc.factionId === BRIDGE_SCOPE_MARKER;
+    }
+
+    if (isBridge) {
+      metaSource = pickDominantLocus(bridgeEntries);
+      mergedFactionId = BRIDGE_SCOPE_MARKER;
+      mergedTargetActorId = undefined;
+    } else {
+      metaSource =
+        directEdgeEntries.length > 0 ? pickDominantLocus(directEdgeEntries) : dominantLoc;
+      mergedFactionId =
+        metaSource.factionId !== BRIDGE_SCOPE_MARKER ? metaSource.factionId : undefined;
+
+      const rawTargetWeights = new Map<string, number[]>();
+      let hadExplicitTarget = false;
+      for (const g of directEdgeEntries) {
+        const target = g.loc.targetActorId;
+        if (target === undefined || !session.world.actor(target)) continue;
+        hadExplicitTarget = true;
+        if (target === chosen) continue;
+        let ws = rawTargetWeights.get(target);
+        if (!ws) {
+          ws = [];
+          rawTargetWeights.set(target, ws);
         }
+        ws.push(g.weight);
+      }
+
+      if (rawTargetWeights.size > 0) {
+        const targetWeights = new Map<string, number>();
+        for (const [id, ws] of rawTargetWeights) {
+          targetWeights.set(id, compSumExact(ws));
+        }
+        mergedTargetActorId = pickTopWeightedId([...targetWeights.keys()].sort(), targetWeights);
+      } else if (hadExplicitTarget) {
+        const otherInputActors = uniqueIds.filter((id) => id !== chosen);
+        mergedTargetActorId = pickTopWeightedId(otherInputActors, weightsByActor);
       }
     }
+  } else {
+    mergedFactionId =
+      metaSource.factionId !== BRIDGE_SCOPE_MARKER ? metaSource.factionId : undefined;
+    if (
+      metaSource.targetActorId !== undefined &&
+      metaSource.targetActorId !== chosen &&
+      session.world.actor(metaSource.targetActorId)
+    ) {
+      mergedTargetActorId = metaSource.targetActorId;
+    }
+  }
 
-    const chosen = bestId ?? uniqueIds[0]!;
-    const merged = makeSocialLocusData(chosen, {
-      scope: dominantLoc?.scope ?? 'actor',
-      ...(dominantLoc?.fromActor !== undefined ? { fromActor: dominantLoc.fromActor } : {}),
-      ...(dominantLoc?.factionId !== undefined ? { factionId: dominantLoc.factionId } : {}),
-      ...(dominantLoc?.depth !== undefined ? { depth: dominantLoc.depth } : {}),
-      ...(dominantLoc?.topic !== undefined ? { topic: dominantLoc.topic } : {}),
-    });
-    sink.write(encodeLocus(merged));
+  const merged = makeSocialLocusData(chosen, {
+    scope: mergedScope,
+    ...(mergedTargetActorId !== undefined ? { targetActorId: mergedTargetActorId } : {}),
+    ...(metaSource.fromActor !== undefined ? { fromActor: metaSource.fromActor } : {}),
+    ...(mergedFactionId !== undefined ? { factionId: mergedFactionId } : {}),
+    ...(metaSource.depth !== undefined ? { depth: metaSource.depth } : {}),
+    ...(metaSource.topic !== undefined ? { topic: metaSource.topic } : {}),
+  });
+  sink.write(encodeLocus(merged));
+
+  if (uniqueIds.length > 1) {
     session.emitRipple({
       ttl: 0.7,
       actorId: chosen,
@@ -2313,10 +2965,321 @@ export function createSocialAdapter(
       detail: `0D social merge [${uniqueIds.join(', ')}] -> ${chosen}`,
       actorId: chosen,
     });
-    return true;
-  });
+  }
+  return true;
+}
 
-  // ---- 9. diagnostic ----
+/* ========================================================================= */
+/* 5. Stateless Immutable OGMR Specialized Social Adapter                    */
+/* ========================================================================= */
+
+const SOCIAL_SCOPE_MERGE_BINDINGS: ReadonlyArray<
+  readonly [typeof SOCIAL_LOCUS_TAG[keyof typeof SOCIAL_LOCUS_TAG], SocialScope]
+> = [
+  [SOCIAL_LOCUS_TAG.ACTOR, 'actor'],
+  [SOCIAL_LOCUS_TAG.NEIGHBORS, 'neighbors'],
+  [SOCIAL_LOCUS_TAG.FACTION, 'faction'],
+  [SOCIAL_LOCUS_TAG.RIVALS, 'rivals'],
+  [SOCIAL_LOCUS_TAG.CITY, 'city'],
+  [SOCIAL_LOCUS_TAG.EDGE, 'edge'],
+];
+
+/**
+ * Builds ONE stateless immutable OGMR specialized `Adapter<SocialSession>`
+ * implementing all 22 `ogmr.social.v1` concepts over pure 0D `SocialLocusData`
+ * with zero global IN/OUT callbacks.
+ */
+export function createSocialAdapter(
+  ctx: Context,
+  lexicon: CompiledLexicon,
+): Adapter<SocialSession> {
+  const mName: MeasureNameLookup = (id: MeasureId): string =>
+    lexicon.measureNames.get(id) ?? `m#${id}`;
+
+  using ab = new AdapterBuilder<SocialSession>(ctx);
+
+  // ---- 1. Strict Coverage, Unhandled-Locus Policy & Codec-Validated Classifier ----
+  ab.setStrictFlags(
+    AdapterStrictFlags.IN |
+      AdapterStrictFlags.OUT_CONCEPT |
+      AdapterStrictFlags.OUT_NONE |
+      AdapterStrictFlags.LOCUS_TOTAL,
+  );
+  ab.setUnhandledLocusPolicy(UnhandledLocusPolicy.REST);
+  ab.setClassifyLocus((_session, bytes) => classifySocialLocus(bytes));
+
+  // ---- 2. Per-Measure IN & OUT(NONE) Handlers ----
+  for (const [measureId, measureName] of lexicon.measureNames) {
+    if (measureName === '__proto__' || measureName in Object.prototype) {
+      throw new Error(`createSocialAdapter: unsupported prototype-key measure "${measureName}"`);
+    }
+    ab.setInHandler(LOCUS_TAG_ANY, measureId, makeSocialInHandler(measureName));
+    ab.setOutHandler(
+      LOCUS_TAG_ANY,
+      measureId,
+      CONCEPT_ID_NONE,
+      makeSocialOutNoneHandler(measureName),
+    );
+  }
+
+  // ---- 3. Modular Per-Concept (+ Per-Scope & Per-Measure) OUT Handlers ----
+  const registerConcept = (conceptId: number, conceptName: string): void => {
+    const scoperTransform = SOCIAL_SCOPER_TRANSFORMS.get(conceptName);
+    if (scoperTransform !== undefined) {
+      ab.setOutHandler(
+        LOCUS_TAG_ANY,
+        MEASURE_ID_NONE,
+        conceptId,
+        makeSocialScoperHandler(conceptName, scoperTransform, mName),
+      );
+      return;
+    }
+
+    switch (conceptName) {
+      case 'hold':
+        ab.setOutHandler(LOCUS_TAG_ANY, MEASURE_ID_NONE, conceptId, makeHoldHandler(mName));
+        return;
+
+      case 'pulse_repeat':
+        ab.setOutHandler(LOCUS_TAG_ANY, MEASURE_ID_NONE, conceptId, makePulseRepeatHandler(mName));
+        return;
+
+      case 'split_echo':
+        ab.setOutHandler(LOCUS_TAG_ANY, MEASURE_ID_NONE, conceptId, makeSplitEchoHandler(mName));
+        return;
+
+      case 'express':
+        ab.setOutHandler(LOCUS_TAG_ANY, MEASURE_ID_NONE, conceptId, makeExpressHandler(mName));
+        for (const [measureId, measureName] of lexicon.measureNames) {
+          ab.setOutHandler(
+            LOCUS_TAG_ANY,
+            measureId,
+            conceptId,
+            makeExpressHandler(() => measureName),
+          );
+        }
+        return;
+
+      case 'propagate':
+        ab.setOutHandler(
+          LOCUS_TAG_ANY,
+          MEASURE_ID_NONE,
+          conceptId,
+          makePropagateHandler(mName, null),
+        );
+        for (const [measureId, measureName] of lexicon.measureNames) {
+          if (!isSocialMeasure(measureName)) continue;
+          ab.setOutHandler(
+            LOCUS_TAG_ANY,
+            measureId,
+            conceptId,
+            makePropagateHandler(() => measureName, HOSTILE_SOCIAL_MEASURES.has(measureName)),
+          );
+        }
+        return;
+
+      case 'debate':
+        ab.setOutHandler(LOCUS_TAG_ANY, MEASURE_ID_NONE, conceptId, makeDebateHandler(mName));
+        return;
+
+      case 'leak':
+        ab.setOutHandler(LOCUS_TAG_ANY, MEASURE_ID_NONE, conceptId, makeLeakHandler(mName));
+        return;
+
+      case 'mobilize':
+        ab.setOutHandler(
+          LOCUS_TAG_ANY,
+          MEASURE_ID_NONE,
+          conceptId,
+          makeMobilizeHandler(mName, resolveMobilizeFaction),
+        );
+        ab.setOutHandler(
+          SOCIAL_LOCUS_TAG.RIVALS,
+          MEASURE_ID_NONE,
+          conceptId,
+          makeMobilizeHandler(mName, (world, loc) =>
+            loc.scope === 'rivals' && isSocialFaction(loc.factionId)
+              ? loc.factionId
+              : baselineMobilizeFaction(world, loc),
+          ),
+        );
+        return;
+
+      case 'censor':
+        ab.setOutHandler(
+          LOCUS_TAG_ANY,
+          MEASURE_ID_NONE,
+          conceptId,
+          makeInstitutionHandler(
+            'censor',
+            15,
+            (_s, _loc, actorIds, rawParam0, runId) => {
+              const effectiveStrength = clamp(rawParam0 / 16, 0.1, 0.95);
+              return {
+                effectiveStrength,
+                spec: { actorIds, strength: effectiveStrength, ownerRunId: runId },
+              };
+            },
+            mName,
+          ),
+        );
+        return;
+
+      case 'amplify':
+        ab.setOutHandler(
+          LOCUS_TAG_ANY,
+          MEASURE_ID_NONE,
+          conceptId,
+          makeInstitutionHandler(
+            'amplify',
+            1.6,
+            (_s, _loc, actorIds, rawParam0, runId) => {
+              const effectiveStrength = clamp(rawParam0, 1.05, 4.0);
+              return {
+                effectiveStrength,
+                spec: { actorIds, strength: effectiveStrength, ownerRunId: runId },
+              };
+            },
+            mName,
+          ),
+        );
+        return;
+
+      case 'forge_pact':
+        ab.setOutHandler(
+          LOCUS_TAG_ANY,
+          MEASURE_ID_NONE,
+          conceptId,
+          makeInstitutionHandler(
+            'forge_pact',
+            0.35,
+            (session, loc, actorIds, rawParam0, runId) =>
+              buildForgePactSpec(session, loc, actorIds, rawParam0, runId),
+            mName,
+            true,
+          ),
+        );
+        ab.setOutHandler(
+          SOCIAL_LOCUS_TAG.EDGE,
+          MEASURE_ID_NONE,
+          conceptId,
+          makeInstitutionHandler(
+            'forge_pact',
+            0.35,
+            (session, loc, actorIds, rawParam0, runId) =>
+              buildForgePactSpec(session, loc, actorIds, rawParam0, runId),
+            mName,
+            true,
+          ),
+        );
+        return;
+
+      case 'ostracize':
+        ab.setOutHandler(
+          LOCUS_TAG_ANY,
+          MEASURE_ID_NONE,
+          conceptId,
+          makeInstitutionHandler(
+            'ostracize',
+            0.35,
+            (_s, _loc, actorIds, rawParam0, runId) => {
+              const effectiveStrength = clamp(rawParam0, 0.05, 1.0);
+              return {
+                effectiveStrength,
+                spec: { actorIds, strength: effectiveStrength, ownerRunId: runId },
+              };
+            },
+            mName,
+          ),
+        );
+        return;
+
+      case 'polarize':
+        ab.setOutHandler(
+          LOCUS_TAG_ANY,
+          MEASURE_ID_NONE,
+          conceptId,
+          makeInstitutionHandler(
+            'polarize',
+            0.35,
+            (_s, _loc, actorIds, rawParam0, runId) => {
+              const effectiveStrength = clamp(rawParam0, 0.05, 1.0);
+              return {
+                effectiveStrength,
+                spec: { actorIds, strength: effectiveStrength, ownerRunId: runId },
+              };
+            },
+            mName,
+          ),
+        );
+        return;
+
+      case 'sense_measure':
+        ab.setOutHandler(
+          LOCUS_TAG_ANY,
+          MEASURE_ID_NONE,
+          conceptId,
+          makeSocialSensorHandler('sense_measure', 1, mName, evaluateMeasureSensorFallback),
+        );
+        for (const [measureId, measureName] of lexicon.measureNames) {
+          if (!isSocialMeasure(measureName)) continue;
+          ab.setOutHandler(
+            LOCUS_TAG_ANY,
+            measureId,
+            conceptId,
+            makeSocialSensorHandler(
+              'sense_measure',
+              1,
+              () => measureName,
+              (world, _m, params, loc) =>
+                evaluateTypedMeasureSensor(world, measureName, params, loc),
+            ),
+          );
+        }
+        return;
+
+      case 'sense_leader':
+        ab.setOutHandler(
+          LOCUS_TAG_ANY,
+          MEASURE_ID_NONE,
+          conceptId,
+          makeSocialSensorHandler('sense_leader', 0, mName, (world, _m, _p, loc) =>
+            evaluateLeaderSensor(world, loc),
+          ),
+        );
+        return;
+
+      case 'sense_swing':
+        ab.setOutHandler(
+          LOCUS_TAG_ANY,
+          MEASURE_ID_NONE,
+          conceptId,
+          makeSocialSensorHandler('sense_swing', 0, mName, (world, _m, _p, loc) =>
+            evaluateSwingSensor(world, loc),
+          ),
+        );
+        return;
+
+      default:
+        throw new Error(
+          `createSocialAdapter: unsupported concept "${conceptName}" (id=${conceptId}) in lexicon "${lexicon.id}"`,
+        );
+    }
+  };
+
+  for (const [conceptId, conceptName] of lexicon.conceptNames) {
+    registerConcept(conceptId, conceptName);
+  }
+
+  // ---- 4. Homogeneous Per-Scope Merge Handlers (6) + Heterogeneous Global Fallback ----
+  for (const [tag, scope] of SOCIAL_SCOPE_MERGE_BINDINGS) {
+    ab.setMergeLociForLocus(tag, (session, entries, sink) =>
+      mergeSocialEntries(session, entries, sink, scope),
+    );
+  }
+  ab.setMergeLoci((session, entries, sink) => mergeSocialEntries(session, entries, sink));
+
+  // ---- 5. Diagnostic & Cancel Residual Callbacks ----
   ab.setDiagnostic((session, diag) => {
     const runId = runIdOf(session, diag.sourceTag);
     session.diagnostics.push(diag);
@@ -2328,7 +3291,6 @@ export function createSocialAdapter(
     });
   });
 
-  // ---- 10. cancelResidual ----
   ab.setCancelResidual((session, info: CancelResidualInfo) => {
     const runId = runIdOf(session, info.sourceTag);
     const measureName = mName(info.measureId);

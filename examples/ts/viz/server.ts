@@ -24,7 +24,7 @@ import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { extname, isAbsolute, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Context } from '@ogmr/node';
+import { Context, VERSION } from '@ogmr/node';
 import { buildLexiconRegistry } from '../presets/lexicon.ts';
 import { createOccultAdapter } from '../worlds/occult/adapter.ts';
 import { createSocialAdapter } from '../worlds/social/adapter.ts';
@@ -41,7 +41,11 @@ import {
   type CatalogueEntry,
   type CustomWandCatalogueEntry,
 } from './catalogue.ts';
-import { inspectGraphForWorld, serializeLexiconRegistry } from './lexicons-api.ts';
+import {
+  inspectGraphForWorld,
+  serializeLexiconRegistry,
+  type GraphValidatorAdapter,
+} from './lexicons-api.ts';
 import { SessionManager, type SharedSceneAdapters } from './session.ts';
 import { recordTrace, toTraceSummary, type TraceResult } from './trace.ts';
 
@@ -357,6 +361,12 @@ export function createStudioServer(): StudioServerHandle {
     occultAdapter,
   };
 
+  const adapterForWorld = (world: string): GraphValidatorAdapter => {
+    if (world === 'social') return socialAdapter;
+    if (world === 'occult') return occultAdapter;
+    return spatialAdapter;
+  };
+
   const lexiconSchema = serializeLexiconRegistry(registry);
   const traceCache = new Map<string, TraceResult>();
   let resourcesReleased = false;
@@ -483,7 +493,12 @@ export function createStudioServer(): StudioServerHandle {
         const body = parseJsonObjectBody(rawBody);
         const world = typeof body.world === 'string' && body.world ? body.world : 'rpg';
         const graphInput = extractRawGraphInput(rawBody, body);
-        return json(200, inspectGraphForWorld(registry, world, graphInput));
+        return json(
+          200,
+          inspectGraphForWorld(registry, world, graphInput, {
+            adapter: adapterForWorld(world),
+          }),
+        );
       }
 
       // ---- 3. Stateful Live Interactive Sessions & SSE ----
@@ -744,7 +759,7 @@ function isMainEntry(): boolean {
 if (isMainEntry()) {
   const running = await startStudioServer();
   console.log(
-    `OGMR v1.0.0 Interactive Sandbox & Blueprint Studio on ${running.url}  (overview: ${running.url}/overview)`,
+    `OGMR v${VERSION.major}.${VERSION.minor}.${VERSION.patch} Interactive Sandbox & Blueprint Studio on ${running.url}  (overview: ${running.url}/overview)`,
   );
 
   let shuttingDown = false;
