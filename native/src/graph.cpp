@@ -7,6 +7,7 @@
 #include <bit>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <optional>
 #include <tuple>
@@ -999,6 +1000,152 @@ void populateWorldOutNode(CoreNode& cn, const SurfaceNode& nd, const ConceptDef&
     }
 }
 
+enum class ZeroLatencySource { QuantumCutoff, BlockedReentry };
+
+// Both sources include MATCH and REST. Only rejection history can survive a
+// LIF firing, including the synthetic LIF -> WorldOut step of a split concept.
+CoreVec<uint8_t> zeroLatencyRequirements(const OgmrGraphImpl& graph, ZeroLatencySource source) {
+    const bool rejection = source == ZeroLatencySource::BlockedReentry;
+    const auto zeroStep = [&](const CoreEdge& e) noexcept {
+        return isInfPositive(e.bandwidth) && e.weight > 0.0 &&
+               (rejection || (graph.nodes[e.fromNode].kind != CoreNodeKind::Lif &&
+                              graph.nodes[e.toNode].kind != CoreNodeKind::Lif));
+    };
+
+    // Iterative Tarjan keeps even a long chain on the Context allocator.
+    struct Vertex {
+        uint32_t index = 0;
+        uint32_t low = 0;
+        size_t nextEdge = 0;
+        bool onStack = false;
+        bool selfLoop = false;
+    };
+    const auto n = graph.nCV;
+    CoreVec<Vertex> vertices(n, Vertex{}, graph.alloc);
+    CoreVec<uint8_t> reached(n, 0u, graph.alloc);
+    CoreVec<uint32_t> path(graph.alloc), active(graph.alloc);
+    path.reserve(n);
+    active.reserve(n);
+    uint32_t counter = 0;
+    const auto discover = [&](uint32_t u) {
+        auto& state = vertices[u];
+        state.index = state.low = ++counter;
+        state.onStack = true;
+        path.push_back(u);
+        active.push_back(u);
+    };
+    for (uint32_t root = 0; root < n; ++root) {
+        if (vertices[root].index) continue;
+        discover(root);
+        while (!path.empty()) {
+            const uint32_t u = path.back();
+            auto& state = vertices[u];
+            const auto& outgoing = graph.outEdgeIndices[u];
+            if (state.nextEdge < outgoing.size()) {
+                const auto& edge = graph.edges[outgoing[state.nextEdge++]];
+                if (!zeroStep(edge)) continue;
+                const uint32_t w = edge.toNode;
+                if (u == w) state.selfLoop = true;
+                if (!vertices[w].index) {
+                    discover(w);
+                } else if (vertices[w].onStack) {
+                    state.low = std::min(state.low, vertices[w].index);
+                }
+                continue;
+            }
+
+            if (state.low == state.index) {
+                const bool cyclic = state.selfLoop || active.back() != u;
+                for (;;) {
+                    const uint32_t w = active.back();
+                    active.pop_back();
+                    vertices[w].onStack = false;
+                    if (cyclic && (!rejection || graph.nodes[w].kind == CoreNodeKind::WorldOut)) {
+                        reached[w] = 1u;
+                    }
+                    if (w == u) break;
+                }
+            }
+            path.pop_back();
+            if (!path.empty()) {
+                auto& parent = vertices[path.back()];
+                parent.low = std::min(parent.low, state.low);
+            }
+        }
+    }
+
+    // Source 4b requires the rejected concept itself to lie on a cycle.
+    if (rejection) return reached;
+
+    // Source 4a also covers downstream vertices up to, but excluding, LIFs.
+    for (uint32_t u = 0; u < n; ++u) {
+        if (reached[u]) path.push_back(u);
+    }
+    while (!path.empty()) {
+        const uint32_t u = path.back();
+        path.pop_back();
+        for (uint32_t ei : graph.outEdgeIndices[u]) {
+            const auto& edge = graph.edges[ei];
+            if (!zeroStep(edge) || reached[edge.toNode]) continue;
+            reached[edge.toNode] = 1u;
+            path.push_back(edge.toNode);
+        }
+    }
+    return reached;
+}
+
+void compileOutNoneRequirements(OgmrGraphImpl& graph) {
+    const auto& lex = *graph.lexicon;
+    const uint32_t n = graph.getNodeCount();
+    const auto reached = zeroLatencyRequirements(graph, ZeroLatencySource::QuantumCutoff);
+    const auto conceptInRejectionCycle = zeroLatencyRequirements(graph, ZeroLatencySource::BlockedReentry);
+
+    // Group authored channels by source without reordering them. Core merging
+    // can otherwise put a later positive channel at an earlier zero-weight slot.
+    CoreVec<uint32_t> first(n, UINT32_MAX, graph.alloc);
+    CoreVec<uint32_t> next(graph.getChannelCount(), UINT32_MAX, graph.alloc);
+    for (uint32_t i = graph.getChannelCount(); i-- > 0u;) {
+        const auto& edge = graph.authoredEdges[i];
+        if (edge.weight > 0.0) next[i] = std::exchange(first[edge.fromNode], i);
+    }
+
+    CoreVec<uint32_t> lastOwner(lex.measures.size(), UINT32_MAX, graph.alloc);
+    CoreVec<OgmrMeasureId> intermediate(graph.alloc);
+    for (uint32_t v = 0; v < n; ++v) {
+        const auto& node = graph.authoredNodes[v];
+        const uint32_t worldOutSlot = node.threshold > 0.0 ? n + v : v;
+        const auto& full = graph.exitFullSplit[worldOutSlot];
+        const bool incomplete = node.conceptId ? (!full[1] || !full[2]) : !graph.outFullSplit[v];
+        // Both Core slots belong to v and carry its measure, including the
+        // separate WorldOut slot of a thresholded concept.
+        bool own = incomplete || node.threshold > 0.0 || node.leak > 0.0 ||
+                   reached[v] || reached[n + v] || conceptInRejectionCycle[worldOutSlot];
+        const uint32_t from = graph.nodes[v].measureIdx;
+        intermediate.clear();
+        for (uint32_t i = first[v]; i != UINT32_MAX; i = next[i]) {
+            const uint32_t to = graph.nodes[graph.authoredEdges[i].toNode].measureIdx;
+            if (from == to) continue;
+            // validateFlowGraph already checked the route for every channel.
+            const auto& route = *lex.getRoute(from, to);
+            for (const auto& hop : route.edges) {
+                if (!(hop.loss > 0.0)) continue;
+                if (hop.u == from) {
+                    own = true;
+                } else if (lastOwner[hop.u] != v) {
+                    lastOwner[hop.u] = v;
+                    intermediate.push_back(lex.measures[hop.u].id);
+                }
+            }
+        }
+        const auto record = [&](OgmrMeasureId measure) {
+            graph.outNoneRequirements.push_back(
+                OutNoneRequirement{v, graph.authoredNodeOrigins[v].instanceId, v + 1u, measure});
+        };
+        if (own) record(node.measureId);
+        for (OgmrMeasureId m : intermediate) record(m);
+    }
+}
+
 OgmrStatus validateAndBuildGraph(const IntrusivePtr<OgmrLexiconImpl>& lexPtr,
                                  const CoreVec<SurfaceNode>& authoredNodes,
                                  const CoreVec<NodeOrigin>& authoredNodeOrigins,
@@ -1229,6 +1376,8 @@ OgmrStatus validateAndBuildGraph(const IntrusivePtr<OgmrLexiconImpl>& lexPtr,
         cg->nodes.push_back(std::move(cn));
     }
 
+    compileOutNoneRequirements(*cg);
+
     cg->inEntries.reserve(canonIn.size());
     for (uint32_t v : canonIn) {
         cg->inEntries.push_back(InEntryDef{
@@ -1285,7 +1434,8 @@ OgmrGraphImpl::OgmrGraphImpl(AllocState a, IntrusivePtr<OgmrLexiconImpl> lex) no
       outFullSplit(a),
       exitFullSplit(a),
       outRemWeight(a),
-      exitRemWeight(a) {}
+      exitRemWeight(a),
+      outNoneRequirements(a) {}
 
 OgmrGraphImpl::~OgmrGraphImpl() noexcept {
     // Iterative teardown guarantees O(1) call-stack depth on arbitrarily deep child DAG chains

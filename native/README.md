@@ -1,4 +1,4 @@
-# OGMR native library
+# OGMR native library v1.0.0
 
 OGMR exposes a C11 API in [ogmr/ogmr.h](include/ogmr/ogmr.h). Building it requires CMake 3.20 or newer, a 64-bit target, C11 and C++23 compilers, and platform thread support. The default build is static and offline. It includes yyjson and needs neither GoogleTest nor Lean.
 
@@ -23,7 +23,7 @@ ctest --test-dir native/build/shared -C Release --output-on-failure
 cmake --install native/build/shared --config Release --prefix "$PWD/native/stage/shared"
 ```
 
-The export test compares all exported names with the 82 functions in the public header. It works without GoogleTest. Use `dumpbin`, `llvm-readobj` or GNU `objdump` for Windows DLLs and `nm` for Linux or macOS libraries.
+The export test compares all exported names with the 89 functions in the public header. It works without GoogleTest. Use `dumpbin`, `llvm-readobj` or GNU `objdump` for Windows DLLs and `nm` for Linux or macOS libraries.
 
 ## Use the library
 
@@ -53,6 +53,12 @@ For shared deployment, ship the runtime library with the application.
 - **Windows** — Place `bin/ogmr.dll` beside the executable or add its directory to `PATH`. The consumer project copies it beside each executable.
 - **Linux** — Preserve the `libogmr.so.1` soname link. For a sibling `lib/` directory, set the executable's `INSTALL_RPATH` to `$ORIGIN/../lib`.
 - **macOS** — Preserve the versioned dylib and its symlinks. Use `@loader_path/../lib` as the executable's `INSTALL_RPATH` for the same layout.
+
+## Adapter specialization
+
+Existing v1.0 global callbacks continue to work with the default strict flags of zero. To specialize dispatch, register IN handlers by measure and OUT handlers by measure and concept. An optional `classifyLocus` callback selects a locus tag. Tag zero matches any locus. Each IN or OUT(concept) channel keeps its open-time handler through close or cancellation. Downstream channels classify the locus they receive. A per-tag merge callback applies when all inputs share the same nonzero tag.
+
+Use `ogmrAdapterValidateGraph` to check coverage and inspect an `OgmrValidationError` before starting a run. Execution creation runs the same check without invoking callbacks. Strict flags restrict fallbacks. `OGMR_ADAPTER_STRICT_LOCUS_TOTAL` requires coverage at tag zero. If a concept has no matching handler at runtime, Core reports `OGMR_DIAGNOSTIC_CODE_UNHANDLED_LOCUS` and routes the amount through REST by default. Select `OGMR_UNHANDLED_LOCUS_POLICY_OUT_NONE` to dissipate it directly.
 
 ## Test locally
 
@@ -90,7 +96,7 @@ The test process checks `OGMR_VECTORS_DIR` in its environment first, then `OGMR_
 
 1. The runtime environment variable `OGMR_ORACLE_MODE` accepts `OFF`, `AUTO` or `REQUIRED`, case-insensitively.
 2. The legacy runtime variable `OGMR_REQUIRE_ORACLE` accepts `1`, `true`, `yes` or `on` for `REQUIRED`. Values `0`, `false`, `no` or `off` keep a compiled default of `OFF` and select `AUTO` otherwise. These values are case-insensitive.
-3. CMake compiles the effective mode into `OGMR_ORACLE_MODE_DEFAULT`. This is the configured `OGMR_ORACLE_MODE` (default `OFF`), or `REQUIRED` for strict builds.
+3. CMake compiles the effective mode into `OGMR_ORACLE_MODE_DEFAULT`. This is the configured `OGMR_ORACLE_MODE` (default `OFF`), or `REQUIRED` when `OGMR_STRICT_ORACLE` or `OGMR_STRICT_RELEASE_GATES` is enabled.
 4. Builds without a compiled default fall back to `AUTO`.
 
 When oracle checks are enabled, the runtime environment variable `OGMR_VERIFY_EXE` takes precedence over every configured path. A missing file at that path makes the oracle unavailable. If the variable is unset or empty, the test uses the single provider resolved by CMake.
@@ -123,6 +129,7 @@ To check just the generated specs, header and C ABI checks, configure with `-DOG
 | `OGMR_CHECK_EXPORTS` | `OFF` | Register the shared-library export test. |
 | `OGMR_CHECK_SPECGEN_FRESHNESS` | `OFF` | Check generated files during the build and in CTest when tests are enabled. |
 | `OGMR_STRICT_RELEASE_GATES` | `OFF` | Apply the strict profile. Requires `OGMR_BUILD_TESTS=ON`. |
+| `OGMR_STRICT_ORACLE` | `OFF` | Require the differential oracle when building tests. Select `OGMR_ORACLE_PROVIDER=LAKE` to use Lake explicitly. |
 | `OGMR_GTEST_PROVIDER` | `AUTO` | Try `SYSTEM` first, then `FETCH` with pinned GoogleTest 1.17.0. |
 | `OGMR_ALLOW_DOWNLOADS` | `ON` | Permit a GoogleTest download. This does not configure Lake. |
 | `OGMR_ORACLE_MODE` | `OFF` | Disable oracle runs, try an available oracle with `AUTO`, or enforce one with `REQUIRED`. |

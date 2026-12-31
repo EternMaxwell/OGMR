@@ -4,6 +4,7 @@ import OGMR.Runtime.Graph
 import OGMR.Runtime.Engine.State
 import OGMR.Interface.InterfaceSpec
 import OGMR.Interface.JsonCodec
+import OGMR.Interface.AdapterSpecialization
 
 /-!
   # OGMR.Bindings.AbiSpec — Attribute-Reflected C11 Surface API & Binary ABI Specification (v1.0.0)
@@ -17,15 +18,15 @@ import OGMR.Interface.JsonCodec
   - 12 opaque pointer handles (`abiOpaqueHandle`) and 5 value IDs (`abiValueId`, including 64-bit `OgmrChannelId`)
   - 3 header conventions (`abiHeaderConvention`), 9 general ABI contracts (`abiGeneralContract`,
     each carrying its own `title`), and 4 custom allocator rules (`abiAllocatorContract`)
-  - 9 `*_FORCE32` 4-byte enumerations (`abiEnum`) linked via kernel-checked total bijections to
+  - 11 `*_FORCE32` 4-byte enumerations (`abiEnum`) linked via kernel-checked total bijections to
     their exact Lean semantic types (`ApiStatus`, `Option ExitKind`, `StepMode`, `RunStatus`,
     `FlowKind`, `CloseReason`, `Option DiagnosticCode`, `Option JsonErrorCode`,
-    `ValidationErrorCode`)
-  - 31 standard-layout structures (`abiStruct`) with kernel-checked 64-bit model `sizeof`,
+    `ValidationErrorCode`, `AdapterStrictFlagValue`, `UnhandledLocusPolicy`)
+  - 33 standard-layout structures (`abiStruct`) with kernel-checked 64-bit model `sizeof`,
     `alignof`, and padding (plus C11 `_Static_assert` field `offsetof` verification)
-  - 82 exported core C11 functions (`abiFunction`) with preconditions, behavioral contracts,
+  - 89 exported core C11 functions (`abiFunction`) with preconditions, behavioral contracts,
     `OgmrStatus` matrices, and explicit CompCert-style `BackingRef` witnesses
-  - 14 callback function-pointer typedefs (`abiCallbackTypedef`) and minimal C11 sketch (`abiUsageSketch`)
+  - 15 callback function-pointer typedefs (`abiCallbackTypedef`) and minimal C11 sketch (`abiUsageSketch`)
   - Scoped callback and sanitization firewall tables (`@[ogmr_spec_list]`) **mechanically projected**
     from Tier 2 `OGMR.Interface.Spec` via total inductive mappings (zero string-key `match` fallbacks)
   - Direct single-source-of-truth C11 public header generator (`emitOgmrH`) producing
@@ -38,6 +39,7 @@ namespace OGMR.AbiSpec
 open OGMR
 open OGMR.Spec.Attr
 open OGMR.Interface.Spec
+open OGMR.AdapterSpec
 
 abbrev versionMajor : Nat := specVersionMajor
 abbrev versionMinor : Nat := specVersionMinor
@@ -298,7 +300,7 @@ def handleOgmrGraph : CHandleSpec :=
 @[ogmr_spec_item abiOpaqueHandle 40]
 def handleOgmrAdapter : CHandleSpec :=
   { name := "OgmrAdapter", category := "Shared Immutable & Root",
-    doc := "Stateless immutable callback dispatch table reusable across Executions and worlds; world userdata is supplied per Step/Cancel call." }
+    doc := "Stateless immutable callback dispatch table (global fallbacks plus optional (locusTag, measureId, conceptId) specializations, strictFlags, classifyLocus, and unhandledLocusPolicy) reusable across Executions and worlds; world userdata is supplied per Step/Cancel call." }
 
 @[ogmr_spec_item abiOpaqueHandle 50]
 def handleOgmrLexiconBuilder : CHandleSpec :=
@@ -313,7 +315,7 @@ def handleOgmrGraphBuilder : CHandleSpec :=
 @[ogmr_spec_item abiOpaqueHandle 70]
 def handleOgmrAdapterBuilder : CHandleSpec :=
   { name := "OgmrAdapterBuilder", category := "Single-Owner Mutable", isMutableBuilder := true,
-    doc := "Stateless adapter builder supporting callback setters, Clear reuse, and intact-across-Build compilation into OgmrAdapter." }
+    doc := "Stateless adapter builder supporting global callback setters, specialized IN/OUT/mergeLoci handlers, strictFlags, classifyLocus, unhandledLocusPolicy, Clear reuse, and intact-across-Build compilation into OgmrAdapter." }
 
 @[ogmr_spec_item abiOpaqueHandle 80]
 def handleOgmrExecution : CHandleSpec :=
@@ -400,7 +402,7 @@ def tcbAllocator : BackingRef :=
   .tcb .gate4Conformance "Custom OgmrAllocator callback validation, power-of-two alignment, non-zero size, and userdata lifetime"
 
 def tcbAdapterBuild : BackingRef :=
-  .tcb .gate4Conformance "ogmrAdapterBuilderBuild validation of all 5 required Adapter callbacks and stateless immutable OgmrAdapter compilation"
+  .tcb .gate4Conformance "ogmrAdapterBuilderBuild validation of global fallback / specialized handler completeness (rejecting partial global IN or OUT callback sets) and stateless immutable OgmrAdapter compilation"
 
 @[ogmr_spec_item abiHeaderConvention 10]
 def headerConvVersionMacros : CContractItem :=
@@ -568,6 +570,7 @@ def diagCodeToC : Option DiagnosticCode → String × Nat
   | some .consumedClamped    => ("OGMR_DIAGNOSTIC_CODE_CONSUMED_CLAMPED", 3)
   | some .matchGainClamped   => ("OGMR_DIAGNOSTIC_CODE_MATCH_GAIN_CLAMPED", 4)
   | some .activationLimitHit => ("OGMR_DIAGNOSTIC_CODE_ACTIVATION_LIMIT_HIT", 5)
+  | some .unhandledLocus     => ("OGMR_DIAGNOSTIC_CODE_UNHANDLED_LOCUS", 6)
 
 /-- Exhaustive C11 projection for the `source` column of `clampingFirewallTable`:
     specializes each diagnostic row to its C11 entry point on Tier 3. -/
@@ -577,6 +580,7 @@ def firewallSourceC : OGMR.DiagnosticCode → String
   | .consumedClamped    => "`ogmrOutChannelContextConsume` (`amount`)"
   | .matchGainClamped   => "`ogmrOutChannelContextAddMatch` (`gain`)"
   | .activationLimitHit => "`ogmrExecutionStep` (`maxActivationsPerStep`)"
+  | .unhandledLocus     => "Channel open / `OUT(NONE)` dispatch (classified `locusTag`)"
 
 /-- Exhaustive C11 projection for the `invalidInput` column of `clampingFirewallTable`:
     focuses on IEEE-754 `NaN`/`+-INFINITY`, `DBL_MAX`-capped bounds, and C11 immediate rejections. -/
@@ -586,6 +590,7 @@ def firewallInvalidInputC : OGMR.DiagnosticCode → String
   | .consumedClamped    => "`NaN`, `+-INFINITY`, `< 0.0`, or finite `> budget`"
   | .matchGainClamped   => "Per-callback sum `> 1.0` (`NaN`, `+-INFINITY`, or `< 0.0` rejected immediately with `OGMR_STATUS_INVALID_ARGUMENT`)"
   | .activationLimitHit => "Step activation cap reached with ready work remaining"
+  | .unhandledLocus     => "Classified `locusTag` has no matching global or specialized handler under configured `strictFlags`"
 
 /-- Exhaustive C11 projection for the `coreAction` column of `clampingFirewallTable`:
     records only the C11 / IEEE-754 delta and links Tier 1 Section 4 for full clamping semantics. -/
@@ -595,6 +600,7 @@ def firewallCoreActionC : OGMR.DiagnosticCode → String
   | .consumedClamped    => "`NaN`/`+-INFINITY`/`< 0.0` -> `0.0`; finite `> budget` -> published `budget` (capped at `DBL_MAX`); see [runtime.md](runtime.md#input-clamping-and-diagnostics)"
   | .matchGainClamped   => "Rejects invalid `gain` before appending; normalizes per-callback sum `> 1.0` per [runtime.md](runtime.md#input-clamping-and-diagnostics)"
   | .activationLimitHit => "Defers remaining ready work with `channelId == OGMR_CHANNEL_ID_NONE`; see [runtime.md](runtime.md#input-clamping-and-diagnostics)"
+  | .unhandledLocus     => "Emits `OGMR_DIAGNOSTIC_CODE_UNHANDLED_LOCUS` (`reported = (double)locusTag`, `clamped = 0.0`, `channelId = OGMR_CHANNEL_ID_NONE` for `OUT(NONE)`), skips `open`/`close`, routes `OUT(concept)` per `unhandledLocusPolicy` (`REST` preserving `flowKind`, or direct `OUT(NONE)`), closes `IN` with zero supply, and records unhandled `OUT(NONE)` directly into `dissipated`"
 
 /-- Mechanically projected C11 IEEE-754 sanitization & diagnostic firewall table derived directly
     from Tier 2 `OGMR.Interface.Spec.abstractSanitizationFirewall` + `diagCodeToC`. -/
@@ -609,7 +615,7 @@ def clampingFirewallTable : List CFirewallRow :=
     , cDiagName    := (diagCodeToC (some r.diagCode)).1
     , backing      := r.backing }
 
-/-! ## 3. Authoritative Enumerations (9 Individual `@[ogmr_spec_item abiEnum]` Defs) -/
+/-! ## 3. Authoritative Enumerations (11 Individual `@[ogmr_spec_item abiEnum]` Defs) -/
 
 @[ogmr_spec_item abiEnum 10]
 def enumOgmrStatus : CEnumSpec :=
@@ -618,9 +624,9 @@ def enumOgmrStatus : CEnumSpec :=
   , doc := "Uniform C11 status codes across authoring, JSON interchange, read-only query, scoped callback, and execution APIs."
   , items := [
       { name := "OGMR_STATUS_OK",                value := 0,          doc := "Operation succeeded." },
-      { name := "OGMR_STATUS_INVALID_ARGUMENT",  value := 1,          doc := "NULL required pointer, empty name, invalid range/whitelist/arity, out-of-bounds index, cross-Context asset or live foreign callback token, 0 sentinel ID, or NaN/invalid float, negative/non-finite dTau, or bandwidth < 0.0 on non-clamping operations (authored internal channels, dTau, ogmrOutChannelContextAddMatch gains, and builder scalars; by contrast, ogmrChannelOpenContextSetBandwidth, ogmrInChannelContextSupply, and ogmrOutChannelContextConsume clamp out-of-range/non-finite values with diagnostics)." },
+      { name := "OGMR_STATUS_INVALID_ARGUMENT",  value := 1,          doc := "NULL required pointer, empty name, invalid range/whitelist/arity, out-of-bounds index, cross-Context asset or live foreign callback token, 0 sentinel ID, unknown strictFlags bit or enum value, forbidden handler key/NULL combination, or NaN/invalid float, negative/non-finite dTau, or bandwidth < 0.0 on non-clamping operations (authored internal channels, dTau, ogmrOutChannelContextAddMatch gains, and builder scalars; by contrast, ogmrChannelOpenContextSetBandwidth, ogmrInChannelContextSupply, and ogmrOutChannelContextConsume clamp out-of-range/non-finite values with diagnostics)." },
       { name := "OGMR_STATUS_INVALID_STATE",     value := 2,          doc := "Expired callback token (regardless of former Context), wrong callback scope or disallowed action for the active channel role, or terminal Execution (FINISHED/CANCELLED)." },
-      { name := "OGMR_STATUS_VALIDATION_FAILED", value := 3,          doc := "Lexicon arbitrage cycle, empty 0-node graph, sub-Markov weight sum > 1 + n * 2^-52, unreachable measure conversion, non-contractive zero-latency cycle, 0-entry graph passed to ogmrExecutionCreate, missing required Adapter callback, or malformed/invalid/cyclic JSON payload (builder build errors inspectable via ogmr*BuilderGetLastError)." },
+      { name := "OGMR_STATUS_VALIDATION_FAILED", value := 3,          doc := "Lexicon arbitrage cycle, empty 0-node graph, sub-Markov weight sum > 1 + n * 2^-52, unreachable measure conversion, non-contractive zero-latency cycle, 0-entry graph or insufficient Adapter coverage in ogmrAdapterValidateGraph / ogmrExecutionCreate, incomplete or partial Adapter callback set in ogmrAdapterBuilderBuild, or malformed/invalid/cyclic JSON payload (builder build errors inspectable via ogmr*BuilderGetLastError)." },
       { name := "OGMR_STATUS_ALREADY_EXISTS",    value := 4,          doc := "Duplicate measure/concept name within a Lexicon namespace or conflicting distinct-ID name collision during atomic Import." },
       { name := "OGMR_STATUS_REENTRANT_CALL",    value := 5,          doc := "Execution call targeting an Execution executing an Adapter callback, or same-thread allocator callback reentry into a mutable builder." },
       { name := "OGMR_STATUS_NOT_FOUND",         value := 6,          doc := "Unknown non-zero measure/concept/node/instance ID or absent symbol name in read-only lookup queries." },
@@ -686,7 +692,7 @@ def enumOgmrCloseReason : CEnumSpec :=
 def enumOgmrDiagnosticCode : CEnumSpec :=
   { name := "OgmrDiagnosticCode"
   , role := .diagnosticCode
-  , doc := "Runtime clamping and activation-budget diagnostic codes."
+  , doc := "Runtime clamping, activation-budget, and unhandled-locus diagnostic codes."
   , items := [
       { name := "OGMR_DIAGNOSTIC_CODE_NONE",                 value := 0,          doc := "Sentinel / no diagnostic." },
       { name := "OGMR_DIAGNOSTIC_CODE_BANDWIDTH_CLAMPED",    value := 1,          doc := "inChannelOpen or outChannelOpen bandwidth was NaN, -INFINITY, or < 0.0; clamped to 0.0 (sealed hold)." },
@@ -694,6 +700,7 @@ def enumOgmrDiagnosticCode : CEnumSpec :=
       { name := "OGMR_DIAGNOSTIC_CODE_CONSUMED_CLAMPED",     value := 3,          doc := "outChannelPulse or outChannelStream consumed amount was NaN, +-INFINITY, < 0.0, or > budget; clamped to [0.0, budget]." },
       { name := "OGMR_DIAGNOSTIC_CODE_MATCH_GAIN_CLAMPED",   value := 4,          doc := "Sum of ogmrOutChannelContextAddMatch gains appended during one outChannelPulse or outChannelStream callback exceeded 1.0; normalized proportionally preserving pairwise ratios." },
       { name := "OGMR_DIAGNOSTIC_CODE_ACTIVATION_LIMIT_HIT", value := 5,          doc := "Reached maxActivationsPerStep with unfinished ready wave work remaining; deferred work preserved for next step." },
+      { name := "OGMR_DIAGNOSTIC_CODE_UNHANDLED_LOCUS",      value := 6,          doc := "Classified runtime locusTag had no matching global or specialized handler under configured strictFlags (reported = (double)locusTag, clamped = 0.0; channelId = channel ID for IN/OUT(concept) or OGMR_CHANNEL_ID_NONE for OUT(NONE))." },
       { name := "OGMR_DIAGNOSTIC_CODE_FORCE32",              value := 0x7FFFFFFF, doc := "Forces 32-bit enumeration width." }
     ] }
 
@@ -717,11 +724,11 @@ def enumOgmrJsonErrorCode : CEnumSpec :=
 @[ogmr_spec_item abiEnum 90]
 def enumOgmrValidationErrorCode : CEnumSpec :=
   { name := "OgmrValidationErrorCode"
-  , doc := "Structured static validation error codes reported in OgmrValidationError by authoring builders."
+  , doc := "Structured static validation error codes reported in OgmrValidationError by authoring builders and ogmrAdapterValidateGraph."
   , items := [
       { name := "OGMR_VALIDATION_ERROR_NONE",                   value := 0,          doc := "No validation error (zero-initialized sentinel)." },
       { name := "OGMR_VALIDATION_ERROR_ARBITRAGE_CYCLE",        value := 1,          doc := "Conversion graph contains a conversion cycle whose compounded conversion gain (prod(rate / (1 - loss))) exceeds 1." },
-      { name := "OGMR_VALIDATION_ERROR_EMPTY_GRAPH",            value := 2,          doc := "Graph has no nodes (empty graph cannot be compiled; non-empty graphs with zero automatic IN entries are valid reusable subgraphs rejected only at Execution creation)." },
+      { name := "OGMR_VALIDATION_ERROR_EMPTY_GRAPH",            value := 2,          doc := "Graph has no nodes at ogmrGraphBuilderBuild (or zero automatic IN entries at ogmrAdapterValidateGraph; non-empty 0-entry graphs are valid reusable subgraphs rejected only when validated for Execution)." },
       { name := "OGMR_VALIDATION_ERROR_EXIT_WEIGHT_OVERFLOW",   value := 3,          doc := "Outgoing (node, exit) weight sum exceeds the 1 + n * 2^-52 binary64 rounding tolerance." },
       { name := "OGMR_VALIDATION_ERROR_ZERO_LATENCY_CYCLE",     value := 4,          doc := "Infinite-bandwidth zero-latency cycle fails contraction (< 1)." },
       { name := "OGMR_VALIDATION_ERROR_UNREACHABLE_CONVERSION", value := 5,          doc := "Channel connects two measures with no valid conversion route in the bound Lexicon." },
@@ -730,10 +737,39 @@ def enumOgmrValidationErrorCode : CEnumSpec :=
       { name := "OGMR_VALIDATION_ERROR_INVALID_PARAM_COUNT",    value := 8,          doc := "Node parameter count does not match its concept's parameter specification." },
       { name := "OGMR_VALIDATION_ERROR_INVALID_EXIT_KIND",      value := 9,          doc := "Channel exitKind is incompatible with its source node's concept presence." },
       { name := "OGMR_VALIDATION_ERROR_UNRESOLVED_CONCEPT",     value := 10,         doc := "Concept ID is not registered in the bound Lexicon (on direct node authoring or subgraph instantiation)." },
+      { name := "OGMR_VALIDATION_ERROR_UNHANDLED_IN_MEASURE",   value := 11,         doc := "Automatic IN entry measureId is not covered by the Adapter under its configured strictFlags and classifyLocus (measureId set)." },
+      { name := "OGMR_VALIDATION_ERROR_UNHANDLED_OUT_CONCEPT",  value := 12,         doc := "OUT(concept) node (measureId, conceptId) is not covered by the Adapter under its configured strictFlags and classifyLocus (nodeId, measureId, conceptId set)." },
+      { name := "OGMR_VALIDATION_ERROR_UNHANDLED_OUT_NONE",     value := 13,         doc := "OUT(NONE)-emitting node measureId is not covered by the Adapter under its configured strictFlags, classifyLocus, and unhandledLocusPolicy (nodeId, measureId set)." },
       { name := "OGMR_VALIDATION_ERROR_FORCE32",                value := 0x7FFFFFFF, doc := "Forces 32-bit enumeration width." }
     ] }
 
-/-! ## 4. Authoritative Standard-Layout Structs (31 Individual `@[ogmr_spec_item abiStruct]` Defs) -/
+@[ogmr_spec_item abiEnum 100]
+def enumOgmrAdapterStrictFlags : CEnumSpec :=
+  { name := "OgmrAdapterStrictFlags"
+  , doc := "Bitmask constants controlling static and runtime fallback restrictions on OgmrAdapter (passed as uint32_t to ogmrAdapterBuilderSetStrictFlags; default 0 = OGMR_ADAPTER_STRICT_NONE)."
+  , items := [
+      { name := "OGMR_ADAPTER_STRICT_NONE",              value := 0,          doc := "No strict fallback restrictions (v1.0-compatible default; global fallbacks permitted everywhere)." },
+      { name := "OGMR_ADAPTER_STRICT_IN",                value := 1,          doc := "Disallow global (0, 0) IN fallback; require specialized InHandler(L, m) coverage for automatic IN entries." },
+      { name := "OGMR_ADAPTER_STRICT_OUT_CONCEPT",       value := 2,          doc := "Disallow global (0, 0, 0) OUT fallback for OUT(concept) nodes; concept-wildcard (L, 0, c) handlers remain permitted." },
+      { name := "OGMR_ADAPTER_STRICT_OUT_CONCEPT_EXACT", value := 4,          doc := "Disallow both global (0, 0, 0) fallback and (L, 0, c) concept-wildcard handlers; require exact (L, m, c) OUT(concept) handlers (implies OGMR_ADAPTER_STRICT_OUT_CONCEPT)." },
+      { name := "OGMR_ADAPTER_STRICT_OUT_NONE",          value := 8,          doc := "Disallow default OutHandler(0, 0, 0) and global outChannelPulse/outChannelStream fallback for OUT(NONE); require per-measure OutHandler(L, m, 0)." },
+      { name := "OGMR_ADAPTER_STRICT_LOCUS_TOTAL",       value := 16,         doc := "Require locus-wildcard (L == 0) coverage during static validation alongside any locus-specific (L != 0) handlers, guaranteeing total runtime dispatch with zero UNHANDLED_LOCUS occurrences." },
+      { name := "OGMR_ADAPTER_STRICT_DEFAULT",           value := 3,          doc := "Recommended strict preset combining OGMR_ADAPTER_STRICT_IN | OGMR_ADAPTER_STRICT_OUT_CONCEPT (0x03)." },
+      { name := "OGMR_ADAPTER_STRICT_ALL",               value := 31,         doc := "Mask of all five defined strict bits (0x1F)." },
+      { name := "OGMR_ADAPTER_STRICT_FORCE32",           value := 0x7FFFFFFF, doc := "Forces 32-bit enumeration width." }
+    ] }
+
+@[ogmr_spec_item abiEnum 110]
+def enumOgmrUnhandledLocusPolicy : CEnumSpec :=
+  { name := "OgmrUnhandledLocusPolicy"
+  , doc := "Runtime routing policy applied when an arriving OUT(concept) channel's classified locusTag has no matching handler (default 0 = OGMR_UNHANDLED_LOCUS_POLICY_REST)."
+  , items := [
+      { name := "OGMR_UNHANDLED_LOCUS_POLICY_REST",     value := 0,          doc := "Emit OGMR_DIAGNOSTIC_CODE_UNHANDLED_LOCUS and route arriving OUT(concept) measure to the node's REST exit preserving flowKind (unrouted REST spills to OUT(NONE) as usual)." },
+      { name := "OGMR_UNHANDLED_LOCUS_POLICY_OUT_NONE", value := 1,          doc := "Emit OGMR_DIAGNOSTIC_CODE_UNHANDLED_LOCUS and dissipate arriving OUT(concept) measure directly to OUT(NONE), bypassing downstream REST edges." },
+      { name := "OGMR_UNHANDLED_LOCUS_POLICY_FORCE32",  value := 0x7FFFFFFF, doc := "Forces 32-bit enumeration width." }
+    ] }
+
+/-! ## 4. Authoritative Standard-Layout Structs (33 Individual `@[ogmr_spec_item abiStruct]` Defs) -/
 
 -- Primitives & Allocator (5)
 
@@ -1049,18 +1085,18 @@ def structLocusMergeEntry : CStructSpec :=
 
 @[ogmr_spec_item abiStruct 290]
 def structDiagnostic : CStructSpec :=
-  { name := "OgmrDiagnostic", doc := "Runtime clamping and activation-budget diagnostic payload."
+  { name := "OgmrDiagnostic", doc := "Runtime clamping, activation-budget, and unhandled-locus diagnostic payload."
   , fields := [
-      { name := "code",      cType := "OgmrDiagnosticCode", kind := .enum32, doc := "Diagnostic code (1..5)." },
-      { name := "channelId", cType := "OgmrChannelId",      kind := .u64,    doc := "Triggering channel correlation ID (OGMR_CHANNEL_ID_NONE for ACTIVATION_LIMIT_HIT)." },
-      { name := "reported",  cType := "double",             kind := .f64,    doc := "Raw Adapter submitted value, gain sum, or activation cap." },
-      { name := "clamped",   cType := "double",             kind := .f64,    doc := "Clamped value applied by Core." },
+      { name := "code",      cType := "OgmrDiagnosticCode", kind := .enum32, doc := "Diagnostic code (1..6)." },
+      { name := "channelId", cType := "OgmrChannelId",      kind := .u64,    doc := "Triggering channel correlation ID (OGMR_CHANNEL_ID_NONE for ACTIVATION_LIMIT_HIT and OUT(NONE) UNHANDLED_LOCUS)." },
+      { name := "reported",  cType := "double",             kind := .f64,    doc := "Raw Adapter submitted value, gain sum, activation cap, or (double)locusTag for UNHANDLED_LOCUS." },
+      { name := "clamped",   cType := "double",             kind := .f64,    doc := "Clamped value applied by Core (0.0 for UNHANDLED_LOCUS)." },
       { name := "sourceTag", cType := "uint64_t",           kind := .u64,    doc := "Execution sourceTag." }
     ] }
 
 @[ogmr_spec_item abiStruct 300]
 def structValidationError : CStructSpec :=
-  { name := "OgmrValidationError", doc := "Zero-allocation structured static validation error reported via builder GetLastError."
+  { name := "OgmrValidationError", doc := "Zero-allocation structured static validation error reported via builder GetLastError and ogmrAdapterValidateGraph."
   , fields := [
       { name := "code",        cType := "OgmrValidationErrorCode", kind := .enum32, doc := "Structured validation error code (OGMR_VALIDATION_ERROR_NONE when none)." },
       { name := "instanceId",  cType := "OgmrInstanceId",          kind := .u32,    doc := "0 for a direct local node, a non-instance error, or a JSON validation error inside an inline nested subgraph; otherwise the owning 1-based child OgmrInstanceId." },
@@ -1082,7 +1118,28 @@ def structCancelResidualInfo : CStructSpec :=
       { name := "sourceTag", cType := "uint64_t",      kind := .u64,       doc := "Execution sourceTag." }
     ] }
 
-/-! ## 5. Exported C11 Functions (82 Individual `@[ogmr_spec_item abiFunction]` Defs) -/
+-- Specialized Adapter Handler Bundles (2)
+
+@[ogmr_spec_item abiStruct 320]
+def structInHandler : CStructSpec :=
+  { name := "OgmrInHandler", doc := "Specialized IN channel handler bundle registered via ogmrAdapterBuilderSetInHandler."
+  , fields := [
+      { name := "open",  cType := "OgmrInChannelOpenFn",  kind := .ptr, doc := "Optional IN open callback (NULL = default +INFINITY bandwidth, outLocus = inLocus, stay open)." },
+      { name := "step",  cType := "OgmrInChannelStepFn",  kind := .ptr, doc := "Required non-NULL IN step callback." },
+      { name := "close", cType := "OgmrInChannelCloseFn", kind := .ptr, doc := "Optional IN close callback (NULL = no-op)." }
+    ] }
+
+@[ogmr_spec_item abiStruct 330]
+def structOutHandler : CStructSpec :=
+  { name := "OgmrOutHandler", doc := "Unified specialized OUT handler bundle registered via ogmrAdapterBuilderSetOutHandler for both OUT(concept) (conceptId != 0) and OUT(NONE) (conceptId == 0)."
+  , fields := [
+      { name := "open",   cType := "OgmrOutChannelOpenFn",   kind := .ptr, doc := "Required non-NULL when conceptId != 0; MUST be NULL when conceptId == 0 (OUT(NONE))." },
+      { name := "pulse",  cType := "OgmrOutChannelPulseFn",  kind := .ptr, doc := "Required non-NULL pulse settlement callback." },
+      { name := "stream", cType := "OgmrOutChannelStreamFn", kind := .ptr, doc := "Required non-NULL stream settlement callback." },
+      { name := "close",  cType := "OgmrOutChannelCloseFn",  kind := .ptr, doc := "Required non-NULL when conceptId != 0; MUST be NULL when conceptId == 0 (OUT(NONE))." }
+    ] }
+
+/-! ## 5. Exported C11 Functions (89 Individual `@[ogmr_spec_item abiFunction]` Defs) -/
 
 -- 5.1 Context (3)
 
@@ -1527,7 +1584,7 @@ def fnOgmrGraphBuilderClear : CFuncSpec :=
 def fnOgmrGraphBuilderBuild : CFuncSpec :=
   { name := "ogmrGraphBuilderBuild", group := .graph, retType := "OgmrStatus", isMutableBuilderOp := true,
     params := [{ cType := "OgmrGraphBuilder", name := "builder" }, { cType := "OgmrGraph*", name := "outGraph" }],
-    doc := "Validates and compiles staged nodes, child subgraph instances, and channels into an immutable `OgmrGraph` retaining its lossless authored surface, child instance DAG, and bidirectional provenance. Tolerates outgoing `(node, exit)` binary64 weight sums in `(1, 1 + n * 2^-52]` via 1-ULP downward weight projection into Core IR (see Section 1.1) while preserving authored weights unchanged. Compiles Core IR whenever `entryCount >= 1`; non-empty 0-entry graphs succeed as reusable subgraphs (`entryCount == 0`, rejected only at `ogmrExecutionCreate`). Preserves prior staged authored content, resets `ogmrGraphBuilderGetLastError` on entry (when accepted), and records a structured `OgmrValidationError` whenever validation fails (non-validation failures such as a `NULL` `outGraph` returning `OGMR_STATUS_INVALID_ARGUMENT` or `OGMR_STATUS_OUT_OF_MEMORY` do not produce a validation error).",
+    doc := "Validates and compiles staged nodes, child subgraph instances, and channels into an immutable `OgmrGraph` retaining its lossless authored surface, child instance DAG, and bidirectional provenance. Tolerates outgoing `(node, exit)` binary64 weight sums in `(1, 1 + n * 2^-52]` via 1-ULP downward weight projection into Core IR (see Section 1.1) while preserving authored weights unchanged. Compiles Core IR whenever `entryCount >= 1`; non-empty 0-entry graphs succeed as reusable subgraphs (`entryCount == 0`, rejected at `ogmrAdapterValidateGraph` and `ogmrExecutionCreate`). Preserves prior staged authored content, resets `ogmrGraphBuilderGetLastError` on entry (when accepted), and records a structured `OgmrValidationError` whenever validation fails (non-validation failures such as a `NULL` `outGraph` returning `OGMR_STATUS_INVALID_ARGUMENT` or `OGMR_STATUS_OUT_OF_MEMORY` do not produce a validation error).",
     preconditions := ["`builder` and `outGraph` MUST be non-NULL (`*outGraph` cleared to `NULL` on entry)."],
     statusMatrix := [
       ("OGMR_STATUS_OK", "Immutable `OgmrGraph` compiled (executable iff `ogmrGraphGetEntryCount(*outGraph) >= 1`)."),
@@ -1703,13 +1760,13 @@ def fnOgmrGraphDumpJson : CFuncSpec :=
     ],
     backing := [.proven `OGMR.graph_json_roundtrip_complete, tcbAbi3A, tcbJsonHost, tcbHostGuard] }
 
--- 5.6 AdapterBuilder & Stateless Immutable Adapter (16)
+-- 5.6 AdapterBuilder & Stateless Immutable Adapter (23)
 
 @[ogmr_spec_item abiFunction 540]
 def fnOgmrAdapterBuilderCreate : CFuncSpec :=
   { name := "ogmrAdapterBuilderCreate", group := .adapter, retType := "OgmrStatus",
     params := [{ cType := "OgmrContext", name := "context" }, { cType := "OgmrAdapterBuilder*", name := "outBuilder" }],
-    doc := "Creates a single-owner mutable `OgmrAdapterBuilder` associated with `context` (all callbacks initialized to `NULL`).",
+    doc := "Creates a single-owner mutable `OgmrAdapterBuilder` associated with `context` (all callbacks and specialized handlers cleared, `strictFlags = OGMR_ADAPTER_STRICT_NONE`, `unhandledLocusPolicy = OGMR_UNHANDLED_LOCUS_POLICY_REST`).",
     preconditions := ["`context` and `outBuilder` MUST be non-NULL (`*outBuilder` cleared to `NULL` on entry)."],
     statusMatrix := [
       ("OGMR_STATUS_OK", "Adapter builder created."),
@@ -1722,7 +1779,7 @@ def fnOgmrAdapterBuilderCreate : CFuncSpec :=
 def fnOgmrAdapterBuilderSetInChannelOpen : CFuncSpec :=
   { name := "ogmrAdapterBuilderSetInChannelOpen", group := .adapter, retType := "OgmrStatus", isMutableBuilderOp := true,
     params := [{ cType := "OgmrAdapterBuilder", name := "builder" }, { cType := "OgmrInChannelOpenFn", name := "fn" }],
-    doc := "Configures or clears (`NULL` = default `+INFINITY` bandwidth, `outLocus = inLocus`, stay open) the optional `inChannelOpen` callback on `builder`.",
+    doc := "Configures or clears (`NULL` = default `+INFINITY` bandwidth, `outLocus = inLocus`, stay open) the optional global fallback `inChannelOpen` callback on `builder`.",
     preconditions := ["`builder` MUST be non-NULL (`fn` may be `NULL` for default open behavior)."],
     statusMatrix := [
       ("OGMR_STATUS_OK", "Callback updated."),
@@ -1735,7 +1792,7 @@ def fnOgmrAdapterBuilderSetInChannelOpen : CFuncSpec :=
 def fnOgmrAdapterBuilderSetInChannelStep : CFuncSpec :=
   { name := "ogmrAdapterBuilderSetInChannelStep", group := .adapter, retType := "OgmrStatus", isMutableBuilderOp := true,
     params := [{ cType := "OgmrAdapterBuilder", name := "builder" }, { cType := "OgmrInChannelStepFn", name := "fn" }],
-    doc := "Configures or clears (`NULL`) the required `inChannelStep` callback on `builder`.",
+    doc := "Configures or clears (`NULL`) the global fallback `inChannelStep` callback on `builder` (required when global `inChannelOpen`/`inChannelClose` are set or no specialized `IN` handler is registered).",
     preconditions := ["`builder` MUST be non-NULL (`fn` may be `NULL` to clear)."],
     statusMatrix := [
       ("OGMR_STATUS_OK", "Callback updated."),
@@ -1748,7 +1805,7 @@ def fnOgmrAdapterBuilderSetInChannelStep : CFuncSpec :=
 def fnOgmrAdapterBuilderSetInChannelClose : CFuncSpec :=
   { name := "ogmrAdapterBuilderSetInChannelClose", group := .adapter, retType := "OgmrStatus", isMutableBuilderOp := true,
     params := [{ cType := "OgmrAdapterBuilder", name := "builder" }, { cType := "OgmrInChannelCloseFn", name := "fn" }],
-    doc := "Configures or clears (`NULL` = no-op) the optional `inChannelClose` callback on `builder`.",
+    doc := "Configures or clears (`NULL` = no-op) the optional global fallback `inChannelClose` callback on `builder`.",
     preconditions := ["`builder` MUST be non-NULL (`fn` may be `NULL` to ignore IN close events)."],
     statusMatrix := [
       ("OGMR_STATUS_OK", "Callback updated."),
@@ -1761,7 +1818,7 @@ def fnOgmrAdapterBuilderSetInChannelClose : CFuncSpec :=
 def fnOgmrAdapterBuilderSetOutChannelOpen : CFuncSpec :=
   { name := "ogmrAdapterBuilderSetOutChannelOpen", group := .adapter, retType := "OgmrStatus", isMutableBuilderOp := true,
     params := [{ cType := "OgmrAdapterBuilder", name := "builder" }, { cType := "OgmrOutChannelOpenFn", name := "fn" }],
-    doc := "Configures or clears (`NULL`) the required `outChannelOpen` callback on `builder` (invoked only for `OUT(concept)` with `conceptId != 0`).",
+    doc := "Configures or clears (`NULL`) the global fallback `outChannelOpen` callback on `builder` (invoked only for `OUT(concept)` with `conceptId != 0`; global `OUT` callbacks must be either all 4 set or all 4 `NULL` at build time).",
     preconditions := ["`builder` MUST be non-NULL (`fn` may be `NULL` to clear)."],
     statusMatrix := [
       ("OGMR_STATUS_OK", "Callback updated."),
@@ -1774,7 +1831,7 @@ def fnOgmrAdapterBuilderSetOutChannelOpen : CFuncSpec :=
 def fnOgmrAdapterBuilderSetOutChannelPulse : CFuncSpec :=
   { name := "ogmrAdapterBuilderSetOutChannelPulse", group := .adapter, retType := "OgmrStatus", isMutableBuilderOp := true,
     params := [{ cType := "OgmrAdapterBuilder", name := "builder" }, { cType := "OgmrOutChannelPulseFn", name := "fn" }],
-    doc := "Configures or clears (`NULL`) the required `outChannelPulse` callback on `builder` (handles instantaneous `PULSE` with `B_eff == +INFINITY` and discrete `OUT(NONE)`).",
+    doc := "Configures or clears (`NULL`) the global fallback `outChannelPulse` callback on `builder` (handles instantaneous `PULSE` with `B_eff == +INFINITY` and discrete `OUT(NONE)`; global `OUT` callbacks must be either all 4 set or all 4 `NULL` at build time).",
     preconditions := ["`builder` MUST be non-NULL (`fn` may be `NULL` to clear)."],
     statusMatrix := [
       ("OGMR_STATUS_OK", "Callback updated."),
@@ -1787,7 +1844,7 @@ def fnOgmrAdapterBuilderSetOutChannelPulse : CFuncSpec :=
 def fnOgmrAdapterBuilderSetOutChannelStream : CFuncSpec :=
   { name := "ogmrAdapterBuilderSetOutChannelStream", group := .adapter, retType := "OgmrStatus", isMutableBuilderOp := true,
     params := [{ cType := "OgmrAdapterBuilder", name := "builder" }, { cType := "OgmrOutChannelStreamFn", name := "fn" }],
-    doc := "Configures or clears (`NULL`) the required `outChannelStream` callback on `builder` (handles `CONTINUOUS`, `PULSE` with finite `B_eff`, and coalesced continuous `OUT(NONE)`).",
+    doc := "Configures or clears (`NULL`) the global fallback `outChannelStream` callback on `builder` (handles `CONTINUOUS`, `PULSE` with finite `B_eff`, and coalesced continuous `OUT(NONE)`; global `OUT` callbacks must be either all 4 set or all 4 `NULL` at build time).",
     preconditions := ["`builder` MUST be non-NULL (`fn` may be `NULL` to clear)."],
     statusMatrix := [
       ("OGMR_STATUS_OK", "Callback updated."),
@@ -1800,7 +1857,7 @@ def fnOgmrAdapterBuilderSetOutChannelStream : CFuncSpec :=
 def fnOgmrAdapterBuilderSetOutChannelClose : CFuncSpec :=
   { name := "ogmrAdapterBuilderSetOutChannelClose", group := .adapter, retType := "OgmrStatus", isMutableBuilderOp := true,
     params := [{ cType := "OgmrAdapterBuilder", name := "builder" }, { cType := "OgmrOutChannelCloseFn", name := "fn" }],
-    doc := "Configures or clears (`NULL`) the required `outChannelClose` callback on `builder` (paired 1:1 with `outChannelOpen` under natural termination and cancellation; `ogmrExecutionRelease` skips callbacks; never called for `OUT(NONE)`).",
+    doc := "Configures or clears (`NULL`) the global fallback `outChannelClose` callback on `builder` (paired 1:1 with `outChannelOpen` under natural termination and cancellation; `ogmrExecutionRelease` skips callbacks; never called for `OUT(NONE)`; global `OUT` callbacks must be either all 4 set or all 4 `NULL` at build time).",
     preconditions := ["`builder` MUST be non-NULL (`fn` may be `NULL` to clear)."],
     statusMatrix := [
       ("OGMR_STATUS_OK", "Callback updated."),
@@ -1813,7 +1870,7 @@ def fnOgmrAdapterBuilderSetOutChannelClose : CFuncSpec :=
 def fnOgmrAdapterBuilderSetMergeLoci : CFuncSpec :=
   { name := "ogmrAdapterBuilderSetMergeLoci", group := .adapter, retType := "OgmrStatus", isMutableBuilderOp := true,
     params := [{ cType := "OgmrAdapterBuilder", name := "builder" }, { cType := "OgmrMergeLociFn", name := "fn" }],
-    doc := "Configures or clears the optional N-ary `mergeLoci` callback on `builder`. Core uses the deterministic first-maximum-weight fallback whenever `mergeLoci` is `NULL`, returns `OGMR_FALSE`, or does not call `ogmrLocusSinkWrite` successfully.",
+    doc := "Configures or clears the optional global N-ary `mergeLoci` callback on `builder` (invoked when no locus-specific `mergeLociForLocus` override applies). Core uses the deterministic first-maximum-weight fallback whenever `mergeLoci` is `NULL`, returns `OGMR_FALSE`, or does not call `ogmrLocusSinkWrite` successfully.",
     preconditions := ["`builder` MUST be non-NULL (`fn` may be `NULL` to select the deterministic first-maximum-weight fallback)."],
     statusMatrix := [
       ("OGMR_STATUS_OK", "Callback updated."),
@@ -1826,7 +1883,7 @@ def fnOgmrAdapterBuilderSetMergeLoci : CFuncSpec :=
 def fnOgmrAdapterBuilderSetDiagnostic : CFuncSpec :=
   { name := "ogmrAdapterBuilderSetDiagnostic", group := .adapter, retType := "OgmrStatus", isMutableBuilderOp := true,
     params := [{ cType := "OgmrAdapterBuilder", name := "builder" }, { cType := "OgmrDiagnosticFn", name := "fn" }],
-    doc := "Configures or clears (`NULL`) the optional runtime clamping and activation-limit `diagnostic` callback on `builder`.",
+    doc := "Configures or clears (`NULL`) the optional runtime clamping, activation-limit, and unhandled-locus `diagnostic` callback on `builder`.",
     preconditions := ["`builder` MUST be non-NULL (`fn` may be `NULL` to disable diagnostics)."],
     statusMatrix := [
       ("OGMR_STATUS_OK", "Callback updated."),
@@ -1848,11 +1905,92 @@ def fnOgmrAdapterBuilderSetCancelResidual : CFuncSpec :=
     ],
     backing := [.proven `OGMR.engine_cancelRun_exact_trace, .proven `OGMR.engine_cancelRun_zero_residual, tcbAbi3A, tcbHostGuard] }
 
+@[ogmr_spec_item abiFunction 596]
+def fnOgmrAdapterBuilderSetStrictFlags : CFuncSpec :=
+  { name := "ogmrAdapterBuilderSetStrictFlags", group := .adapter, retType := "OgmrStatus", isMutableBuilderOp := true,
+    params := [{ cType := "OgmrAdapterBuilder", name := "builder" }, { cType := "uint32_t", name := "strictFlags" }],
+    doc := "Configures the 5-bit `OgmrAdapterStrictFlags` bitmask on `builder` controlling which global or wildcard fallbacks are permitted during static graph validation and runtime handler dispatch (default `OGMR_ADAPTER_STRICT_NONE = 0`; reset to `0` by `ogmrAdapterBuilderClear`). Rejects any unknown bit outside `OGMR_ADAPTER_STRICT_ALL` (`0x1F`).",
+    preconditions := ["`builder` MUST be non-NULL.", "`(strictFlags & ~OGMR_ADAPTER_STRICT_ALL) == 0`."],
+    statusMatrix := [
+      ("OGMR_STATUS_OK", "Strict flags updated."),
+      ("OGMR_STATUS_INVALID_ARGUMENT", "`builder == NULL` or unknown bit set (`(strictFlags & ~OGMR_ADAPTER_STRICT_ALL) != 0`)."),
+      ("OGMR_STATUS_REENTRANT_CALL", "Same-thread allocator callback reentry into `builder`.")
+    ],
+    backing := [.proven `OGMR.AdapterSpec.adapterSpec_strictFlags_and_precedence_monotone, tcbAbi3A, tcbHostGuard] }
+
+@[ogmr_spec_item abiFunction 597]
+def fnOgmrAdapterBuilderSetUnhandledLocusPolicy : CFuncSpec :=
+  { name := "ogmrAdapterBuilderSetUnhandledLocusPolicy", group := .adapter, retType := "OgmrStatus", isMutableBuilderOp := true,
+    params := [{ cType := "OgmrAdapterBuilder", name := "builder" }, { cType := "OgmrUnhandledLocusPolicy", name := "policy" }],
+    doc := "Configures the runtime routing policy applied when an arriving `OUT(concept)` channel's classified `locusTag` has no matching handler (default `OGMR_UNHANDLED_LOCUS_POLICY_REST`; reset to `REST` by `ogmrAdapterBuilderClear`).",
+    preconditions := ["`builder` MUST be non-NULL.", "`policy` MUST be `OGMR_UNHANDLED_LOCUS_POLICY_REST` (`0`) or `OGMR_UNHANDLED_LOCUS_POLICY_OUT_NONE` (`1`)."],
+    statusMatrix := [
+      ("OGMR_STATUS_OK", "Unhandled-locus policy updated."),
+      ("OGMR_STATUS_INVALID_ARGUMENT", "`builder == NULL` or unknown `policy` enumerator."),
+      ("OGMR_STATUS_REENTRANT_CALL", "Same-thread allocator callback reentry into `builder`.")
+    ],
+    backing := [.proven `OGMR.AdapterSpec.adapterSpec_unhandledLocus_conservation, tcbAbi3A, tcbHostGuard] }
+
+@[ogmr_spec_item abiFunction 598]
+def fnOgmrAdapterBuilderSetClassifyLocus : CFuncSpec :=
+  { name := "ogmrAdapterBuilderSetClassifyLocus", group := .adapter, retType := "OgmrStatus", isMutableBuilderOp := true,
+    params := [{ cType := "OgmrAdapterBuilder", name := "builder" }, { cType := "OgmrClassifyLocusFn", name := "fn" }],
+    doc := "Configures or clears (`NULL` = disabled, treating every locus as tag `0`) the optional stateless `classifyLocus` callback on `builder`. When `NULL`, locus-specific `(locusTag != 0)` handlers and `mergeLociForLocus` overrides are unreachable and excluded from static graph coverage.",
+    preconditions := ["`builder` MUST be non-NULL (`fn` may be `NULL` to disable locus classification)."],
+    statusMatrix := [
+      ("OGMR_STATUS_OK", "Classifier callback updated."),
+      ("OGMR_STATUS_INVALID_ARGUMENT", "`builder == NULL`."),
+      ("OGMR_STATUS_REENTRANT_CALL", "Same-thread allocator callback reentry into `builder`.")
+    ],
+    backing := [.proven `OGMR.AdapterSpec.adapterSpec_unclassified_ignores_nonzero_locus_handlers, tcbAbi3A, tcbHostGuard] }
+
+@[ogmr_spec_item abiFunction 599]
+def fnOgmrAdapterBuilderSetInHandler : CFuncSpec :=
+  { name := "ogmrAdapterBuilderSetInHandler", group := .adapter, retType := "OgmrStatus", isMutableBuilderOp := true,
+    params := [{ cType := "OgmrAdapterBuilder", name := "builder" }, { cType := "uint32_t", name := "locusTag" }, { cType := "OgmrMeasureId", name := "measureId" }, { cType := "const OgmrInHandler*", name := "handler" }],
+    doc := "Registers, replaces, or removes (`handler == NULL`, idempotent) a specialized `IN` channel handler bundle for `(locusTag, measureId)` on `builder` (`locusTag == 0` matches any locus; `measureId` MUST be non-zero). Precedence at channel open: `(L, m)` [when `L != 0`] > `(0, m)` > global `(0, 0)` [when `!STRICT_IN`].",
+    preconditions := ["`builder` MUST be non-NULL and `measureId != OGMR_MEASURE_ID_NONE`.", "If `handler != NULL`, `handler->step` MUST be non-NULL (`handler->open` and `handler->close` are optional); `handler == NULL` removes any registration for `(locusTag, measureId)`."],
+    statusMatrix := [
+      ("OGMR_STATUS_OK", "Specialized IN handler registered, replaced, or removed."),
+      ("OGMR_STATUS_INVALID_ARGUMENT", "`builder == NULL`, `measureId == OGMR_MEASURE_ID_NONE`, or `handler != NULL && handler->step == NULL`."),
+      ("OGMR_STATUS_REENTRANT_CALL", "Same-thread allocator callback reentry into `builder`."),
+      ("OGMR_STATUS_OUT_OF_MEMORY", "Allocation failed while inserting handler entry.")
+    ],
+    backing := [.proven `OGMR.AdapterSpec.adapterSpec_strictFlags_and_precedence_monotone, .proven `OGMR.AdapterSpec.adapterSpec_handler_pinning_open_close_pairing, tcbAbi3A, tcbHostGuard] }
+
 @[ogmr_spec_item abiFunction 600]
+def fnOgmrAdapterBuilderSetOutHandler : CFuncSpec :=
+  { name := "ogmrAdapterBuilderSetOutHandler", group := .adapter, retType := "OgmrStatus", isMutableBuilderOp := true,
+    params := [{ cType := "OgmrAdapterBuilder", name := "builder" }, { cType := "uint32_t", name := "locusTag" }, { cType := "OgmrMeasureId", name := "measureId" }, { cType := "OgmrConceptId", name := "conceptId" }, { cType := "const OgmrOutHandler*", name := "handler" }],
+    doc := "Registers, replaces, or removes (`handler == NULL`, idempotent) a specialized `OUT` handler bundle for `(locusTag, measureId, conceptId)` on `builder`. When `conceptId != 0` (`OUT(concept)`), `locusTag` and `measureId` may be `0` or non-zero and `handler != NULL` requires all four callbacks (`open`, `pulse`, `stream`, `close`) non-NULL. When `conceptId == 0` (`OUT(NONE)`), keys `(0, 0, 0)`, `(0, m, 0)`, and `(L, m, 0)` are valid while `(L != 0, 0, 0)` is rejected to prevent diamond ambiguity, and `handler != NULL` requires `open == NULL && close == NULL && pulse != NULL && stream != NULL`.",
+    preconditions := ["`builder` MUST be non-NULL.", "When `conceptId == OGMR_CONCEPT_ID_NONE`, `(locusTag != 0 && measureId == OGMR_MEASURE_ID_NONE)` is forbidden.", "If `handler != NULL`: for `conceptId != 0`, `open`, `pulse`, `stream`, and `close` MUST all be non-NULL; for `conceptId == 0`, `open` and `close` MUST be `NULL` while `pulse` and `stream` MUST be non-NULL."],
+    statusMatrix := [
+      ("OGMR_STATUS_OK", "Specialized OUT handler registered, replaced, or removed."),
+      ("OGMR_STATUS_INVALID_ARGUMENT", "`builder == NULL`, forbidden `OUT(NONE)` key `(locusTag != 0, 0, 0)`, or invalid NULL/non-NULL callback combination in `*handler`."),
+      ("OGMR_STATUS_REENTRANT_CALL", "Same-thread allocator callback reentry into `builder`."),
+      ("OGMR_STATUS_OUT_OF_MEMORY", "Allocation failed while inserting handler entry.")
+    ],
+    backing := [.proven `OGMR.AdapterSpec.adapterSpec_strictFlags_and_precedence_monotone, .proven `OGMR.AdapterSpec.adapterSpec_handler_pinning_open_close_pairing, tcbAbi3A, tcbHostGuard] }
+
+@[ogmr_spec_item abiFunction 601]
+def fnOgmrAdapterBuilderSetMergeLociForLocus : CFuncSpec :=
+  { name := "ogmrAdapterBuilderSetMergeLociForLocus", group := .adapter, retType := "OgmrStatus", isMutableBuilderOp := true,
+    params := [{ cType := "OgmrAdapterBuilder", name := "builder" }, { cType := "uint32_t", name := "locusTag" }, { cType := "OgmrMergeLociFn", name := "fn" }],
+    doc := "Registers, replaces, or removes (`fn == NULL`, idempotent) a locus-specific `mergeLoci` override for non-zero `locusTag` on `builder`. Invoked when `classifyLocus != NULL` and all `entryCount >= 2` incoming merge entries classify to the same non-zero `locusTag` (if that override returns `OGMR_FALSE` or omits a successful `ogmrLocusSinkWrite`, Core falls back directly to the deterministic first-maximum-weight entry without invoking global `mergeLoci`); otherwise Core falls back to global `mergeLoci` and then the deterministic first-maximum-weight fallback.",
+    preconditions := ["`builder` MUST be non-NULL and `locusTag != 0` (`fn == NULL` removes any override for `locusTag`)."],
+    statusMatrix := [
+      ("OGMR_STATUS_OK", "Locus-specific mergeLoci override updated or removed."),
+      ("OGMR_STATUS_INVALID_ARGUMENT", "`builder == NULL` or `locusTag == 0`."),
+      ("OGMR_STATUS_REENTRANT_CALL", "Same-thread allocator callback reentry into `builder`."),
+      ("OGMR_STATUS_OUT_OF_MEMORY", "Allocation failed while inserting override entry.")
+    ],
+    backing := [.proven `OGMR.AdapterSpec.adapterSpec_mergeLoci_locus_dispatch, .proven `OGMR.maxWeightLocus_mem_and_max, .proven `OGMR.maxWeightLocus_first_tie_break, tcbAbi3A, tcbHostGuard] }
+
+@[ogmr_spec_item abiFunction 605]
 def fnOgmrAdapterBuilderClear : CFuncSpec :=
   { name := "ogmrAdapterBuilderClear", group := .adapter, retType := "OgmrStatus", isMutableBuilderOp := true,
     params := [{ cType := "OgmrAdapterBuilder", name := "builder" }],
-    doc := "Clears all configured callbacks (including optional `cancelResidual`) on `builder` back to `NULL` while retaining its `OgmrContext` binding. Previously built `OgmrAdapter` handles are unaffected.",
+    doc := "Clears all global callbacks, specialized `IN`/`OUT` handlers, `classifyLocus`, `mergeLociForLocus` overrides, resets `strictFlags` to `OGMR_ADAPTER_STRICT_NONE` (`0`) and `unhandledLocusPolicy` to `OGMR_UNHANDLED_LOCUS_POLICY_REST` (`0`), while retaining its `OgmrContext` binding. Previously built `OgmrAdapter` handles are unaffected.",
     preconditions := ["`builder` MUST be non-NULL."],
     statusMatrix := [
       ("OGMR_STATUS_OK", "Adapter builder cleared for reuse."),
@@ -1865,16 +2003,16 @@ def fnOgmrAdapterBuilderClear : CFuncSpec :=
 def fnOgmrAdapterBuilderBuild : CFuncSpec :=
   { name := "ogmrAdapterBuilderBuild", group := .adapter, retType := "OgmrStatus", isMutableBuilderOp := true,
     params := [{ cType := "OgmrAdapterBuilder", name := "builder" }, { cType := "OgmrAdapter*", name := "outAdapter" }],
-    doc := "Validates that `inChannelStep`, `outChannelOpen`, `outChannelPulse`, `outChannelStream`, and `outChannelClose` are set and compiles a stateless immutable `OgmrAdapter` reusable across Executions and worlds. Leaves `builder` intact.",
-    preconditions := ["`builder` and `outAdapter` MUST be non-NULL (`*outAdapter` cleared to `NULL` on entry).", "`inChannelStep`, `outChannelOpen`, `outChannelPulse`, `outChannelStream`, and `outChannelClose` MUST be configured (`inChannelOpen`, `inChannelClose`, `mergeLoci`, `diagnostic`, and `cancelResidual` are optional)."],
+    doc := "Validates global/specialized handler completeness and compiles a stateless immutable `OgmrAdapter` reusable across Executions and worlds. Global `IN` fallback must be either valid (`inChannelStep != NULL`) or completely unset (`inChannelOpen == NULL && inChannelStep == NULL && inChannelClose == NULL` with at least one `ogmrAdapterBuilderSetInHandler` registration). Global `OUT` fallback must be either complete (all four of `outChannelOpen`, `outChannelPulse`, `outChannelStream`, `outChannelClose` non-NULL) or completely unset (all four `NULL`). Partial global `IN` or `OUT` callback sets and adapters with no global or specialized `IN` handler are rejected with `OGMR_STATUS_VALIDATION_FAILED`. Leaves `builder` intact.",
+    preconditions := ["`builder` and `outAdapter` MUST be non-NULL (`*outAdapter` cleared to `NULL` on entry).", "Global `IN` callbacks must either provide `inChannelStep != NULL` or leave all three global `IN` callbacks `NULL` with at least one specialized `IN` handler registered.", "Global `OUT` callbacks (`outChannelOpen`, `outChannelPulse`, `outChannelStream`, `outChannelClose`) must be either all 4 non-NULL or all 4 `NULL`."],
     statusMatrix := [
       ("OGMR_STATUS_OK", "Immutable stateless `OgmrAdapter` compiled and written to `*outAdapter`."),
       ("OGMR_STATUS_INVALID_ARGUMENT", "`builder == NULL` or `outAdapter == NULL`."),
-      ("OGMR_STATUS_VALIDATION_FAILED", "One or more required callbacks (`inChannelStep`, `outChannelOpen`, `outChannelPulse`, `outChannelStream`, `outChannelClose`) is `NULL`."),
+      ("OGMR_STATUS_VALIDATION_FAILED", "Partial global `IN` callback set (`inChannelStep == NULL` while `inChannelOpen` or `inChannelClose` is non-NULL), partial global `OUT` callback set (1 to 3 of the 4 global `OUT` callbacks set), or neither global `inChannelStep` nor any specialized `IN` handler is configured."),
       ("OGMR_STATUS_REENTRANT_CALL", "Same-thread allocator callback reentry into `builder`."),
       ("OGMR_STATUS_OUT_OF_MEMORY", "Allocation failed.")
     ],
-    backing := [tcbAbi3A, tcbHostGuard, tcbAdapterBuild] }
+    backing := [.proven `OGMR.AdapterSpec.adapterSpec_strictFlags_and_precedence_monotone, tcbAbi3A, tcbHostGuard, tcbAdapterBuild] }
 
 @[ogmr_spec_item abiFunction 620]
 def fnOgmrAdapterBuilderRelease : CFuncSpec :=
@@ -1893,6 +2031,19 @@ def fnOgmrAdapterAddRef : CFuncSpec :=
     preconditions := ["`adapter` may be `NULL`."],
     statusMatrix := [],
     backing := [tcbAbi3A, tcbRefcountSafe] }
+
+@[ogmr_spec_item abiFunction 635]
+def fnOgmrAdapterValidateGraph : CFuncSpec :=
+  { name := "ogmrAdapterValidateGraph", group := .adapter, retType := "OgmrStatus",
+    params := [{ cType := "OgmrAdapter", name := "adapter" }, { cType := "OgmrGraph", name := "graph" }, { cType := "OgmrValidationError*", name := "outError" }],
+    doc := "Pure, thread-safe read-only pre-flight check performing the exact static coverage validation run by `ogmrExecutionCreate`. Verifies that `adapter` and `graph` share the same `OgmrContext`, `ogmrGraphGetEntryCount(graph) >= 1`, and every automatic `IN` entry, `OUT(concept)` node, and static `OUT(NONE)` emission requirement is covered on the compiled projected graph under `adapter`'s `strictFlags`, `classifyLocus`, and `unhandledLocusPolicy` (locus-specific `L != 0` handlers never satisfy static coverage when `classifyLocus == NULL` or `OGMR_ADAPTER_STRICT_LOCUS_TOTAL` is enabled). Static `OUT(NONE)` requirements cover all five emission sources: (1) incomplete projected routing splits (`< 1.0` after binary64 1-ULP downward projection on conceptless `NONE` or concept `MATCH`/`REST`), (2) LIF threshold storage or positive leakage (`threshold > 0.0` or `leak > 0.0`), (3) lossy measure conversion hops along positive-weight edges' canonical routes (including intermediate hop source measures attributed to the edge's source `nodeId`), (4a) non-LIF nodes reachable along zero-latency positive-weight non-LIF edges from any directed non-LIF zero-latency cycle (quantum cutoff) and (4b) concept nodes lying on any positive-weight infinite-bandwidth directed cycle including LIF-mediated cycles (blocked re-entry), and (5) concept nodes with uncovered `(0, m, c)` dispatch when `unhandledLocusPolicy == OGMR_UNHANDLED_LOCUS_POLICY_OUT_NONE`. When `outError != NULL`, zeroes `*outError` on entry and populates structured failure fields on `OGMR_STATUS_VALIDATION_FAILED`.",
+    preconditions := ["`adapter` and `graph` MUST be non-NULL and belong to the same `OgmrContext`.", "`outError` is optional (`NULL` permitted; if non-NULL, zero-initialized to `OGMR_VALIDATION_ERROR_NONE` on entry)."],
+    statusMatrix := [
+      ("OGMR_STATUS_OK", "`graph` is executable (`entryCount >= 1`) and fully covered by `adapter` under its configured `strictFlags`, `classifyLocus`, and `unhandledLocusPolicy` (`*outError` zeroed if non-NULL)."),
+      ("OGMR_STATUS_INVALID_ARGUMENT", "`adapter == NULL`, `graph == NULL`, or cross-Context `adapter` / `graph`."),
+      ("OGMR_STATUS_VALIDATION_FAILED", "`graph` has zero automatic `IN` entries (`OGMR_VALIDATION_ERROR_EMPTY_GRAPH`), or an automatic `IN` entry (`OGMR_VALIDATION_ERROR_UNHANDLED_IN_MEASURE`), `OUT(concept)` node (`OGMR_VALIDATION_ERROR_UNHANDLED_OUT_CONCEPT`), or `OUT(NONE)`-emitting node/conversion hop (`OGMR_VALIDATION_ERROR_UNHANDLED_OUT_NONE`) lacks static coverage (`*outError` populated if non-NULL).")
+    ],
+    backing := [.proven `OGMR.AdapterSpec.adapterSpec_strictLocusTotal_guarantees_runtime_total, .proven `OGMR.AdapterSpec.adapterSpec_bin64_projection_requires_outNone, .proven `OGMR.AdapterSpec.adapterSpec_unclassified_ignores_nonzero_locus_handlers, tcbAbi3A, tcbReadOnlyQuery, tcbHostGuard] }
 
 @[ogmr_spec_item abiFunction 640]
 def fnOgmrAdapterRelease : CFuncSpec :=
@@ -2059,15 +2210,15 @@ def fnOgmrLocusSinkWrite : CFuncSpec :=
 def fnOgmrExecutionCreate : CFuncSpec :=
   { name := "ogmrExecutionCreate", group := .execution, retType := "OgmrStatus",
     params := [{ cType := "OgmrGraph", name := "graph" }, { cType := "OgmrAdapter", name := "adapter" }, { cType := "const OgmrExecutionDesc*", name := "desc" }, { cType := "OgmrExecution*", name := "outExecution" }],
-    doc := "Creates an `ACTIVE` `OgmrExecution` binding executable `graph` (`ogmrGraphGetEntryCount(graph) >= 1`) and `adapter` (copying `*desc` and `initialLocus` bytes). Invokes no Adapter callbacks; automatic `IN` channels open on the first step. Rejects valid 0-entry reusable graphs with `OGMR_STATUS_VALIDATION_FAILED`.",
-    preconditions := ["`graph`, `adapter`, and `outExecution` MUST be non-NULL (`*outExecution` cleared to `NULL` on entry), and `graph` and `adapter` MUST belong to the same `OgmrContext`.", "`graph` MUST have at least one automatic `IN` entry (`ogmrGraphGetEntryCount(graph) >= 1`); 0-entry reusable graphs fail with `OGMR_STATUS_VALIDATION_FAILED`.", "`desc` may be `NULL` (empty `initialLocus`, `sourceTag = 0`, `OGMR_STEP_MODE_FIXED`); if non-NULL, `initialLocus` and `stepMode` MUST be valid."],
+    doc := "Creates an `ACTIVE` `OgmrExecution` binding executable `graph` (`ogmrGraphGetEntryCount(graph) >= 1`) and `adapter` (copying `*desc` and `initialLocus` bytes). Runs the exact static graph coverage check of `ogmrAdapterValidateGraph` before allocating execution state, and invokes no Adapter callbacks; automatic `IN` channels open on the first step. Rejects valid 0-entry reusable graphs and uncovered graphs under `adapter`'s `strictFlags`, `classifyLocus`, and `unhandledLocusPolicy` with `OGMR_STATUS_VALIDATION_FAILED`.",
+    preconditions := ["`graph`, `adapter`, and `outExecution` MUST be non-NULL (`*outExecution` cleared to `NULL` on entry), and `graph` and `adapter` MUST belong to the same `OgmrContext`.", "`graph` MUST have at least one automatic `IN` entry (`ogmrGraphGetEntryCount(graph) >= 1`) and pass `ogmrAdapterValidateGraph(adapter, graph, ...)`.", "`desc` may be `NULL` (empty `initialLocus`, `sourceTag = 0`, `OGMR_STEP_MODE_FIXED`); if non-NULL, `initialLocus` and `stepMode` MUST be valid."],
     statusMatrix := [
       ("OGMR_STATUS_OK", "Active Execution created and written to `*outExecution`."),
       ("OGMR_STATUS_INVALID_ARGUMENT", "NULL required pointer, cross-Context `graph` / `adapter`, invalid `initialLocus`, or unknown `stepMode`."),
-      ("OGMR_STATUS_VALIDATION_FAILED", "`graph` has zero automatic `IN` entries (`ogmrGraphGetEntryCount(graph) == 0`; valid reusable subgraph not directly executable)."),
+      ("OGMR_STATUS_VALIDATION_FAILED", "`graph` has zero automatic `IN` entries (`ogmrGraphGetEntryCount(graph) == 0`), or `adapter` fails static graph coverage validation under its configured `strictFlags`, `classifyLocus`, and `unhandledLocusPolicy` (inspectable via `ogmrAdapterValidateGraph`)."),
       ("OGMR_STATUS_OUT_OF_MEMORY", "Allocation failed.")
     ],
-    backing := [.proven `OGMR.ApiContract.api_createRun_and_releaseRun_zero_callbacks, .proven `OGMR.ApiContract.api_createRun_rejects_zero_entry_graph, .proven `OGMR.engine_createRunCore_zero_callbacks, .proven `OGMR.channelId_allocSeq_valid_and_distinct, tcbAbi3A, tcbHostGuard] }
+    backing := [.proven `OGMR.ApiContract.api_createRun_and_releaseRun_zero_callbacks, .proven `OGMR.ApiContract.api_createRun_rejects_zero_entry_graph, .proven `OGMR.AdapterSpec.adapterSpec_strictLocusTotal_guarantees_runtime_total, .proven `OGMR.engine_createRunCore_zero_callbacks, .proven `OGMR.channelId_allocSeq_valid_and_distinct, tcbAbi3A, tcbHostGuard] }
 
 @[ogmr_spec_item abiFunction 720]
 def fnOgmrExecutionStep : CFuncSpec :=
@@ -2116,7 +2267,7 @@ def fnOgmrExecutionRelease : CFuncSpec :=
     statusMatrix := [],
     backing := [.proven `OGMR.ApiContract.api_createRun_and_releaseRun_zero_callbacks, .proven `OGMR.ApiContract.api_perRun_nonReentrancy_guard, tcbAbi3A, tcbRefcountSafe, tcbCallbackStack] }
 
-/-! ## 6. Callback Function-Pointer Typedefs (14 Individual `@[ogmr_spec_item abiCallbackTypedef]` Defs) -/
+/-! ## 6. Callback Function-Pointer Typedefs (15 Individual `@[ogmr_spec_item abiCallbackTypedef]` Defs) -/
 
 @[ogmr_spec_item abiCallbackTypedef 10]
 def cbOgmrAllocateFn : CCallbackTypedefSpec :=
@@ -2146,7 +2297,7 @@ def cbOgmrInChannelOpenFn : CCallbackTypedefSpec :=
 def cbOgmrInChannelStepFn : CCallbackTypedefSpec :=
   { name := "OgmrInChannelStepFn", retType := "void",
     params := [{ cType := "void*", name := "userdata" }, { cType := "const OgmrInChannelStepInfo*", name := "info" }, { cType := "OgmrInChannelContext", name := "context" }],
-    doc := "Required Adapter callback (MUST be non-NULL for ogmrAdapterBuilderBuild). Invoked once per active IN channel each step to submit supply via ogmrInChannelContextSupply, update outLocus, or close; info, its borrowed locus views, and context are valid only during the call, and userdata is the per-call ogmrExecutionStep pointer." }
+    doc := "IN supply callback (required inside OgmrInHandler and when configuring the global IN fallback). Invoked once per active IN channel each step to submit supply via ogmrInChannelContextSupply, update outLocus, or close; info, its borrowed locus views, and context are valid only during the call, and userdata is the per-call ogmrExecutionStep pointer." }
 
 @[ogmr_spec_item abiCallbackTypedef 60]
 def cbOgmrInChannelCloseFn : CCallbackTypedefSpec :=
@@ -2158,43 +2309,49 @@ def cbOgmrInChannelCloseFn : CCallbackTypedefSpec :=
 def cbOgmrOutChannelOpenFn : CCallbackTypedefSpec :=
   { name := "OgmrOutChannelOpenFn", retType := "void",
     params := [{ cType := "void*", name := "userdata" }, { cType := "const OgmrOutChannelOpenInfo*", name := "info" }, { cType := "OgmrChannelOpenContext", name := "context" }],
-    doc := "Required Adapter callback (MUST be non-NULL for ogmrAdapterBuilderBuild). Invoked when an OUT(concept) channel opens (never for OUT(NONE)) to configure B_eff, initial outLocus, or immediate close via context; info, borrowed params/inLocus views, and context are valid only during the call." }
+    doc := "OUT(concept) open callback (required when configuring the global OUT fallback or a specialized OUT(concept) OgmrOutHandler; MUST be NULL for OUT(NONE) OgmrOutHandler). Invoked when an OUT(concept) channel opens (never for OUT(NONE)) to configure B_eff, initial outLocus, or immediate close via context; info, borrowed params/inLocus views, and context are valid only during the call." }
 
 @[ogmr_spec_item abiCallbackTypedef 80]
 def cbOgmrOutChannelPulseFn : CCallbackTypedefSpec :=
   { name := "OgmrOutChannelPulseFn", retType := "void",
     params := [{ cType := "void*", name := "userdata" }, { cType := "const OgmrOutChannelPulseInfo*", name := "info" }, { cType := "OgmrOutChannelContext", name := "context" }],
-    doc := "Required Adapter callback (MUST be non-NULL for ogmrAdapterBuilderBuild). Delivers instantaneous OUT(concept) pulses (B_eff == +INFINITY, non-NULL context) and discrete read-only OUT(NONE) dissipations (conceptId == 0, context == NULL); info, borrowed params/locus views, and context are valid only during the call." }
+    doc := "OUT pulse callback (required inside OgmrOutHandler and when configuring the global OUT fallback). Delivers instantaneous OUT(concept) pulses (B_eff == +INFINITY, non-NULL context) and discrete read-only OUT(NONE) dissipations (conceptId == 0, context == NULL); info, borrowed params/locus views, and context are valid only during the call." }
 
 @[ogmr_spec_item abiCallbackTypedef 90]
 def cbOgmrOutChannelStreamFn : CCallbackTypedefSpec :=
   { name := "OgmrOutChannelStreamFn", retType := "void",
     params := [{ cType := "void*", name := "userdata" }, { cType := "const OgmrOutChannelStreamInfo*", name := "info" }, { cType := "OgmrOutChannelContext", name := "context" }],
-    doc := "Required Adapter callback (MUST be non-NULL for ogmrAdapterBuilderBuild). Delivers time-stepped OUT(concept) slices (non-NULL context) and coalesced continuous read-only OUT(NONE) dissipations (conceptId == 0, context == NULL); info, borrowed params/locus views, and context are valid only during the call." }
+    doc := "OUT stream callback (required inside OgmrOutHandler and when configuring the global OUT fallback). Delivers time-stepped OUT(concept) slices (non-NULL context) and coalesced continuous read-only OUT(NONE) dissipations (conceptId == 0, context == NULL); info, borrowed params/locus views, and context are valid only during the call." }
 
 @[ogmr_spec_item abiCallbackTypedef 100]
 def cbOgmrOutChannelCloseFn : CCallbackTypedefSpec :=
   { name := "OgmrOutChannelCloseFn", retType := "void",
     params := [{ cType := "void*", name := "userdata" }, { cType := "const OgmrOutChannelCloseInfo*", name := "info" }],
-    doc := "Required Adapter callback (MUST be non-NULL for ogmrAdapterBuilderBuild). Paired 1:1 with outChannelOpen under natural termination (DEPLETED/BY_WORLD) and cancellation (CANCELLED), skipped on ogmrExecutionRelease, and never called for OUT(NONE); info and its borrowed params/locus views are valid only during the call." }
+    doc := "OUT(concept) close callback (required when configuring the global OUT fallback or a specialized OUT(concept) OgmrOutHandler; MUST be NULL for OUT(NONE) OgmrOutHandler). Paired 1:1 with outChannelOpen under natural termination (DEPLETED/BY_WORLD) and cancellation (CANCELLED), skipped on ogmrExecutionRelease, and never called for OUT(NONE); info and its borrowed params/locus views are valid only during the call." }
 
 @[ogmr_spec_item abiCallbackTypedef 110]
 def cbOgmrMergeLociFn : CCallbackTypedefSpec :=
   { name := "OgmrMergeLociFn", retType := "OgmrBool",
     params := [{ cType := "void*", name := "userdata" }, { cType := "uint32_t", name := "entryCount" }, { cType := "const OgmrLocusMergeEntry*", name := "entries" }, { cType := "OgmrLocusSink", name := "sink" }],
-    doc := "Optional Adapter callback (NULL selects deterministic first-maximum-weight fallback). Merges entryCount >= 2 loci whose internal logical weights are positive by writing via ogmrLocusSinkWrite and returning OGMR_TRUE; returning OGMR_FALSE or omitting a successful write triggers the deterministic first-maximum-weight fallback computed over internal logical positive weights. Core may commonly rescale entries[i].weight to fit binary64 so extremely small relative weights can project to 0.0; custom mergeLoci callbacks must tolerate 0.0 weight entries. Entries, nested locus views, and sink are valid only during the call." }
+    doc := "Optional Adapter callback (NULL selects deterministic first-maximum-weight fallback; may also be registered per non-zero locusTag via ogmrAdapterBuilderSetMergeLociForLocus). Merges entryCount >= 2 loci whose internal logical weights are positive by writing via ogmrLocusSinkWrite and returning OGMR_TRUE; returning OGMR_FALSE or omitting a successful write triggers the deterministic first-maximum-weight fallback computed over internal logical positive weights. Core may commonly rescale entries[i].weight to fit binary64 so extremely small relative weights can project to 0.0; custom mergeLoci callbacks must tolerate 0.0 weight entries. Entries, nested locus views, and sink are valid only during the call." }
 
 @[ogmr_spec_item abiCallbackTypedef 120]
 def cbOgmrDiagnosticFn : CCallbackTypedefSpec :=
   { name := "OgmrDiagnosticFn", retType := "void",
     params := [{ cType := "void*", name := "userdata" }, { cType := "const OgmrDiagnostic*", name := "diagnostic" }],
-    doc := "Optional Adapter callback (NULL disables runtime diagnostics). Receives read-only clamping and activation-limit notifications during stepping; diagnostic is borrowed only for the duration of the call." }
+    doc := "Optional Adapter callback (NULL disables runtime diagnostics). Receives read-only clamping, activation-limit, and unhandled-locus notifications during stepping; diagnostic is borrowed only for the duration of the call." }
 
 @[ogmr_spec_item abiCallbackTypedef 125]
 def cbOgmrCancelResidualFn : CCallbackTypedefSpec :=
   { name := "OgmrCancelResidualFn", retType := "void",
     params := [{ cType := "void*", name := "userdata" }, { cType := "const OgmrCancelResidualInfo*", name := "info" }],
     doc := "Optional Adapter callback (NULL suppresses residual notifications only; open-channel close callbacks still run during ogmrExecutionCancel). Receives topology-agnostic positive held residuals drained during ogmrExecutionCancel; info and its borrowed locus view are valid only during the call." }
+
+@[ogmr_spec_item abiCallbackTypedef 127]
+def cbOgmrClassifyLocusFn : CCallbackTypedefSpec :=
+  { name := "OgmrClassifyLocusFn", retType := "uint32_t",
+    params := [{ cType := "void*", name := "userdata" }, { cType := "OgmrBytesView", name := "locus" }],
+    doc := "Optional stateless locus classifier callback (NULL disables locus classification and treats every locus as tag 0). Invoked with the live per-call ogmrExecutionStep or ogmrExecutionCancel userdata under the Execution non-reentrancy guard to map a 16-byte aligned locus view to a uint32_t locusTag (0 = wildcard/unclassified; non-zero selects locus-specialized handlers and mergeLociForLocus overrides); locus is borrowed only for the duration of the call." }
 
 @[ogmr_spec_item abiCallbackTypedef 130]
 def cbOgmrStringSinkFn : CCallbackTypedefSpec :=
@@ -2298,7 +2455,7 @@ cleanup:
 }
 ```"
 
-/-! ## 8. Kernel-Checked Lean <-> C11 Enum Bijections, Tier-2 Lockstep & All-31 Struct Layouts -/
+/-! ## 8. Kernel-Checked Lean <-> C11 Enum Bijections, Tier-2 Lockstep & All-33 Struct Layouts -/
 
 def apiStatusToC : ApiStatus → String × Nat
   | .ok               => ("OGMR_STATUS_OK", 0)
@@ -2359,11 +2516,29 @@ def validationErrorCodeToC : ValidationErrorCode → String × Nat
   | .invalidParamCount     => ("OGMR_VALIDATION_ERROR_INVALID_PARAM_COUNT", 8)
   | .invalidExitKind       => ("OGMR_VALIDATION_ERROR_INVALID_EXIT_KIND", 9)
   | .unresolvedConcept     => ("OGMR_VALIDATION_ERROR_UNRESOLVED_CONCEPT", 10)
+  | .unhandledInMeasure    => ("OGMR_VALIDATION_ERROR_UNHANDLED_IN_MEASURE", 11)
+  | .unhandledOutConcept   => ("OGMR_VALIDATION_ERROR_UNHANDLED_OUT_CONCEPT", 12)
+  | .unhandledOutNone      => ("OGMR_VALIDATION_ERROR_UNHANDLED_OUT_NONE", 13)
 
-/-- Kernel-checked total bijection between ALL 9 Lean semantic types and ALL 9 C11 `*_FORCE32`
+def adapterStrictFlagValueToC : AdapterStrictFlagValue → String × Nat
+  | .none            => ("OGMR_ADAPTER_STRICT_NONE", 0)
+  | .in_             => ("OGMR_ADAPTER_STRICT_IN", 1)
+  | .outConcept      => ("OGMR_ADAPTER_STRICT_OUT_CONCEPT", 2)
+  | .outConceptExact => ("OGMR_ADAPTER_STRICT_OUT_CONCEPT_EXACT", 4)
+  | .outNone         => ("OGMR_ADAPTER_STRICT_OUT_NONE", 8)
+  | .locusTotal      => ("OGMR_ADAPTER_STRICT_LOCUS_TOTAL", 16)
+  | .default_        => ("OGMR_ADAPTER_STRICT_DEFAULT", 3)
+  | .all             => ("OGMR_ADAPTER_STRICT_ALL", 31)
+
+def unhandledLocusPolicyToC : UnhandledLocusPolicy → String × Nat
+  | .rest    => ("OGMR_UNHANDLED_LOCUS_POLICY_REST", 0)
+  | .outNone => ("OGMR_UNHANDLED_LOCUS_POLICY_OUT_NONE", 1)
+
+/-- Kernel-checked total bijection between ALL 11 Lean semantic types and ALL 11 C11 `*_FORCE32`
     enumerations (including the explicit `RunStatus` <-> `OgmrExecutionState` 0/1 mapping,
-    `Option JsonErrorCode` <-> `OgmrJsonErrorCode`, and
-    `ValidationErrorCode` <-> `OgmrValidationErrorCode`). -/
+    `Option JsonErrorCode` <-> `OgmrJsonErrorCode`, `ValidationErrorCode` <-> `OgmrValidationErrorCode`,
+    `AdapterStrictFlagValue` <-> `OgmrAdapterStrictFlags`, and
+    `UnhandledLocusPolicy` <-> `OgmrUnhandledLocusPolicy`). -/
 theorem abi_all_enums_bijective_with_lean :
     (∀ s1 s2 : ApiStatus, apiStatusToC s1 = apiStatusToC s2 → s1 = s2) ∧
     (∀ e1 e2 : Option ExitKind, exitKindToC e1 = exitKindToC e2 → e1 = e2) ∧
@@ -2374,6 +2549,8 @@ theorem abi_all_enums_bijective_with_lean :
     (∀ g1 g2 : Option DiagnosticCode, diagCodeToC g1 = diagCodeToC g2 → g1 = g2) ∧
     (∀ j1 j2 : Option JsonErrorCode, jsonErrorCodeToC j1 = jsonErrorCodeToC j2 → j1 = j2) ∧
     (∀ v1 v2 : ValidationErrorCode, validationErrorCodeToC v1 = validationErrorCodeToC v2 → v1 = v2) ∧
+    (∀ a1 a2 : AdapterStrictFlagValue, adapterStrictFlagValueToC a1 = adapterStrictFlagValueToC a2 → a1 = a2) ∧
+    (∀ p1 p2 : UnhandledLocusPolicy, unhandledLocusPolicyToC p1 = unhandledLocusPolicyToC p2 → p1 = p2) ∧
     enumOgmrStatus.itemsWithoutForce32 =
       [.ok, .invalidArgument, .invalidState, .validationFailed, .alreadyExists, .reentrantCall, .notFound, .outOfMemory].map apiStatusToC ∧
     enumOgmrExitKind.itemsWithoutForce32 =
@@ -2387,14 +2564,19 @@ theorem abi_all_enums_bijective_with_lean :
     enumOgmrCloseReason.itemsWithoutForce32 =
       [.depleted, .byWorld, .cancelled].map closeReasonToC ∧
     enumOgmrDiagnosticCode.itemsWithoutForce32 =
-      [none, some .bandwidthClamped, some .suppliedClamped, some .consumedClamped, some .matchGainClamped, some .activationLimitHit].map diagCodeToC ∧
+      [none, some .bandwidthClamped, some .suppliedClamped, some .consumedClamped, some .matchGainClamped, some .activationLimitHit, some .unhandledLocus].map diagCodeToC ∧
     enumOgmrJsonErrorCode.itemsWithoutForce32 =
       [none, some .«syntax», some .schemaType, some .missingField, some .unknownField, some .unresolvedRef, some .duplicateName, some .valueOutOfRange, some .validationFailed].map jsonErrorCodeToC ∧
     enumOgmrValidationErrorCode.itemsWithoutForce32 =
-      [.none, .arbitrageCycle, .emptyGraph, .exitWeightOverflow, .zeroLatencyCycle, .unreachableConversion, .unallowedMeasure, .unresolvedMeasure, .invalidParamCount, .invalidExitKind, .unresolvedConcept].map validationErrorCodeToC := by
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+      [.none, .arbitrageCycle, .emptyGraph, .exitWeightOverflow, .zeroLatencyCycle, .unreachableConversion, .unallowedMeasure, .unresolvedMeasure, .invalidParamCount, .invalidExitKind, .unresolvedConcept, .unhandledInMeasure, .unhandledOutConcept, .unhandledOutNone].map validationErrorCodeToC ∧
+    enumOgmrAdapterStrictFlags.itemsWithoutForce32 =
+      [.none, .in_, .outConcept, .outConceptExact, .outNone, .locusTotal, .default_, .all].map adapterStrictFlagValueToC ∧
+    enumOgmrUnhandledLocusPolicy.itemsWithoutForce32 =
+      [.rest, .outNone].map unhandledLocusPolicyToC := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
           by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel,
-          by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩
+          by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel,
+          by decide +kernel, by decide +kernel, by decide +kernel⟩
   · intro a b h; cases a <;> cases b <;> first | rfl | (simp [apiStatusToC] at h)
   · intro a b h; cases a with
     | none => cases b with | none => rfl | some b => cases b <;> simp [exitKindToC] at h
@@ -2410,6 +2592,8 @@ theorem abi_all_enums_bijective_with_lean :
     | none => cases b with | none => rfl | some b => cases b <;> simp [jsonErrorCodeToC] at h
     | some a => cases b with | none => cases a <;> simp [jsonErrorCodeToC] at h | some b => cases a <;> cases b <;> first | rfl | simp [jsonErrorCodeToC] at h
   · intro a b h; cases a <;> cases b <;> first | rfl | (simp [validationErrorCodeToC] at h)
+  · intro a b h; cases a <;> cases b <;> first | rfl | (simp [adapterStrictFlagValueToC] at h)
+  · intro a b h; cases a <;> cases b <;> first | rfl | (simp [unhandledLocusPolicyToC] at h)
 
 /-- Mechanical lockstep between Tier-2 `OGMR.Interface.Spec` and Tier-3 C11 `AbiSpec`:
     1. `scopedActionToCFunc` is injective on `ScopedAction` and maps every action to its exact
@@ -2436,7 +2620,7 @@ theorem abi_tables_lockstep_with_interface_spec :
   refine ⟨?_, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩
   intro a1 a2 h; cases a1 <;> cases a2 <;> first | rfl | (simp [scopedActionToCFunc] at h)
 
-/-- Kernel-checked 64-bit `sizeof`, `alignof`, and `paddingBytes` verification for ALL 31 structs! -/
+/-- Kernel-checked 64-bit `sizeof`, `alignof`, and `paddingBytes` verification for ALL 33 structs! -/
 theorem abi_all_struct_layouts_verified :
     (structBytesView.sizeOf = 16 ∧ structBytesView.alignOf = 8 ∧ structBytesView.paddingBytes = 0) ∧
     (structStringView.sizeOf = 16 ∧ structStringView.alignOf = 8 ∧ structStringView.paddingBytes = 0) ∧
@@ -2468,14 +2652,16 @@ theorem abi_all_struct_layouts_verified :
     (structLocusMergeEntry.sizeOf = 24 ∧ structLocusMergeEntry.alignOf = 8 ∧ structLocusMergeEntry.paddingBytes = 0) ∧
     (structDiagnostic.sizeOf = 40 ∧ structDiagnostic.alignOf = 8 ∧ structDiagnostic.paddingBytes = 4) ∧
     (structValidationError.sizeOf = 40 ∧ structValidationError.alignOf = 8 ∧ structValidationError.paddingBytes = 4) ∧
-    (structCancelResidualInfo.sizeOf = 40 ∧ structCancelResidualInfo.alignOf = 8 ∧ structCancelResidualInfo.paddingBytes = 4) := by
+    (structCancelResidualInfo.sizeOf = 40 ∧ structCancelResidualInfo.alignOf = 8 ∧ structCancelResidualInfo.paddingBytes = 4) ∧
+    (structInHandler.sizeOf = 24 ∧ structInHandler.alignOf = 8 ∧ structInHandler.paddingBytes = 0) ∧
+    (structOutHandler.sizeOf = 32 ∧ structOutHandler.alignOf = 8 ∧ structOutHandler.paddingBytes = 0) := by
   refine ⟨by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel,
           by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel,
           by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel,
           by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel,
           by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel,
           by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel,
-          by decide +kernel⟩
+          by decide +kernel, by decide +kernel, by decide +kernel⟩
 
 /-! ## 9. Attribute-Reflected C11 Public Header (`ogmr.h`) & `_Static_assert` ABI Verifier Emitters -/
 

@@ -650,7 +650,7 @@ private theorem pending_isEmpty_scale {nM nCV : Nat} {Locus : Type} (lam : Rat)
        identical;
     7. `onDiagnostic` leaves `world` invariant under `λ`-rescaling of measure-valued diagnostic
        fields `(reported, clamped)` on `bandwidthClamped` / `suppliedClamped` / `consumedClamped`,
-       and is identical on dimensionless diagnostics (`activationLimitHit`, `matchGainClamped`). -/
+       and is identical on dimensionless diagnostics (`activationLimitHit`, `matchGainClamped`, `unhandledLocus`). -/
 structure AdapterScalePair {nM nC : Nat} {W Locus : Type}
     (adp1 adp2 : Adapter nM nC W Locus) (lam : Rat) : Prop where
   mergeLoci : ∀ (w : W) (xs : List (Locus × Rat)),
@@ -693,7 +693,7 @@ structure AdapterScalePair {nM nC : Nat} {W Locus : Type}
     ((d.code = .bandwidthClamped ∨ d.code = .suppliedClamped ∨ d.code = .consumedClamped) →
       adp2.onDiagnostic w { d with reported := lam * d.reported, clamped := lam * d.clamped } =
         adp1.onDiagnostic w d) ∧
-    ((d.code = .activationLimitHit ∨ d.code = .matchGainClamped) →
+    ((d.code = .activationLimitHit ∨ d.code = .matchGainClamped ∨ d.code = .unhandledLocus) →
       adp2.onDiagnostic w d = adp1.onDiagnostic w d)
   cancelResidual : ∀ (w : W) (info : CancelResidualInfo nM Locus),
     adp2.cancelResidual w { info with amount := lam * info.amount } =
@@ -726,7 +726,7 @@ def scaleAdapter {nM nC : Nat} {W Locus : Type} (lam : Rat) (adp : Adapter nM nC
     match d.code with
     | .bandwidthClamped | .suppliedClamped | .consumedClamped =>
       adp.onDiagnostic w { d with reported := lam⁻¹ * d.reported, clamped := lam⁻¹ * d.clamped }
-    | .activationLimitHit | .matchGainClamped =>
+    | .activationLimitHit | .matchGainClamped | .unhandledLocus =>
       adp.onDiagnostic w d
   cancelResidual w info :=
     adp.cancelResidual w { info with amount := lam⁻¹ * info.amount }
@@ -770,7 +770,7 @@ theorem scaleAdapter_pair {nM nC : Nat} {W Locus : Type}
         rcases hc with rfl | rfl | rfl <;> simp only [hinv]
       · intro hc
         dsimp only [scaleAdapter] at hc ⊢
-        rcases hc with rfl | rfl <;> rfl
+        rcases hc with rfl | rfl | rfl <;> rfl
   · intro w info
     dsimp only [scaleAdapter]
     rw [hinv]
@@ -1450,7 +1450,7 @@ private theorem vrCallOutStep_scale {nM nC : Nat} {W Locus : Type}
     · rfl
   rw [hw1b]
   split
-  · exact (hdim.onDiagnostic _ _).2 (Or.inr rfl)
+  · exact (hdim.onDiagnostic _ _).2 (Or.inr (Or.inl rfl))
   · rfl
 
 /-! ## 5. Full Primitive-by-Primitive Scaling Equivalence Over `VerifiedRun` -/

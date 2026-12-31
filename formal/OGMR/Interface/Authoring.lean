@@ -879,8 +879,9 @@ theorem lexiconBuilder_import_and_build_sound :
 
 /-! ## 1B. Structured Validation Errors & Binary64 1-ULP Downward Weight Projection -/
 
-/-- Structured static validation error codes reported by authoring builders (`LexiconBuilder`
-    and `GraphBuilder`). Maps 1:1 to `OgmrValidationErrorCode` in Tier 3. -/
+/-- Structured static validation error codes reported by authoring builders (`LexiconBuilder`,
+    `GraphBuilder`) and adapter-graph pre-flight validation (`Adapter.ValidateGraph`). Maps 1:1
+    to `OgmrValidationErrorCode` in Tier 3. -/
 inductive ValidationErrorCode where
   | none
   | arbitrageCycle
@@ -893,6 +894,9 @@ inductive ValidationErrorCode where
   | invalidParamCount
   | invalidExitKind
   | unresolvedConcept
+  | unhandledInMeasure
+  | unhandledOutConcept
+  | unhandledOutNone
   deriving DecidableEq, Repr
 
 /-- Zero-allocation POD descriptor for the most recent static validation failure on an authoring

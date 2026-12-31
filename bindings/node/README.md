@@ -1,6 +1,6 @@
 # @ogmr/node
 
-Zero-runtime-dependency Node-API v8 binding for OGMR with compiled ESM output, TypeScript declarations, and deterministic platform staging under `prebuilds/<platform-tag>/`.
+Zero-runtime-dependency Node-API v8 binding for OGMR 1.0.0 with compiled ESM output, TypeScript declarations, and deterministic platform staging under `prebuilds/<platform-tag>/`.
 
 - **Node.js**: `>= 24` (ABI-stable Node-API v8)
 - **Module format**: ESM (`dist/index.js`) with TypeScript declarations (`dist/index.d.ts`)
@@ -52,6 +52,18 @@ while (exec.getState() === ExecutionState.ACTIVE) {
   exec.step(1.0);
 }
 ```
+
+## Adapter Specialization and Static Pre-Flight Validation
+
+In addition to global fallback callbacks, `AdapterBuilder<W>` supports specialized dispatch keyed by `(locusTag, measureId, conceptId)`, configurable fallback strictness, locus classification, per-locus merge overrides, and read-only pre-flight graph validation:
+
+- **`setStrictFlags(flags)`**: 5-bit `AdapterStrictFlags` mask (`NONE`, `IN`, `OUT_CONCEPT`, `OUT_CONCEPT_EXACT`, `OUT_NONE`, `LOCUS_TOTAL`, plus `DEFAULT = IN | OUT_CONCEPT` and `ALL = 31`).
+- **`setUnhandledLocusPolicy(policy)`**: `UnhandledLocusPolicy.REST` (default; emit `DiagnosticCode.UNHANDLED_LOCUS` and route to `REST`) or `UnhandledLocusPolicy.OUT_NONE` (emit `DiagnosticCode.UNHANDLED_LOCUS` and dissipate directly to `OUT(NONE)`).
+- **`setClassifyLocus(fn | null)`**: stateless `(world, locus) => LocusTag` classifier returning a 32-bit unsigned tag (`0` = `LOCUS_TAG_ANY`). Channels classify `inLocus` once at open and pin their resolved handler for their full lifetime.
+- **`setInHandler(locusTag, measureId, handler | null)`**: registers `{ open?, step, close? }` for `measureId != 0`. Precedence: `(L, m)` > `(0, m)` > global `IN` (when `IN` strict bit is unset).
+- **`setOutHandler(locusTag, measureId, conceptId, handler | null)`**: unified handler registration for both `OUT(concept)` (`conceptId != 0`, requires all four of `open`, `pulse`, `stream`, `close`) and `OUT(NONE)` (`conceptId === 0`, requires `pulse` and `stream` with `open`/`close` omitted or `null`; `(L !== 0, 0, 0)` is rejected).
+- **`setMergeLociForLocus(locusTag, fn | null)`**: registers a per-locus `mergeLoci` override for `locusTag !== 0`, invoked when `classifyLocus` is set and all merge entries classify to the same non-zero tag.
+- **`adapter.validateGraph(graph)`**: pure read-only pre-flight check running the same static coverage check as `new Execution(graph, adapter)`. Returns `null` when covered, returns a structured `ValidationError` (`EMPTY_GRAPH`, `UNHANDLED_IN_MEASURE`, `UNHANDLED_OUT_CONCEPT`, or `UNHANDLED_OUT_NONE`) on static failure, and throws `OgmrError` (`Status.INVALID_ARGUMENT`) on cross-`Context` or released handles.
 
 ## Building and Staging from Source
 

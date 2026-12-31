@@ -782,6 +782,7 @@ regardless of the Adapter's reply.
 | `OUT(concept)` `outChannelPulse` / `outChannelStream` consumed amount | `NaN`, $\pm\infty$, $< 0$, or $> \text{budget}$ | Non-finite or $< 0 \to 0$; $> \text{budget} \to \text{budget}$ | `CONSUMED_CLAMPED` |
 | Gains appended during one output callback (`outChannelPulse` / `outChannelStream`) | Negative raw gain or $\sum g_k > 1$ within one output settlement | Clamp negative raw gains to `0`; proportionally normalize positive gains summing to $> 1$ within that settlement, preserving pairwise ratios | `MATCH_GAIN_CLAMPED` |
 | Synchronous cascade and wave activations | Reaches `maxActivationsPerStep` with wave work remaining | Remaining ready tokens and LIF nodes preserved for the next step | `ACTIVATION_LIMIT_HIT` |
+| Channel open or `OUT(NONE)` dispatch under locus-specialized `Adapter` | Classified `(LocusTag, MeasureId[, ConceptId])` matches no registered handler at runtime | On `OUT(concept)`, skips `open`/`close` and routes arriving measure to `REST` (preserving `FlowKind`) or directly to `OUT(NONE)` per `UnhandledLocusPolicy`; on `IN`, skips callbacks with `0` supply; on `OUT(NONE)`, records directly in `dissipated` ledger (`reported = LocusTag`, `clamped = 0`) | `UNHANDLED_LOCUS` |
 
 ---
 

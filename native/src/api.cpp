@@ -8,6 +8,7 @@
 #include "runtime.hpp"
 
 #include <cmath>
+#include <cstdint>
 #include <new>
 #include <string_view>
 
@@ -571,7 +572,7 @@ OGMR_API OgmrStatus OGMR_CALL ogmrGraphDumpJson(
 }
 
 /* ========================================================================= */
-/* 4. Stateless Adapter Building & Lifecycle (16)                            */
+/* 4. Stateless Adapter Building & Lifecycle (23)                            */
 /* ========================================================================= */
 
 OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderCreate(
@@ -584,7 +585,7 @@ OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetInChannelOpen(
     OgmrAdapterBuilder  builder,
     OgmrInChannelOpenFn fn) {
     return runBuilderOp(builder, [&]() -> OgmrStatus {
-        builder->inChannelOpen = fn;
+        builder->dispatch.globalIn.open = fn;
         return OGMR_STATUS_OK;
     });
 }
@@ -593,7 +594,7 @@ OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetInChannelStep(
     OgmrAdapterBuilder  builder,
     OgmrInChannelStepFn fn) {
     return runBuilderOp(builder, [&]() -> OgmrStatus {
-        builder->inChannelStep = fn;
+        builder->dispatch.globalIn.step = fn;
         return OGMR_STATUS_OK;
     });
 }
@@ -602,7 +603,7 @@ OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetInChannelClose(
     OgmrAdapterBuilder   builder,
     OgmrInChannelCloseFn fn) {
     return runBuilderOp(builder, [&]() -> OgmrStatus {
-        builder->inChannelClose = fn;
+        builder->dispatch.globalIn.close = fn;
         return OGMR_STATUS_OK;
     });
 }
@@ -611,7 +612,7 @@ OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetOutChannelOpen(
     OgmrAdapterBuilder   builder,
     OgmrOutChannelOpenFn fn) {
     return runBuilderOp(builder, [&]() -> OgmrStatus {
-        builder->outChannelOpen = fn;
+        builder->dispatch.globalOut.open = fn;
         return OGMR_STATUS_OK;
     });
 }
@@ -620,7 +621,7 @@ OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetOutChannelPulse(
     OgmrAdapterBuilder    builder,
     OgmrOutChannelPulseFn fn) {
     return runBuilderOp(builder, [&]() -> OgmrStatus {
-        builder->outChannelPulse = fn;
+        builder->dispatch.globalOut.pulse = fn;
         return OGMR_STATUS_OK;
     });
 }
@@ -629,7 +630,7 @@ OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetOutChannelStream(
     OgmrAdapterBuilder     builder,
     OgmrOutChannelStreamFn fn) {
     return runBuilderOp(builder, [&]() -> OgmrStatus {
-        builder->outChannelStream = fn;
+        builder->dispatch.globalOut.stream = fn;
         return OGMR_STATUS_OK;
     });
 }
@@ -638,7 +639,7 @@ OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetOutChannelClose(
     OgmrAdapterBuilder    builder,
     OgmrOutChannelCloseFn fn) {
     return runBuilderOp(builder, [&]() -> OgmrStatus {
-        builder->outChannelClose = fn;
+        builder->dispatch.globalOut.close = fn;
         return OGMR_STATUS_OK;
     });
 }
@@ -647,7 +648,7 @@ OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetMergeLoci(
     OgmrAdapterBuilder builder,
     OgmrMergeLociFn    fn) {
     return runBuilderOp(builder, [&]() -> OgmrStatus {
-        builder->mergeLoci = fn;
+        builder->dispatch.mergeLoci = fn;
         return OGMR_STATUS_OK;
     });
 }
@@ -656,7 +657,7 @@ OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetDiagnostic(
     OgmrAdapterBuilder builder,
     OgmrDiagnosticFn   fn) {
     return runBuilderOp(builder, [&]() -> OgmrStatus {
-        builder->onDiagnostic = fn;
+        builder->dispatch.onDiagnostic = fn;
         return OGMR_STATUS_OK;
     });
 }
@@ -665,7 +666,69 @@ OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetCancelResidual(
     OgmrAdapterBuilder   builder,
     OgmrCancelResidualFn fn) {
     return runBuilderOp(builder, [&]() -> OgmrStatus {
-        builder->cancelResidual = fn;
+        builder->dispatch.cancelResidual = fn;
+        return OGMR_STATUS_OK;
+    });
+}
+
+OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetStrictFlags(
+    OgmrAdapterBuilder builder, uint32_t strictFlags) {
+    return runBuilderOp(builder, [&]() -> OgmrStatus {
+        if (strictFlags > OGMR_ADAPTER_STRICT_ALL) return OGMR_STATUS_INVALID_ARGUMENT;
+        builder->dispatch.strictFlags = strictFlags;
+        return OGMR_STATUS_OK;
+    });
+}
+
+OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetUnhandledLocusPolicy(
+    OgmrAdapterBuilder builder, OgmrUnhandledLocusPolicy policy) {
+    return runBuilderOp(builder, [&]() -> OgmrStatus {
+        const auto raw = loadRawEnumU32(&policy);
+        if (raw != OGMR_UNHANDLED_LOCUS_POLICY_REST && raw != OGMR_UNHANDLED_LOCUS_POLICY_OUT_NONE) {
+            return OGMR_STATUS_INVALID_ARGUMENT;
+        }
+        builder->dispatch.policy = static_cast<OgmrUnhandledLocusPolicy>(raw);
+        return OGMR_STATUS_OK;
+    });
+}
+
+OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetClassifyLocus(
+    OgmrAdapterBuilder builder, OgmrClassifyLocusFn fn) {
+    return runBuilderOp(builder, [&]() -> OgmrStatus {
+        builder->dispatch.classifyLocus = fn;
+        return OGMR_STATUS_OK;
+    });
+}
+
+OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetInHandler(
+    OgmrAdapterBuilder builder, uint32_t locusTag, OgmrMeasureId measureId, const OgmrInHandler* handler) {
+    return runBuilderOp(builder, [&]() -> OgmrStatus {
+        if (!measureId || (handler && !handler->step)) return OGMR_STATUS_INVALID_ARGUMENT;
+        builder->dispatch.in.set({measureId, 0, locusTag}, handler);
+        return OGMR_STATUS_OK;
+    });
+}
+
+OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetOutHandler(
+    OgmrAdapterBuilder builder, uint32_t locusTag, OgmrMeasureId measureId,
+    OgmrConceptId conceptId, const OgmrOutHandler* handler) {
+    return runBuilderOp(builder, [&]() -> OgmrStatus {
+        if (!conceptId && !measureId && locusTag) return OGMR_STATUS_INVALID_ARGUMENT;
+        if (handler && (!handler->pulse || !handler->stream ||
+                        (handler->open != nullptr) != (conceptId != 0) ||
+                        (handler->close != nullptr) != (conceptId != 0))) {
+            return OGMR_STATUS_INVALID_ARGUMENT;
+        }
+        builder->dispatch.out.set({measureId, conceptId, locusTag}, handler);
+        return OGMR_STATUS_OK;
+    });
+}
+
+OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetMergeLociForLocus(
+    OgmrAdapterBuilder builder, uint32_t locusTag, OgmrMergeLociFn fn) {
+    return runBuilderOp(builder, [&]() -> OgmrStatus {
+        if (!locusTag) return OGMR_STATUS_INVALID_ARGUMENT;
+        builder->dispatch.merges.set({0, 0, locusTag}, fn ? &fn : nullptr);
         return OGMR_STATUS_OK;
     });
 }
@@ -692,6 +755,15 @@ OGMR_API void OGMR_CALL ogmrAdapterAddRef(OgmrAdapter adapter) {
     if (adapter) {
         adapter->addRef();
     }
+}
+
+OGMR_API OgmrStatus OGMR_CALL ogmrAdapterValidateGraph(
+    OgmrAdapter adapter, OgmrGraph graph, OgmrValidationError* outError) {
+    if (outError) *outError = OgmrValidationError{};
+    if (!adapter || !graph || adapter->context.get() != graph->lexicon->context.get()) {
+        return OGMR_STATUS_INVALID_ARGUMENT;
+    }
+    return adapter->dispatch.validate(*graph, outError);
 }
 
 OGMR_API void OGMR_CALL ogmrAdapterRelease(OgmrAdapter adapter) {
@@ -776,9 +848,6 @@ OGMR_API OgmrStatus OGMR_CALL ogmrExecutionCreate(
     OgmrExecution*           outExecution) {
     if (outExecution) *outExecution = nullptr;
     if (!graph || !adapter || !outExecution) return OGMR_STATUS_INVALID_ARGUMENT;
-    if (graph->lexicon->context.get() != adapter->context.get()) {
-        return OGMR_STATUS_INVALID_ARGUMENT;
-    }
 
     OgmrStepMode validatedStepMode = OGMR_STEP_MODE_FIXED;
     if (desc) {
@@ -789,9 +858,8 @@ OGMR_API OgmrStatus OGMR_CALL ogmrExecutionCreate(
         validatedStepMode = static_cast<OgmrStepMode>(rawMode);
     }
 
-    if (!graph->isExecutable()) {
-        return OGMR_STATUS_VALIDATION_FAILED;
-    }
+    const OgmrStatus coverage = ogmrAdapterValidateGraph(adapter, graph, nullptr);
+    if (coverage != OGMR_STATUS_OK) return coverage;
 
     return runSafe([&]() -> OgmrStatus {
         IntrusivePtr<OgmrGraphImpl> gHold(graph, /*addRef=*/true);

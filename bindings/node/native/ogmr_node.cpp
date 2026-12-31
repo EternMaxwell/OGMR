@@ -11,6 +11,7 @@
 #include <memory>
 #include <new>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -82,6 +83,9 @@ const char* validationErrorName(uint32_t code) noexcept {
         case 8u: return "INVALID_PARAM_COUNT";
         case 9u: return "INVALID_EXIT_KIND";
         case OGMR_VALIDATION_ERROR_UNRESOLVED_CONCEPT: return "UNRESOLVED_CONCEPT";
+        case OGMR_VALIDATION_ERROR_UNHANDLED_IN_MEASURE: return "UNHANDLED_IN_MEASURE";
+        case OGMR_VALIDATION_ERROR_UNHANDLED_OUT_CONCEPT: return "UNHANDLED_OUT_CONCEPT";
+        case OGMR_VALIDATION_ERROR_UNHANDLED_OUT_NONE: return "UNHANDLED_OUT_NONE";
         default: return "UNKNOWN";
     }
 }
@@ -416,20 +420,125 @@ struct ScopedHandleVector {
     ScopedHandleVector& operator=(const ScopedHandleVector&) = delete;
 };
 
+struct JsHandlerKey {
+    OgmrMeasureId measureId = 0u;
+    OgmrConceptId conceptId = 0u;
+    uint32_t locusTag = 0u;
+
+    bool operator==(const JsHandlerKey&) const noexcept = default;
+};
+
+struct JsHandlerKeyHash {
+    size_t operator()(const JsHandlerKey& k) const noexcept {
+        uint64_t h = static_cast<uint64_t>(k.measureId) * 0x9E3779B97F4A7C15ull;
+        h ^= static_cast<uint64_t>(k.conceptId) * 0xBF58476D1CE4E5B9ull + (h << 6) + (h >> 2);
+        h ^= static_cast<uint64_t>(k.locusTag) * 0x94D049BB133111EBull + (h << 6) + (h >> 2);
+        return static_cast<size_t>(h);
+    }
+};
+
+struct JsInHandlerRefs {
+    napi_ref openRef = nullptr;
+    napi_ref stepRef = nullptr;
+    napi_ref closeRef = nullptr;
+
+    void deleteAll(napi_env env) noexcept {
+        auto del = [env](napi_ref& r) noexcept {
+            if (r) {
+                napi_delete_reference(env, r);
+                r = nullptr;
+            }
+        };
+        del(openRef);
+        del(stepRef);
+        del(closeRef);
+    }
+};
+
+struct JsOutHandlerRefs {
+    napi_ref openRef = nullptr;
+    napi_ref pulseRef = nullptr;
+    napi_ref streamRef = nullptr;
+    napi_ref closeRef = nullptr;
+
+    void deleteAll(napi_env env) noexcept {
+        auto del = [env](napi_ref& r) noexcept {
+            if (r) {
+                napi_delete_reference(env, r);
+                r = nullptr;
+            }
+        };
+        del(openRef);
+        del(pulseRef);
+        del(streamRef);
+        del(closeRef);
+    }
+};
+
 struct JsAdapterCallbacks {
     uint32_t refCount = 1u;
     // Weak napi_ref handles (initial_refcount = 0): JS AdapterBuilder/Adapter/Execution
     // retain the JS callback functions inside V8's traceable heap to avoid uncollectable cycles.
-    napi_ref inChannelOpenRef = nullptr;
-    napi_ref inChannelStepRef = nullptr;
-    napi_ref inChannelCloseRef = nullptr;
-    napi_ref outChannelOpenRef = nullptr;
-    napi_ref outChannelPulseRef = nullptr;
-    napi_ref outChannelStreamRef = nullptr;
-    napi_ref outChannelCloseRef = nullptr;
+    // Once built, the maps below are immutable so ExecutionBox pinned handler pointers remain valid.
+    JsInHandlerRefs globalIn{};
+    JsOutHandlerRefs globalOut{};
     napi_ref mergeRef = nullptr;
     napi_ref diagRef = nullptr;
     napi_ref cancelResidualRef = nullptr;
+    napi_ref classifyLocusRef = nullptr;
+    uint32_t strictFlags = OGMR_ADAPTER_STRICT_NONE;
+    std::unordered_map<JsHandlerKey, JsInHandlerRefs, JsHandlerKeyHash> inHandlers;
+    std::unordered_map<JsHandlerKey, JsOutHandlerRefs, JsHandlerKeyHash> outHandlers;
+    std::unordered_map<uint32_t, napi_ref> mergeLociForLocus;
+
+    const JsInHandlerRefs* resolveSpecIn(uint32_t tag, OgmrMeasureId m) const noexcept {
+        if (tag != 0u) {
+            auto it = inHandlers.find(JsHandlerKey{m, 0u, tag});
+            if (it != inHandlers.end()) return &it->second;
+        }
+        auto it = inHandlers.find(JsHandlerKey{m, 0u, 0u});
+        return (it != inHandlers.end()) ? &it->second : nullptr;
+    }
+
+    const JsOutHandlerRefs* resolveSpecOutConcept(
+        uint32_t tag, OgmrMeasureId m, OgmrConceptId c) const noexcept {
+        const bool allowWildcard = !(strictFlags & OGMR_ADAPTER_STRICT_OUT_CONCEPT_EXACT);
+        auto atTag = [&](uint32_t t) noexcept -> const JsOutHandlerRefs* {
+            auto it = outHandlers.find(JsHandlerKey{m, c, t});
+            if (it != outHandlers.end()) return &it->second;
+            if (allowWildcard) {
+                auto wit = outHandlers.find(JsHandlerKey{0u, c, t});
+                if (wit != outHandlers.end()) return &wit->second;
+            }
+            return nullptr;
+        };
+        if (tag != 0u) {
+            if (const auto* h = atTag(tag)) return h;
+        }
+        return atTag(0u);
+    }
+
+    const JsOutHandlerRefs* resolveSpecOutNone(uint32_t tag, OgmrMeasureId m) const noexcept {
+        if (tag != 0u) {
+            auto it = outHandlers.find(JsHandlerKey{m, 0u, tag});
+            if (it != outHandlers.end()) return &it->second;
+        }
+        {
+            auto it = outHandlers.find(JsHandlerKey{m, 0u, 0u});
+            if (it != outHandlers.end()) return &it->second;
+        }
+        if (strictFlags & OGMR_ADAPTER_STRICT_OUT_NONE) return nullptr;
+        {
+            auto it = outHandlers.find(JsHandlerKey{0u, 0u, 0u});
+            if (it != outHandlers.end()) return &it->second;
+        }
+        return nullptr;
+    }
+
+    napi_ref findMergeForLocus(uint32_t tag) const noexcept {
+        auto it = mergeLociForLocus.find(tag);
+        return (it != mergeLociForLocus.end()) ? it->second : nullptr;
+    }
 
     void addRef() noexcept { ++refCount; }
 
@@ -443,16 +552,24 @@ struct JsAdapterCallbacks {
                     r = nullptr;
                 }
             };
-            delRef(inChannelOpenRef);
-            delRef(inChannelStepRef);
-            delRef(inChannelCloseRef);
-            delRef(outChannelOpenRef);
-            delRef(outChannelPulseRef);
-            delRef(outChannelStreamRef);
-            delRef(outChannelCloseRef);
+            globalIn.deleteAll(env);
+            globalOut.deleteAll(env);
             delRef(mergeRef);
             delRef(diagRef);
             delRef(cancelResidualRef);
+            delRef(classifyLocusRef);
+            for (auto& kv : inHandlers) {
+                kv.second.deleteAll(env);
+            }
+            inHandlers.clear();
+            for (auto& kv : outHandlers) {
+                kv.second.deleteAll(env);
+            }
+            outHandlers.clear();
+            for (auto& kv : mergeLociForLocus) {
+                delRef(kv.second);
+            }
+            mergeLociForLocus.clear();
             delete this;
         }
     }
@@ -488,18 +605,18 @@ struct ScopedCallbacksPtr {
 struct AdapterBuilderBox {
     BoxHeader header{BoxKind::AdapterBuilder};
     OgmrAdapterBuilder ptr = nullptr;
-    napi_ref inChannelOpenRef = nullptr;
-    napi_ref inChannelStepRef = nullptr;
-    napi_ref inChannelCloseRef = nullptr;
-    napi_ref outChannelOpenRef = nullptr;
-    napi_ref outChannelPulseRef = nullptr;
-    napi_ref outChannelStreamRef = nullptr;
-    napi_ref outChannelCloseRef = nullptr;
+    JsInHandlerRefs globalIn{};
+    JsOutHandlerRefs globalOut{};
     napi_ref mergeRef = nullptr;
     napi_ref diagRef = nullptr;
     napi_ref cancelResidualRef = nullptr;
+    napi_ref classifyLocusRef = nullptr;
+    uint32_t strictFlags = OGMR_ADAPTER_STRICT_NONE;
+    std::unordered_map<JsHandlerKey, JsInHandlerRefs, JsHandlerKeyHash> inHandlers;
+    std::unordered_map<JsHandlerKey, JsOutHandlerRefs, JsHandlerKeyHash> outHandlers;
+    std::unordered_map<uint32_t, napi_ref> mergeLociForLocus;
 
-    explicit AdapterBuilderBox(OgmrAdapterBuilder h) noexcept : ptr(h) {}
+    explicit AdapterBuilderBox(OgmrAdapterBuilder h) : ptr(h) {}
 
     void clearRefs(napi_env env) noexcept {
         auto delRef = [env](napi_ref& r) noexcept {
@@ -508,16 +625,25 @@ struct AdapterBuilderBox {
                 r = nullptr;
             }
         };
-        delRef(inChannelOpenRef);
-        delRef(inChannelStepRef);
-        delRef(inChannelCloseRef);
-        delRef(outChannelOpenRef);
-        delRef(outChannelPulseRef);
-        delRef(outChannelStreamRef);
-        delRef(outChannelCloseRef);
+        globalIn.deleteAll(env);
+        globalOut.deleteAll(env);
         delRef(mergeRef);
         delRef(diagRef);
         delRef(cancelResidualRef);
+        delRef(classifyLocusRef);
+        strictFlags = OGMR_ADAPTER_STRICT_NONE;
+        for (auto& kv : inHandlers) {
+            kv.second.deleteAll(env);
+        }
+        inHandlers.clear();
+        for (auto& kv : outHandlers) {
+            kv.second.deleteAll(env);
+        }
+        outHandlers.clear();
+        for (auto& kv : mergeLociForLocus) {
+            delRef(kv.second);
+        }
+        mergeLociForLocus.clear();
     }
 
     void release(napi_env env) noexcept {
@@ -583,8 +709,8 @@ struct ExecutionBox {
     OgmrExecution ptr = nullptr;
     JsAdapterCallbacks* cbs = nullptr;
     uint32_t activeCallDepth = 0u;
-    std::unordered_set<uint64_t> jsOpenedInIds;
-    std::unordered_set<uint64_t> jsOpenedOutIds;
+    std::unordered_map<uint64_t, const JsInHandlerRefs*> pinnedInHandlers;
+    std::unordered_map<uint64_t, const JsOutHandlerRefs*> pinnedOutHandlers;
 
     ExecutionBox(OgmrExecution h, JsAdapterCallbacks* callbacks)
         : ptr(h), cbs(callbacks) {
@@ -601,8 +727,8 @@ struct ExecutionBox {
         OgmrExecution p = ptr;
         ptr = nullptr;
         ogmrExecutionRelease(p);
-        jsOpenedInIds.clear();
-        jsOpenedOutIds.clear();
+        pinnedInHandlers.clear();
+        pinnedOutHandlers.clear();
         if (cbs) {
             cbs->release(env);
             cbs = nullptr;
@@ -616,8 +742,8 @@ struct ExecutionBox {
             ptr = nullptr;
             ogmrExecutionRelease(p);
         }
-        jsOpenedInIds.clear();
-        jsOpenedOutIds.clear();
+        pinnedInHandlers.clear();
+        pinnedOutHandlers.clear();
         if (cbs) {
             cbs->release(env);
             cbs = nullptr;
@@ -1473,6 +1599,7 @@ struct ExecutionCallContext {
     napi_value world = nullptr;
     JsAdapterCallbacks* cbs = nullptr;
     ExecutionBox* box = nullptr;
+    uint32_t lastClassifiedTag = 0u;
     bool hasException = false;
     bool oom = false;
     napi_ref pendingException = nullptr;
@@ -1550,20 +1677,64 @@ struct ExecutionCallContext {
     }
 };
 
-void OGMR_CALL trampolineInChannelOpen(void* userdata, const OgmrInChannelOpenInfo* info,
-                                       OgmrChannelOpenContext context) {
+uint32_t OGMR_CALL trampolineClassifyLocus(void* userdata, OgmrBytesView locus) {
     auto* ctx = static_cast<ExecutionCallContext*>(userdata);
-    if (!ctx || !ctx->cbs || !ctx->box || !info) return;
+    if (!ctx) return 0u;
+    ctx->lastClassifiedTag = 0u;
+    if (ctx->hasException || !ctx->cbs || !ctx->cbs->classifyLocusRef) return 0u;
 
-    if (ctx->hasException) {
+    try {
+        HandleScopeGuard scope(ctx->env);
+        napi_env env = ctx->env;
+
+        napi_value fn = nullptr;
+        if (napi_get_reference_value(env, ctx->cbs->classifyLocusRef, &fn) != napi_ok || !fn) {
+            ctx->captureException();
+            return 0u;
+        }
+
+        napi_value vLocus = createUint8ArrayCopy(env, locus);
+        if (!vLocus) {
+            ctx->captureException();
+            return 0u;
+        }
+
+        napi_value argv[2]{ctx->world, vLocus};
+        napi_value result = nullptr;
+        if (napi_call_function(env, makeUndefined(env), fn, 2u, argv, &result) != napi_ok) {
+            ctx->captureException();
+            return 0u;
+        }
+
+        uint32_t tag = 0u;
+        if (!getU32(env, result, tag, "classifyLocus return value")) {
+            ctx->captureException();
+            return 0u;
+        }
+        ctx->lastClassifiedTag = tag;
+        return tag;
+    } catch (const std::bad_alloc&) {
+        ctx->recordOom();
+        return 0u;
+    } catch (...) {
+        ctx->captureException();
+        return 0u;
+    }
+}
+
+void dispatchJsInOpen(ExecutionCallContext* ctx, const OgmrInChannelOpenInfo* info,
+                      OgmrChannelOpenContext context, const JsInHandlerRefs* handler) {
+    if (!ctx || !ctx->box || !info) return;
+
+    if (ctx->hasException || !handler) {
         if (context != nullptr) (void)ogmrChannelOpenContextClose(context);
         return;
     }
 
-    // Pre-insert channelId BEFORE invoking JS inChannelOpen so no post-callback allocation can
-    // throw std::bad_alloc after JS has already opened the channel.
+    // Pre-insert (channelId -> pinned handler) BEFORE invoking JS open so no post-callback
+    // allocation can throw std::bad_alloc after JS has already opened the channel.
     try {
-        ctx->box->jsOpenedInIds.insert(info->channelId);
+        ctx->box->pinnedInHandlers[info->channelId] = handler;
     } catch (const std::bad_alloc&) {
         ctx->recordOom();
         if (context != nullptr) (void)ogmrChannelOpenContextClose(context);
@@ -1574,12 +1745,12 @@ void OGMR_CALL trampolineInChannelOpen(void* userdata, const OgmrInChannelOpenIn
         return;
     }
 
-    if (!ctx->cbs->inChannelOpenRef) {
+    if (!handler->openRef) {
         return;
     }
 
     auto rollbackInChannelOpen = [&]() noexcept {
-        ctx->box->jsOpenedInIds.erase(info->channelId);
+        ctx->box->pinnedInHandlers.erase(info->channelId);
         if (context != nullptr) (void)ogmrChannelOpenContextClose(context);
     };
 
@@ -1588,7 +1759,7 @@ void OGMR_CALL trampolineInChannelOpen(void* userdata, const OgmrInChannelOpenIn
         napi_env env = ctx->env;
 
         napi_value fn = nullptr;
-        if (napi_get_reference_value(env, ctx->cbs->inChannelOpenRef, &fn) != napi_ok || !fn) {
+        if (napi_get_reference_value(env, handler->openRef, &fn) != napi_ok || !fn) {
             ctx->captureException();
             rollbackInChannelOpen();
             return;
@@ -1642,17 +1813,36 @@ void OGMR_CALL trampolineInChannelOpen(void* userdata, const OgmrInChannelOpenIn
     }
 }
 
+void OGMR_CALL trampolineGlobalInOpen(void* userdata, const OgmrInChannelOpenInfo* info,
+                                      OgmrChannelOpenContext context) {
+    auto* ctx = static_cast<ExecutionCallContext*>(userdata);
+    if (!ctx || !ctx->cbs) return;
+    dispatchJsInOpen(ctx, info, context, &ctx->cbs->globalIn);
+}
+
+void OGMR_CALL trampolineSpecInOpen(void* userdata, const OgmrInChannelOpenInfo* info,
+                                    OgmrChannelOpenContext context) {
+    auto* ctx = static_cast<ExecutionCallContext*>(userdata);
+    if (!ctx || !ctx->cbs || !info) return;
+    const uint32_t tag = ctx->cbs->classifyLocusRef ? ctx->lastClassifiedTag : 0u;
+    dispatchJsInOpen(ctx, info, context, ctx->cbs->resolveSpecIn(tag, info->measureId));
+}
+
 void OGMR_CALL trampolineInChannelStep(void* userdata, const OgmrInChannelStepInfo* info,
                                        OgmrInChannelContext context) {
     auto* ctx = static_cast<ExecutionCallContext*>(userdata);
-    if (!ctx || ctx->hasException || !ctx->cbs || !ctx->cbs->inChannelStepRef || !info) return;
+    if (!ctx || ctx->hasException || !ctx->box || !info) return;
+
+    auto it = ctx->box->pinnedInHandlers.find(info->channelId);
+    if (it == ctx->box->pinnedInHandlers.end() || !it->second || !it->second->stepRef) return;
+    const napi_ref stepRef = it->second->stepRef;
 
     try {
         HandleScopeGuard scope(ctx->env);
         napi_env env = ctx->env;
 
         napi_value fn = nullptr;
-        if (napi_get_reference_value(env, ctx->cbs->inChannelStepRef, &fn) != napi_ok || !fn) {
+        if (napi_get_reference_value(env, stepRef, &fn) != napi_ok || !fn) {
             ctx->captureException();
             return;
         }
@@ -1701,19 +1891,22 @@ void OGMR_CALL trampolineInChannelStep(void* userdata, const OgmrInChannelStepIn
 
 void OGMR_CALL trampolineInChannelClose(void* userdata, const OgmrInChannelCloseInfo* info) {
     auto* ctx = static_cast<ExecutionCallContext*>(userdata);
-    if (!ctx || !ctx->cbs || !ctx->box || !info) return;
+    if (!ctx || !ctx->box || !info) return;
 
-    if (ctx->box->jsOpenedInIds.erase(info->channelId) == 0u) {
+    auto it = ctx->box->pinnedInHandlers.find(info->channelId);
+    if (it == ctx->box->pinnedInHandlers.end()) {
         return;
     }
-    if (!ctx->cbs->inChannelCloseRef) return;
+    const JsInHandlerRefs* handler = it->second;
+    ctx->box->pinnedInHandlers.erase(it);
+    if (!handler || !handler->closeRef) return;
 
     try {
         HandleScopeGuard scope(ctx->env);
         napi_env env = ctx->env;
 
         napi_value fn = nullptr;
-        if (napi_get_reference_value(env, ctx->cbs->inChannelCloseRef, &fn) != napi_ok || !fn) {
+        if (napi_get_reference_value(env, handler->closeRef, &fn) != napi_ok || !fn) {
             ctx->captureException();
             return;
         }
@@ -1750,25 +1943,19 @@ void OGMR_CALL trampolineInChannelClose(void* userdata, const OgmrInChannelClose
     }
 }
 
-void OGMR_CALL trampolineOutChannelOpen(void* userdata, const OgmrOutChannelOpenInfo* info,
-                                        OgmrChannelOpenContext context) {
-    auto* ctx = static_cast<ExecutionCallContext*>(userdata);
-    if (!ctx || !ctx->cbs || !ctx->box || !info) return;
+void dispatchJsOutOpen(ExecutionCallContext* ctx, const OgmrOutChannelOpenInfo* info,
+                       OgmrChannelOpenContext context, const JsOutHandlerRefs* handler) {
+    if (!ctx || !ctx->box || !info) return;
 
-    if (ctx->hasException) {
+    if (ctx->hasException || !handler || !handler->openRef) {
         if (context != nullptr) (void)ogmrChannelOpenContextClose(context);
         return;
     }
 
-    if (!ctx->cbs->outChannelOpenRef) {
-        if (context != nullptr) (void)ogmrChannelOpenContextClose(context);
-        return;
-    }
-
-    // Pre-insert channelId BEFORE invoking JS outChannelOpen so no post-callback allocation can
-    // throw std::bad_alloc after JS has already opened the channel.
+    // Pre-insert (channelId -> pinned handler) BEFORE invoking JS open so no post-callback
+    // allocation can throw std::bad_alloc after JS has already opened the channel.
     try {
-        ctx->box->jsOpenedOutIds.insert(info->channelId);
+        ctx->box->pinnedOutHandlers[info->channelId] = handler;
     } catch (const std::bad_alloc&) {
         ctx->recordOom();
         if (context != nullptr) (void)ogmrChannelOpenContextClose(context);
@@ -1780,7 +1967,7 @@ void OGMR_CALL trampolineOutChannelOpen(void* userdata, const OgmrOutChannelOpen
     }
 
     auto rollbackOutChannelOpen = [&]() noexcept {
-        ctx->box->jsOpenedOutIds.erase(info->channelId);
+        ctx->box->pinnedOutHandlers.erase(info->channelId);
         if (context != nullptr) (void)ogmrChannelOpenContextClose(context);
     };
 
@@ -1789,7 +1976,7 @@ void OGMR_CALL trampolineOutChannelOpen(void* userdata, const OgmrOutChannelOpen
         napi_env env = ctx->env;
 
         napi_value fn = nullptr;
-        if (napi_get_reference_value(env, ctx->cbs->outChannelOpenRef, &fn) != napi_ok || !fn) {
+        if (napi_get_reference_value(env, handler->openRef, &fn) != napi_ok || !fn) {
             ctx->captureException();
             rollbackOutChannelOpen();
             return;
@@ -1845,17 +2032,32 @@ void OGMR_CALL trampolineOutChannelOpen(void* userdata, const OgmrOutChannelOpen
     }
 }
 
-void OGMR_CALL trampolineOutChannelPulse(void* userdata, const OgmrOutChannelPulseInfo* info,
-                                         OgmrOutChannelContext context) {
+void OGMR_CALL trampolineGlobalOutOpen(void* userdata, const OgmrOutChannelOpenInfo* info,
+                                       OgmrChannelOpenContext context) {
     auto* ctx = static_cast<ExecutionCallContext*>(userdata);
-    if (!ctx || ctx->hasException || !ctx->cbs || !ctx->cbs->outChannelPulseRef || !info) return;
+    if (!ctx || !ctx->cbs) return;
+    dispatchJsOutOpen(ctx, info, context, &ctx->cbs->globalOut);
+}
+
+void OGMR_CALL trampolineSpecOutConceptOpen(void* userdata, const OgmrOutChannelOpenInfo* info,
+                                            OgmrChannelOpenContext context) {
+    auto* ctx = static_cast<ExecutionCallContext*>(userdata);
+    if (!ctx || !ctx->cbs || !info) return;
+    const uint32_t tag = ctx->cbs->classifyLocusRef ? ctx->lastClassifiedTag : 0u;
+    dispatchJsOutOpen(ctx, info, context,
+                      ctx->cbs->resolveSpecOutConcept(tag, info->measureId, info->conceptId));
+}
+
+void dispatchJsOutPulse(ExecutionCallContext* ctx, const OgmrOutChannelPulseInfo* info,
+                        OgmrOutChannelContext context, const JsOutHandlerRefs* handler) {
+    if (!ctx || ctx->hasException || !handler || !handler->pulseRef || !info) return;
 
     try {
         HandleScopeGuard scope(ctx->env);
         napi_env env = ctx->env;
 
         napi_value fn = nullptr;
-        if (napi_get_reference_value(env, ctx->cbs->outChannelPulseRef, &fn) != napi_ok || !fn) {
+        if (napi_get_reference_value(env, handler->pulseRef, &fn) != napi_ok || !fn) {
             ctx->captureException();
             return;
         }
@@ -1911,17 +2113,47 @@ void OGMR_CALL trampolineOutChannelPulse(void* userdata, const OgmrOutChannelPul
     }
 }
 
-void OGMR_CALL trampolineOutChannelStream(void* userdata, const OgmrOutChannelStreamInfo* info,
+void OGMR_CALL trampolineGlobalOutPulse(void* userdata, const OgmrOutChannelPulseInfo* info,
+                                        OgmrOutChannelContext context) {
+    auto* ctx = static_cast<ExecutionCallContext*>(userdata);
+    if (!ctx || !ctx->cbs || !ctx->box || !info) return;
+    if (info->conceptId != OGMR_CONCEPT_ID_NONE) {
+        auto it = ctx->box->pinnedOutHandlers.find(info->channelId);
+        const JsOutHandlerRefs* h =
+            (it != ctx->box->pinnedOutHandlers.end()) ? it->second : &ctx->cbs->globalOut;
+        dispatchJsOutPulse(ctx, info, context, h);
+    } else {
+        dispatchJsOutPulse(ctx, info, context, &ctx->cbs->globalOut);
+    }
+}
+
+void OGMR_CALL trampolineSpecOutConceptPulse(void* userdata, const OgmrOutChannelPulseInfo* info,
+                                             OgmrOutChannelContext context) {
+    auto* ctx = static_cast<ExecutionCallContext*>(userdata);
+    if (!ctx || !ctx->box || !info) return;
+    auto it = ctx->box->pinnedOutHandlers.find(info->channelId);
+    if (it == ctx->box->pinnedOutHandlers.end()) return;
+    dispatchJsOutPulse(ctx, info, context, it->second);
+}
+
+void OGMR_CALL trampolineSpecOutNonePulse(void* userdata, const OgmrOutChannelPulseInfo* info,
                                           OgmrOutChannelContext context) {
     auto* ctx = static_cast<ExecutionCallContext*>(userdata);
-    if (!ctx || ctx->hasException || !ctx->cbs || !ctx->cbs->outChannelStreamRef || !info) return;
+    if (!ctx || !ctx->cbs || !info) return;
+    const uint32_t tag = ctx->cbs->classifyLocusRef ? ctx->lastClassifiedTag : 0u;
+    dispatchJsOutPulse(ctx, info, context, ctx->cbs->resolveSpecOutNone(tag, info->measureId));
+}
+
+void dispatchJsOutStream(ExecutionCallContext* ctx, const OgmrOutChannelStreamInfo* info,
+                         OgmrOutChannelContext context, const JsOutHandlerRefs* handler) {
+    if (!ctx || ctx->hasException || !handler || !handler->streamRef || !info) return;
 
     try {
         HandleScopeGuard scope(ctx->env);
         napi_env env = ctx->env;
 
         napi_value fn = nullptr;
-        if (napi_get_reference_value(env, ctx->cbs->outChannelStreamRef, &fn) != napi_ok || !fn) {
+        if (napi_get_reference_value(env, handler->streamRef, &fn) != napi_ok || !fn) {
             ctx->captureException();
             return;
         }
@@ -1979,21 +2211,55 @@ void OGMR_CALL trampolineOutChannelStream(void* userdata, const OgmrOutChannelSt
     }
 }
 
-void OGMR_CALL trampolineOutChannelClose(void* userdata, const OgmrOutChannelCloseInfo* info) {
+void OGMR_CALL trampolineGlobalOutStream(void* userdata, const OgmrOutChannelStreamInfo* info,
+                                         OgmrOutChannelContext context) {
     auto* ctx = static_cast<ExecutionCallContext*>(userdata);
     if (!ctx || !ctx->cbs || !ctx->box || !info) return;
+    if (info->conceptId != OGMR_CONCEPT_ID_NONE) {
+        auto it = ctx->box->pinnedOutHandlers.find(info->channelId);
+        const JsOutHandlerRefs* h =
+            (it != ctx->box->pinnedOutHandlers.end()) ? it->second : &ctx->cbs->globalOut;
+        dispatchJsOutStream(ctx, info, context, h);
+    } else {
+        dispatchJsOutStream(ctx, info, context, &ctx->cbs->globalOut);
+    }
+}
 
-    if (ctx->box->jsOpenedOutIds.erase(info->channelId) == 0u) {
+void OGMR_CALL trampolineSpecOutConceptStream(void* userdata, const OgmrOutChannelStreamInfo* info,
+                                              OgmrOutChannelContext context) {
+    auto* ctx = static_cast<ExecutionCallContext*>(userdata);
+    if (!ctx || !ctx->box || !info) return;
+    auto it = ctx->box->pinnedOutHandlers.find(info->channelId);
+    if (it == ctx->box->pinnedOutHandlers.end()) return;
+    dispatchJsOutStream(ctx, info, context, it->second);
+}
+
+void OGMR_CALL trampolineSpecOutNoneStream(void* userdata, const OgmrOutChannelStreamInfo* info,
+                                           OgmrOutChannelContext context) {
+    auto* ctx = static_cast<ExecutionCallContext*>(userdata);
+    if (!ctx || !ctx->cbs || !info) return;
+    const uint32_t tag = ctx->cbs->classifyLocusRef ? ctx->lastClassifiedTag : 0u;
+    dispatchJsOutStream(ctx, info, context, ctx->cbs->resolveSpecOutNone(tag, info->measureId));
+}
+
+void OGMR_CALL trampolineOutChannelClose(void* userdata, const OgmrOutChannelCloseInfo* info) {
+    auto* ctx = static_cast<ExecutionCallContext*>(userdata);
+    if (!ctx || !ctx->box || !info) return;
+
+    auto it = ctx->box->pinnedOutHandlers.find(info->channelId);
+    if (it == ctx->box->pinnedOutHandlers.end()) {
         return;
     }
-    if (!ctx->cbs->outChannelCloseRef) return;
+    const JsOutHandlerRefs* handler = it->second;
+    ctx->box->pinnedOutHandlers.erase(it);
+    if (!handler || !handler->closeRef) return;
 
     try {
         HandleScopeGuard scope(ctx->env);
         napi_env env = ctx->env;
 
         napi_value fn = nullptr;
-        if (napi_get_reference_value(env, ctx->cbs->outChannelCloseRef, &fn) != napi_ok || !fn) {
+        if (napi_get_reference_value(env, handler->closeRef, &fn) != napi_ok || !fn) {
             ctx->captureException();
             return;
         }
@@ -2034,17 +2300,17 @@ void OGMR_CALL trampolineOutChannelClose(void* userdata, const OgmrOutChannelClo
     }
 }
 
-OgmrBool OGMR_CALL trampolineMergeLoci(void* userdata, uint32_t entryCount,
-                                       const OgmrLocusMergeEntry* entries, OgmrLocusSink sink) {
-    auto* ctx = static_cast<ExecutionCallContext*>(userdata);
-    if (!ctx || ctx->hasException || !ctx->cbs || !ctx->cbs->mergeRef) return OGMR_FALSE;
+OgmrBool dispatchJsMergeLoci(ExecutionCallContext* ctx, uint32_t entryCount,
+                             const OgmrLocusMergeEntry* entries, OgmrLocusSink sink,
+                             napi_ref mergeRef) {
+    if (!ctx || ctx->hasException || !mergeRef) return OGMR_FALSE;
 
     try {
         HandleScopeGuard scope(ctx->env);
         napi_env env = ctx->env;
 
         napi_value fn = nullptr;
-        if (napi_get_reference_value(env, ctx->cbs->mergeRef, &fn) != napi_ok || !fn) {
+        if (napi_get_reference_value(env, mergeRef, &fn) != napi_ok || !fn) {
             ctx->captureException();
             return OGMR_FALSE;
         }
@@ -2096,6 +2362,21 @@ OgmrBool OGMR_CALL trampolineMergeLoci(void* userdata, uint32_t entryCount,
         ctx->captureException();
         return OGMR_FALSE;
     }
+}
+
+OgmrBool OGMR_CALL trampolineGlobalMergeLoci(void* userdata, uint32_t entryCount,
+                                             const OgmrLocusMergeEntry* entries, OgmrLocusSink sink) {
+    auto* ctx = static_cast<ExecutionCallContext*>(userdata);
+    if (!ctx || !ctx->cbs) return OGMR_FALSE;
+    return dispatchJsMergeLoci(ctx, entryCount, entries, sink, ctx->cbs->mergeRef);
+}
+
+OgmrBool OGMR_CALL trampolineSpecMergeLoci(void* userdata, uint32_t entryCount,
+                                           const OgmrLocusMergeEntry* entries, OgmrLocusSink sink) {
+    auto* ctx = static_cast<ExecutionCallContext*>(userdata);
+    if (!ctx || !ctx->cbs) return OGMR_FALSE;
+    return dispatchJsMergeLoci(
+        ctx, entryCount, entries, sink, ctx->cbs->findMergeForLocus(ctx->lastClassifiedTag));
 }
 
 void OGMR_CALL trampolineDiagnostic(void* userdata, const OgmrDiagnostic* diagnostic) {
@@ -2204,7 +2485,7 @@ void OGMR_CALL dumpJsonSink(void* userdata, OgmrStringView text) {
 }
 
 /* ========================================================================= */
-/* 5. N-API Entrypoints Covering All 82 C11 Exports                          */
+/* 5. N-API Entrypoints Covering All 89 C11 Exports                          */
 /* ========================================================================= */
 
 napi_value jsSetErrorFactory(napi_env env, napi_callback_info info) {
@@ -3392,7 +3673,22 @@ napi_value jsGraphDumpJson(napi_env env, napi_callback_info info) {
     });
 }
 
-/* --- AdapterBuilder (14) & Adapter (2) --- */
+/* --- AdapterBuilder (20) & Adapter (3) --- */
+
+OgmrStatus syncGlobalInTrampolines(AdapterBuilderBox* ab) noexcept {
+    if (!ab || !ab->ptr) return OGMR_STATUS_INVALID_ARGUMENT;
+    const bool hasStep = (ab->globalIn.stepRef != nullptr);
+    OgmrInChannelOpenFn cOpen = (hasStep || ab->globalIn.openRef != nullptr)
+        ? &trampolineGlobalInOpen : nullptr;
+    OgmrInChannelStepFn cStep = hasStep ? &trampolineInChannelStep : nullptr;
+    OgmrInChannelCloseFn cClose = (hasStep || ab->globalIn.closeRef != nullptr)
+        ? &trampolineInChannelClose : nullptr;
+    OgmrStatus st = ogmrAdapterBuilderSetInChannelOpen(ab->ptr, cOpen);
+    if (st != OGMR_STATUS_OK) return st;
+    st = ogmrAdapterBuilderSetInChannelStep(ab->ptr, cStep);
+    if (st != OGMR_STATUS_OK) return st;
+    return ogmrAdapterBuilderSetInChannelClose(ab->ptr, cClose);
+}
 
 napi_value jsAdapterBuilderCreate(napi_env env, napi_callback_info info) {
     return runNapi(env, [&]() -> napi_value {
@@ -3404,12 +3700,6 @@ napi_value jsAdapterBuilderCreate(napi_env env, napi_callback_info info) {
         ScopedOgmrHandle<OgmrAdapterBuilder, ogmrAdapterBuilderRelease> ab;
         const OgmrStatus st = ogmrAdapterBuilderCreate(ctx->ptr, ab.put());
         if (st != OGMR_STATUS_OK) return throwOgmrError(env, st, "ogmrAdapterBuilderCreate");
-        // Always install internal inChannelOpen / inChannelClose trampolines so ExecutionBox
-        // tracks JS-opened IN channel IDs even when optional JS callbacks are omitted.
-        const OgmrStatus stOpen = ogmrAdapterBuilderSetInChannelOpen(ab.get(), &trampolineInChannelOpen);
-        if (stOpen != OGMR_STATUS_OK) return throwOgmrError(env, stOpen, "ogmrAdapterBuilderSetInChannelOpen");
-        const OgmrStatus stClose = ogmrAdapterBuilderSetInChannelClose(ab.get(), &trampolineInChannelClose);
-        if (stClose != OGMR_STATUS_OK) return throwOgmrError(env, stClose, "ogmrAdapterBuilderSetInChannelClose");
         auto box = std::make_unique<AdapterBuilderBox>(nullptr);
         napi_value ext = createTrackedExternal(env, box, &finalizeAdapterBuilderBox);
         if (!ext) {
@@ -3421,8 +3711,88 @@ napi_value jsAdapterBuilderCreate(napi_env env, napi_callback_info info) {
     });
 }
 
-template <typename FnPtr, OgmrStatus (OGMR_CALL* SetFn)(OgmrAdapterBuilder, FnPtr),
-          bool KeepTrampolineWhenNull = false>
+napi_value setGlobalInCallbackHelper(napi_env env, napi_callback_info info,
+                                     napi_ref JsInHandlerRefs::* refSlot,
+                                     const char* opName) {
+    return runNapi(env, [&]() -> napi_value {
+        size_t argc = 2u;
+        napi_value argv[2]{};
+        if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok) return nullptr;
+        AdapterBuilderBox* ab = nullptr;
+        if (argc < 2u ||
+            !unwrapBox<AdapterBuilderBox, BoxKind::AdapterBuilder>(env, argv[0], ab, "AdapterBuilder")) {
+            return nullptr;
+        }
+        if (!ab->ptr) {
+            return throwOgmrError(env, OGMR_STATUS_INVALID_ARGUMENT, opName);
+        }
+        napi_ref newRef = nullptr;
+        if (!isNullOrUndefined(env, argv[1])) {
+            napi_valuetype vt = napi_undefined;
+            if (napi_typeof(env, argv[1], &vt) != napi_ok || vt != napi_function) {
+                std::string msg = std::string(opName) + " callback must be a function or null";
+                napi_throw_type_error(env, nullptr, msg.c_str());
+                return nullptr;
+            }
+            if (napi_create_reference(env, argv[1], 0u, &newRef) != napi_ok) return nullptr;
+        }
+        napi_ref oldRef = ab->globalIn.*refSlot;
+        ab->globalIn.*refSlot = newRef;
+        const OgmrStatus st = syncGlobalInTrampolines(ab);
+        if (st != OGMR_STATUS_OK) {
+            ab->globalIn.*refSlot = oldRef;
+            if (newRef) napi_delete_reference(env, newRef);
+            return throwOgmrError(env, st, opName);
+        }
+        if (oldRef) napi_delete_reference(env, oldRef);
+        return makeUndefined(env);
+    });
+}
+
+template <typename FnPtr, OgmrStatus (OGMR_CALL* SetFn)(OgmrAdapterBuilder, FnPtr)>
+napi_value setGlobalOutCallbackHelper(napi_env env, napi_callback_info info,
+                                      napi_ref JsOutHandlerRefs::* refSlot,
+                                      FnPtr trampoline, const char* opName) {
+    return runNapi(env, [&]() -> napi_value {
+        size_t argc = 2u;
+        napi_value argv[2]{};
+        if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok) return nullptr;
+        AdapterBuilderBox* ab = nullptr;
+        if (argc < 2u ||
+            !unwrapBox<AdapterBuilderBox, BoxKind::AdapterBuilder>(env, argv[0], ab, "AdapterBuilder")) {
+            return nullptr;
+        }
+        if (isNullOrUndefined(env, argv[1])) {
+            const OgmrStatus st = SetFn(ab->ptr, nullptr);
+            if (st != OGMR_STATUS_OK) return throwOgmrError(env, st, opName);
+            if (ab->globalOut.*refSlot) {
+                napi_delete_reference(env, ab->globalOut.*refSlot);
+                ab->globalOut.*refSlot = nullptr;
+            }
+            return makeUndefined(env);
+        }
+        napi_valuetype vt = napi_undefined;
+        if (napi_typeof(env, argv[1], &vt) != napi_ok || vt != napi_function) {
+            std::string msg = std::string(opName) + " callback must be a function or null";
+            napi_throw_type_error(env, nullptr, msg.c_str());
+            return nullptr;
+        }
+        napi_ref newRef = nullptr;
+        if (napi_create_reference(env, argv[1], 0u, &newRef) != napi_ok) return nullptr;
+        const OgmrStatus st = SetFn(ab->ptr, trampoline);
+        if (st != OGMR_STATUS_OK) {
+            napi_delete_reference(env, newRef);
+            return throwOgmrError(env, st, opName);
+        }
+        if (ab->globalOut.*refSlot) {
+            napi_delete_reference(env, ab->globalOut.*refSlot);
+        }
+        ab->globalOut.*refSlot = newRef;
+        return makeUndefined(env);
+    });
+}
+
+template <typename FnPtr, OgmrStatus (OGMR_CALL* SetFn)(OgmrAdapterBuilder, FnPtr)>
 napi_value setAdapterCallbackHelper(napi_env env, napi_callback_info info,
                                     napi_ref AdapterBuilderBox::* refSlot,
                                     FnPtr trampoline, const char* opName) {
@@ -3436,7 +3806,7 @@ napi_value setAdapterCallbackHelper(napi_env env, napi_callback_info info,
             return nullptr;
         }
         if (isNullOrUndefined(env, argv[1])) {
-            const OgmrStatus st = SetFn(ab->ptr, KeepTrampolineWhenNull ? trampoline : nullptr);
+            const OgmrStatus st = SetFn(ab->ptr, nullptr);
             if (st != OGMR_STATUS_OK) return throwOgmrError(env, st, opName);
             if (ab->*refSlot) {
                 napi_delete_reference(env, ab->*refSlot);
@@ -3467,43 +3837,43 @@ napi_value setAdapterCallbackHelper(napi_env env, napi_callback_info info,
 }
 
 napi_value jsAdapterBuilderSetInChannelOpen(napi_env env, napi_callback_info info) {
-    return setAdapterCallbackHelper<OgmrInChannelOpenFn, ogmrAdapterBuilderSetInChannelOpen, true>(
-        env, info, &AdapterBuilderBox::inChannelOpenRef, &trampolineInChannelOpen, "ogmrAdapterBuilderSetInChannelOpen");
+    return setGlobalInCallbackHelper(
+        env, info, &JsInHandlerRefs::openRef, "ogmrAdapterBuilderSetInChannelOpen");
 }
 
 napi_value jsAdapterBuilderSetInChannelStep(napi_env env, napi_callback_info info) {
-    return setAdapterCallbackHelper<OgmrInChannelStepFn, ogmrAdapterBuilderSetInChannelStep>(
-        env, info, &AdapterBuilderBox::inChannelStepRef, &trampolineInChannelStep, "ogmrAdapterBuilderSetInChannelStep");
+    return setGlobalInCallbackHelper(
+        env, info, &JsInHandlerRefs::stepRef, "ogmrAdapterBuilderSetInChannelStep");
 }
 
 napi_value jsAdapterBuilderSetInChannelClose(napi_env env, napi_callback_info info) {
-    return setAdapterCallbackHelper<OgmrInChannelCloseFn, ogmrAdapterBuilderSetInChannelClose, true>(
-        env, info, &AdapterBuilderBox::inChannelCloseRef, &trampolineInChannelClose, "ogmrAdapterBuilderSetInChannelClose");
+    return setGlobalInCallbackHelper(
+        env, info, &JsInHandlerRefs::closeRef, "ogmrAdapterBuilderSetInChannelClose");
 }
 
 napi_value jsAdapterBuilderSetOutChannelOpen(napi_env env, napi_callback_info info) {
-    return setAdapterCallbackHelper<OgmrOutChannelOpenFn, ogmrAdapterBuilderSetOutChannelOpen>(
-        env, info, &AdapterBuilderBox::outChannelOpenRef, &trampolineOutChannelOpen, "ogmrAdapterBuilderSetOutChannelOpen");
+    return setGlobalOutCallbackHelper<OgmrOutChannelOpenFn, ogmrAdapterBuilderSetOutChannelOpen>(
+        env, info, &JsOutHandlerRefs::openRef, &trampolineGlobalOutOpen, "ogmrAdapterBuilderSetOutChannelOpen");
 }
 
 napi_value jsAdapterBuilderSetOutChannelPulse(napi_env env, napi_callback_info info) {
-    return setAdapterCallbackHelper<OgmrOutChannelPulseFn, ogmrAdapterBuilderSetOutChannelPulse>(
-        env, info, &AdapterBuilderBox::outChannelPulseRef, &trampolineOutChannelPulse, "ogmrAdapterBuilderSetOutChannelPulse");
+    return setGlobalOutCallbackHelper<OgmrOutChannelPulseFn, ogmrAdapterBuilderSetOutChannelPulse>(
+        env, info, &JsOutHandlerRefs::pulseRef, &trampolineGlobalOutPulse, "ogmrAdapterBuilderSetOutChannelPulse");
 }
 
 napi_value jsAdapterBuilderSetOutChannelStream(napi_env env, napi_callback_info info) {
-    return setAdapterCallbackHelper<OgmrOutChannelStreamFn, ogmrAdapterBuilderSetOutChannelStream>(
-        env, info, &AdapterBuilderBox::outChannelStreamRef, &trampolineOutChannelStream, "ogmrAdapterBuilderSetOutChannelStream");
+    return setGlobalOutCallbackHelper<OgmrOutChannelStreamFn, ogmrAdapterBuilderSetOutChannelStream>(
+        env, info, &JsOutHandlerRefs::streamRef, &trampolineGlobalOutStream, "ogmrAdapterBuilderSetOutChannelStream");
 }
 
 napi_value jsAdapterBuilderSetOutChannelClose(napi_env env, napi_callback_info info) {
-    return setAdapterCallbackHelper<OgmrOutChannelCloseFn, ogmrAdapterBuilderSetOutChannelClose>(
-        env, info, &AdapterBuilderBox::outChannelCloseRef, &trampolineOutChannelClose, "ogmrAdapterBuilderSetOutChannelClose");
+    return setGlobalOutCallbackHelper<OgmrOutChannelCloseFn, ogmrAdapterBuilderSetOutChannelClose>(
+        env, info, &JsOutHandlerRefs::closeRef, &trampolineOutChannelClose, "ogmrAdapterBuilderSetOutChannelClose");
 }
 
 napi_value jsAdapterBuilderSetMergeLoci(napi_env env, napi_callback_info info) {
     return setAdapterCallbackHelper<OgmrMergeLociFn, ogmrAdapterBuilderSetMergeLoci>(
-        env, info, &AdapterBuilderBox::mergeRef, &trampolineMergeLoci, "ogmrAdapterBuilderSetMergeLoci");
+        env, info, &AdapterBuilderBox::mergeRef, &trampolineGlobalMergeLoci, "ogmrAdapterBuilderSetMergeLoci");
 }
 
 napi_value jsAdapterBuilderSetDiagnostic(napi_env env, napi_callback_info info) {
@@ -3515,6 +3885,335 @@ napi_value jsAdapterBuilderSetCancelResidual(napi_env env, napi_callback_info in
     return setAdapterCallbackHelper<OgmrCancelResidualFn, ogmrAdapterBuilderSetCancelResidual>(
         env, info, &AdapterBuilderBox::cancelResidualRef, &trampolineCancelResidual,
         "ogmrAdapterBuilderSetCancelResidual");
+}
+
+napi_value jsAdapterBuilderSetStrictFlags(napi_env env, napi_callback_info info) {
+    return runNapi(env, [&]() -> napi_value {
+        size_t argc = 2u;
+        napi_value argv[2]{};
+        if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok) return nullptr;
+        AdapterBuilderBox* ab = nullptr;
+        uint32_t strictFlags = 0u;
+        if (argc < 2u ||
+            !unwrapBox<AdapterBuilderBox, BoxKind::AdapterBuilder>(env, argv[0], ab, "AdapterBuilder") ||
+            !getU32(env, argv[1], strictFlags, "strictFlags")) {
+            return nullptr;
+        }
+        const OgmrStatus st = ogmrAdapterBuilderSetStrictFlags(ab->ptr, strictFlags);
+        if (st != OGMR_STATUS_OK) return throwOgmrError(env, st, "ogmrAdapterBuilderSetStrictFlags");
+        ab->strictFlags = strictFlags;
+        return makeUndefined(env);
+    });
+}
+
+napi_value jsAdapterBuilderSetUnhandledLocusPolicy(napi_env env, napi_callback_info info) {
+    return runNapi(env, [&]() -> napi_value {
+        size_t argc = 2u;
+        napi_value argv[2]{};
+        if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok) return nullptr;
+        AdapterBuilderBox* ab = nullptr;
+        uint32_t rawPolicy = 0u;
+        if (argc < 2u ||
+            !unwrapBox<AdapterBuilderBox, BoxKind::AdapterBuilder>(env, argv[0], ab, "AdapterBuilder") ||
+            !getU32(env, argv[1], rawPolicy, "policy")) {
+            return nullptr;
+        }
+        if (!ab->ptr ||
+            (rawPolicy != static_cast<uint32_t>(OGMR_UNHANDLED_LOCUS_POLICY_REST) &&
+             rawPolicy != static_cast<uint32_t>(OGMR_UNHANDLED_LOCUS_POLICY_OUT_NONE))) {
+            return throwOgmrError(env, OGMR_STATUS_INVALID_ARGUMENT, "ogmrAdapterBuilderSetUnhandledLocusPolicy");
+        }
+        const auto policy = static_cast<OgmrUnhandledLocusPolicy>(rawPolicy);
+        const OgmrStatus st = ogmrAdapterBuilderSetUnhandledLocusPolicy(ab->ptr, policy);
+        if (st != OGMR_STATUS_OK) return throwOgmrError(env, st, "ogmrAdapterBuilderSetUnhandledLocusPolicy");
+        return makeUndefined(env);
+    });
+}
+
+napi_value jsAdapterBuilderSetClassifyLocus(napi_env env, napi_callback_info info) {
+    return setAdapterCallbackHelper<OgmrClassifyLocusFn, ogmrAdapterBuilderSetClassifyLocus>(
+        env, info, &AdapterBuilderBox::classifyLocusRef, &trampolineClassifyLocus,
+        "ogmrAdapterBuilderSetClassifyLocus");
+}
+
+bool getOptionalCallbackProp(napi_env env, napi_value obj, const char* propName,
+                             napi_value& outFn, bool& outPresent) {
+    outFn = nullptr;
+    outPresent = false;
+    napi_value val = nullptr;
+    bool present = false;
+    if (!getNamedPropOpt(env, obj, propName, val, present)) return false;
+    if (!present || isNullOrUndefined(env, val)) {
+        return true;
+    }
+    napi_valuetype vt = napi_undefined;
+    if (napi_typeof(env, val, &vt) != napi_ok || vt != napi_function) {
+        std::string msg = std::string(propName) + " must be a function or null";
+        napi_throw_type_error(env, nullptr, msg.c_str());
+        return false;
+    }
+    outFn = val;
+    outPresent = true;
+    return true;
+}
+
+struct ScopedNapiRef {
+    napi_env env = nullptr;
+    napi_ref ref = nullptr;
+    explicit ScopedNapiRef(napi_env e, napi_ref r = nullptr) noexcept : env(e), ref(r) {}
+    ~ScopedNapiRef() noexcept {
+        if (ref) {
+            napi_delete_reference(env, ref);
+            ref = nullptr;
+        }
+    }
+    ScopedNapiRef(const ScopedNapiRef&) = delete;
+    ScopedNapiRef& operator=(const ScopedNapiRef&) = delete;
+    napi_ref release() noexcept {
+        napi_ref out = ref;
+        ref = nullptr;
+        return out;
+    }
+};
+
+struct ScopedInHandlerRefs {
+    napi_env env = nullptr;
+    JsInHandlerRefs refs{};
+    explicit ScopedInHandlerRefs(napi_env e) noexcept : env(e) {}
+    ~ScopedInHandlerRefs() noexcept { refs.deleteAll(env); }
+    ScopedInHandlerRefs(const ScopedInHandlerRefs&) = delete;
+    ScopedInHandlerRefs& operator=(const ScopedInHandlerRefs&) = delete;
+    JsInHandlerRefs release() noexcept {
+        JsInHandlerRefs out = refs;
+        refs = JsInHandlerRefs{};
+        return out;
+    }
+};
+
+struct ScopedOutHandlerRefs {
+    napi_env env = nullptr;
+    JsOutHandlerRefs refs{};
+    explicit ScopedOutHandlerRefs(napi_env e) noexcept : env(e) {}
+    ~ScopedOutHandlerRefs() noexcept { refs.deleteAll(env); }
+    ScopedOutHandlerRefs(const ScopedOutHandlerRefs&) = delete;
+    ScopedOutHandlerRefs& operator=(const ScopedOutHandlerRefs&) = delete;
+    JsOutHandlerRefs release() noexcept {
+        JsOutHandlerRefs out = refs;
+        refs = JsOutHandlerRefs{};
+        return out;
+    }
+};
+
+napi_value jsAdapterBuilderSetInHandler(napi_env env, napi_callback_info info) {
+    return runNapi(env, [&]() -> napi_value {
+        size_t argc = 4u;
+        napi_value argv[4]{};
+        if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok) return nullptr;
+        AdapterBuilderBox* ab = nullptr;
+        uint32_t locusTag = 0u;
+        uint32_t measureId = 0u;
+        if (argc < 4u ||
+            !unwrapBox<AdapterBuilderBox, BoxKind::AdapterBuilder>(env, argv[0], ab, "AdapterBuilder") ||
+            !getU32(env, argv[1], locusTag, "locusTag") ||
+            !getU32(env, argv[2], measureId, "measureId")) {
+            return nullptr;
+        }
+        const JsHandlerKey key{measureId, 0u, locusTag};
+
+        if (isNullOrUndefined(env, argv[3])) {
+            const OgmrStatus st = ogmrAdapterBuilderSetInHandler(ab->ptr, locusTag, measureId, nullptr);
+            if (st != OGMR_STATUS_OK) return throwOgmrError(env, st, "ogmrAdapterBuilderSetInHandler");
+            auto it = ab->inHandlers.find(key);
+            if (it != ab->inHandlers.end()) {
+                it->second.deleteAll(env);
+                ab->inHandlers.erase(it);
+            }
+            return makeUndefined(env);
+        }
+
+        napi_valuetype vt = napi_undefined;
+        if (napi_typeof(env, argv[3], &vt) != napi_ok || vt != napi_object) {
+            napi_throw_type_error(env, nullptr, "InHandler must be an object or null");
+            return nullptr;
+        }
+
+        napi_value vOpen = nullptr, vStep = nullptr, vClose = nullptr;
+        bool hasOpen = false, hasStep = false, hasClose = false;
+        if (!getOptionalCallbackProp(env, argv[3], "open", vOpen, hasOpen) ||
+            !getOptionalCallbackProp(env, argv[3], "step", vStep, hasStep) ||
+            !getOptionalCallbackProp(env, argv[3], "close", vClose, hasClose)) {
+            return nullptr;
+        }
+
+        OgmrInHandler cHandler{};
+        if (hasStep) {
+            // Always register open/close trampolines on valid IN handlers so ExecutionBox
+            // pins the handler at channel open and releases it on close even when open/close are omitted.
+            cHandler.open = &trampolineSpecInOpen;
+            cHandler.step = &trampolineInChannelStep;
+            cHandler.close = &trampolineInChannelClose;
+        } else {
+            cHandler.open = hasOpen ? &trampolineSpecInOpen : nullptr;
+            cHandler.step = nullptr;
+            cHandler.close = hasClose ? &trampolineInChannelClose : nullptr;
+        }
+
+        ScopedInHandlerRefs newRefs(env);
+        if ((hasOpen && napi_create_reference(env, vOpen, 0u, &newRefs.refs.openRef) != napi_ok) ||
+            (hasStep && napi_create_reference(env, vStep, 0u, &newRefs.refs.stepRef) != napi_ok) ||
+            (hasClose && napi_create_reference(env, vClose, 0u, &newRefs.refs.closeRef) != napi_ok)) {
+            return nullptr;
+        }
+
+        // Stage map node allocation BEFORE mutating C11 state so commit is strictly noexcept.
+        auto [it, inserted] = ab->inHandlers.try_emplace(key);
+
+        const OgmrStatus st = ogmrAdapterBuilderSetInHandler(ab->ptr, locusTag, measureId, &cHandler);
+        if (st != OGMR_STATUS_OK) {
+            if (inserted) ab->inHandlers.erase(it);
+            return throwOgmrError(env, st, "ogmrAdapterBuilderSetInHandler");
+        }
+
+        if (!inserted) {
+            it->second.deleteAll(env);
+        }
+        it->second = newRefs.release();
+        return makeUndefined(env);
+    });
+}
+
+napi_value jsAdapterBuilderSetOutHandler(napi_env env, napi_callback_info info) {
+    return runNapi(env, [&]() -> napi_value {
+        size_t argc = 5u;
+        napi_value argv[5]{};
+        if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok) return nullptr;
+        AdapterBuilderBox* ab = nullptr;
+        uint32_t locusTag = 0u;
+        uint32_t measureId = 0u;
+        uint32_t conceptId = 0u;
+        if (argc < 5u ||
+            !unwrapBox<AdapterBuilderBox, BoxKind::AdapterBuilder>(env, argv[0], ab, "AdapterBuilder") ||
+            !getU32(env, argv[1], locusTag, "locusTag") ||
+            !getU32(env, argv[2], measureId, "measureId") ||
+            !getU32(env, argv[3], conceptId, "conceptId")) {
+            return nullptr;
+        }
+        const JsHandlerKey key{measureId, conceptId, locusTag};
+
+        if (isNullOrUndefined(env, argv[4])) {
+            const OgmrStatus st =
+                ogmrAdapterBuilderSetOutHandler(ab->ptr, locusTag, measureId, conceptId, nullptr);
+            if (st != OGMR_STATUS_OK) return throwOgmrError(env, st, "ogmrAdapterBuilderSetOutHandler");
+            auto it = ab->outHandlers.find(key);
+            if (it != ab->outHandlers.end()) {
+                it->second.deleteAll(env);
+                ab->outHandlers.erase(it);
+            }
+            return makeUndefined(env);
+        }
+
+        napi_valuetype vt = napi_undefined;
+        if (napi_typeof(env, argv[4], &vt) != napi_ok || vt != napi_object) {
+            napi_throw_type_error(env, nullptr, "OutHandler must be an object or null");
+            return nullptr;
+        }
+
+        napi_value vOpen = nullptr, vPulse = nullptr, vStream = nullptr, vClose = nullptr;
+        bool hasOpen = false, hasPulse = false, hasStream = false, hasClose = false;
+        if (!getOptionalCallbackProp(env, argv[4], "open", vOpen, hasOpen) ||
+            !getOptionalCallbackProp(env, argv[4], "pulse", vPulse, hasPulse) ||
+            !getOptionalCallbackProp(env, argv[4], "stream", vStream, hasStream) ||
+            !getOptionalCallbackProp(env, argv[4], "close", vClose, hasClose)) {
+            return nullptr;
+        }
+
+        const bool isConcept = (conceptId != OGMR_CONCEPT_ID_NONE);
+        OgmrOutHandler cHandler{};
+        cHandler.open = hasOpen ? &trampolineSpecOutConceptOpen : nullptr;
+        cHandler.pulse = hasPulse
+            ? (isConcept ? &trampolineSpecOutConceptPulse : &trampolineSpecOutNonePulse)
+            : nullptr;
+        cHandler.stream = hasStream
+            ? (isConcept ? &trampolineSpecOutConceptStream : &trampolineSpecOutNoneStream)
+            : nullptr;
+        cHandler.close = hasClose ? &trampolineOutChannelClose : nullptr;
+
+        ScopedOutHandlerRefs newRefs(env);
+        if ((hasOpen && napi_create_reference(env, vOpen, 0u, &newRefs.refs.openRef) != napi_ok) ||
+            (hasPulse && napi_create_reference(env, vPulse, 0u, &newRefs.refs.pulseRef) != napi_ok) ||
+            (hasStream && napi_create_reference(env, vStream, 0u, &newRefs.refs.streamRef) != napi_ok) ||
+            (hasClose && napi_create_reference(env, vClose, 0u, &newRefs.refs.closeRef) != napi_ok)) {
+            return nullptr;
+        }
+
+        // Stage map node allocation BEFORE mutating C11 state so commit is strictly noexcept.
+        auto [it, inserted] = ab->outHandlers.try_emplace(key);
+
+        const OgmrStatus st =
+            ogmrAdapterBuilderSetOutHandler(ab->ptr, locusTag, measureId, conceptId, &cHandler);
+        if (st != OGMR_STATUS_OK) {
+            if (inserted) ab->outHandlers.erase(it);
+            return throwOgmrError(env, st, "ogmrAdapterBuilderSetOutHandler");
+        }
+
+        if (!inserted) {
+            it->second.deleteAll(env);
+        }
+        it->second = newRefs.release();
+        return makeUndefined(env);
+    });
+}
+
+napi_value jsAdapterBuilderSetMergeLociForLocus(napi_env env, napi_callback_info info) {
+    return runNapi(env, [&]() -> napi_value {
+        size_t argc = 3u;
+        napi_value argv[3]{};
+        if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok) return nullptr;
+        AdapterBuilderBox* ab = nullptr;
+        uint32_t locusTag = 0u;
+        if (argc < 3u ||
+            !unwrapBox<AdapterBuilderBox, BoxKind::AdapterBuilder>(env, argv[0], ab, "AdapterBuilder") ||
+            !getU32(env, argv[1], locusTag, "locusTag")) {
+            return nullptr;
+        }
+
+        if (isNullOrUndefined(env, argv[2])) {
+            const OgmrStatus st = ogmrAdapterBuilderSetMergeLociForLocus(ab->ptr, locusTag, nullptr);
+            if (st != OGMR_STATUS_OK) return throwOgmrError(env, st, "ogmrAdapterBuilderSetMergeLociForLocus");
+            auto it = ab->mergeLociForLocus.find(locusTag);
+            if (it != ab->mergeLociForLocus.end()) {
+                if (it->second) napi_delete_reference(env, it->second);
+                ab->mergeLociForLocus.erase(it);
+            }
+            return makeUndefined(env);
+        }
+
+        napi_valuetype vt = napi_undefined;
+        if (napi_typeof(env, argv[2], &vt) != napi_ok || vt != napi_function) {
+            napi_throw_type_error(
+                env, nullptr, "ogmrAdapterBuilderSetMergeLociForLocus callback must be a function or null");
+            return nullptr;
+        }
+
+        ScopedNapiRef newRef(env);
+        if (napi_create_reference(env, argv[2], 0u, &newRef.ref) != napi_ok) return nullptr;
+
+        // Stage map node allocation BEFORE mutating C11 state so commit is strictly noexcept.
+        auto [it, inserted] = ab->mergeLociForLocus.try_emplace(locusTag, nullptr);
+
+        const OgmrStatus st =
+            ogmrAdapterBuilderSetMergeLociForLocus(ab->ptr, locusTag, &trampolineSpecMergeLoci);
+        if (st != OGMR_STATUS_OK) {
+            if (inserted) ab->mergeLociForLocus.erase(it);
+            return throwOgmrError(env, st, "ogmrAdapterBuilderSetMergeLociForLocus");
+        }
+
+        if (!inserted && it->second) {
+            napi_delete_reference(env, it->second);
+        }
+        it->second = newRef.release();
+        return makeUndefined(env);
+    });
 }
 
 napi_value jsAdapterBuilderClear(napi_env env, napi_callback_info info) {
@@ -3530,10 +4229,6 @@ napi_value jsAdapterBuilderClear(napi_env env, napi_callback_info info) {
         const OgmrStatus st = ogmrAdapterBuilderClear(ab->ptr);
         if (st != OGMR_STATUS_OK) return throwOgmrError(env, st, "ogmrAdapterBuilderClear");
         ab->clearRefs(env);
-        const OgmrStatus stOpen = ogmrAdapterBuilderSetInChannelOpen(ab->ptr, &trampolineInChannelOpen);
-        if (stOpen != OGMR_STATUS_OK) return throwOgmrError(env, stOpen, "ogmrAdapterBuilderSetInChannelOpen");
-        const OgmrStatus stClose = ogmrAdapterBuilderSetInChannelClose(ab->ptr, &trampolineInChannelClose);
-        if (stClose != OGMR_STATUS_OK) return throwOgmrError(env, stClose, "ogmrAdapterBuilderSetInChannelClose");
         return makeUndefined(env);
     });
 }
@@ -3544,6 +4239,27 @@ bool cloneWeakRef(napi_env env, napi_ref src, napi_ref& dst) noexcept {
     napi_value val = nullptr;
     if (napi_get_reference_value(env, src, &val) != napi_ok || !val) return false;
     return napi_create_reference(env, val, 0u, &dst) == napi_ok;
+}
+
+bool cloneInHandlerRefs(napi_env env, const JsInHandlerRefs& src, JsInHandlerRefs& dst) noexcept {
+    if (!cloneWeakRef(env, src.openRef, dst.openRef) ||
+        !cloneWeakRef(env, src.stepRef, dst.stepRef) ||
+        !cloneWeakRef(env, src.closeRef, dst.closeRef)) {
+        dst.deleteAll(env);
+        return false;
+    }
+    return true;
+}
+
+bool cloneOutHandlerRefs(napi_env env, const JsOutHandlerRefs& src, JsOutHandlerRefs& dst) noexcept {
+    if (!cloneWeakRef(env, src.openRef, dst.openRef) ||
+        !cloneWeakRef(env, src.pulseRef, dst.pulseRef) ||
+        !cloneWeakRef(env, src.streamRef, dst.streamRef) ||
+        !cloneWeakRef(env, src.closeRef, dst.closeRef)) {
+        dst.deleteAll(env);
+        return false;
+    }
+    return true;
 }
 
 napi_value jsAdapterBuilderBuild(napi_env env, napi_callback_info info) {
@@ -3561,17 +4277,38 @@ napi_value jsAdapterBuilderBuild(napi_env env, napi_callback_info info) {
         if (st != OGMR_STATUS_OK) return throwOgmrError(env, st, "ogmrAdapterBuilderBuild");
 
         ScopedCallbacksPtr cbs(env, new JsAdapterCallbacks());
-        if (!cloneWeakRef(env, ab->inChannelOpenRef, cbs->inChannelOpenRef) ||
-            !cloneWeakRef(env, ab->inChannelStepRef, cbs->inChannelStepRef) ||
-            !cloneWeakRef(env, ab->inChannelCloseRef, cbs->inChannelCloseRef) ||
-            !cloneWeakRef(env, ab->outChannelOpenRef, cbs->outChannelOpenRef) ||
-            !cloneWeakRef(env, ab->outChannelPulseRef, cbs->outChannelPulseRef) ||
-            !cloneWeakRef(env, ab->outChannelStreamRef, cbs->outChannelStreamRef) ||
-            !cloneWeakRef(env, ab->outChannelCloseRef, cbs->outChannelCloseRef) ||
+        cbs->strictFlags = ab->strictFlags;
+        if (!cloneInHandlerRefs(env, ab->globalIn, cbs->globalIn) ||
+            !cloneOutHandlerRefs(env, ab->globalOut, cbs->globalOut) ||
             !cloneWeakRef(env, ab->mergeRef, cbs->mergeRef) ||
             !cloneWeakRef(env, ab->diagRef, cbs->diagRef) ||
-            !cloneWeakRef(env, ab->cancelResidualRef, cbs->cancelResidualRef)) {
+            !cloneWeakRef(env, ab->cancelResidualRef, cbs->cancelResidualRef) ||
+            !cloneWeakRef(env, ab->classifyLocusRef, cbs->classifyLocusRef)) {
             return throwOgmrError(env, OGMR_STATUS_OUT_OF_MEMORY, "ogmrAdapterBuilderBuild");
+        }
+        cbs->inHandlers.reserve(ab->inHandlers.size());
+        for (const auto& kv : ab->inHandlers) {
+            auto [it, inserted] = cbs->inHandlers.try_emplace(kv.first);
+            (void)inserted;
+            if (!cloneInHandlerRefs(env, kv.second, it->second)) {
+                return throwOgmrError(env, OGMR_STATUS_OUT_OF_MEMORY, "ogmrAdapterBuilderBuild");
+            }
+        }
+        cbs->outHandlers.reserve(ab->outHandlers.size());
+        for (const auto& kv : ab->outHandlers) {
+            auto [it, inserted] = cbs->outHandlers.try_emplace(kv.first);
+            (void)inserted;
+            if (!cloneOutHandlerRefs(env, kv.second, it->second)) {
+                return throwOgmrError(env, OGMR_STATUS_OUT_OF_MEMORY, "ogmrAdapterBuilderBuild");
+            }
+        }
+        cbs->mergeLociForLocus.reserve(ab->mergeLociForLocus.size());
+        for (const auto& kv : ab->mergeLociForLocus) {
+            auto [it, inserted] = cbs->mergeLociForLocus.try_emplace(kv.first, nullptr);
+            (void)inserted;
+            if (!cloneWeakRef(env, kv.second, it->second)) {
+                return throwOgmrError(env, OGMR_STATUS_OUT_OF_MEMORY, "ogmrAdapterBuilderBuild");
+            }
         }
 
         auto box = std::make_unique<AdapterBox>(nullptr, nullptr);
@@ -3611,6 +4348,30 @@ napi_value jsAdapterAddRef(napi_env env, napi_callback_info info) {
         if (argc < 1u || !unwrapBox<AdapterBox, BoxKind::Adapter>(env, argv[0], a, "Adapter")) return nullptr;
         a->addRef();
         return makeUndefined(env);
+    });
+}
+
+napi_value jsAdapterValidateGraph(napi_env env, napi_callback_info info) {
+    return runNapi(env, [&]() -> napi_value {
+        size_t argc = 2u;
+        napi_value argv[2]{};
+        if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok) return nullptr;
+        AdapterBox* a = nullptr;
+        GraphBox* g = nullptr;
+        if (argc < 2u ||
+            !unwrapBox<AdapterBox, BoxKind::Adapter>(env, argv[0], a, "Adapter") ||
+            !unwrapBox<GraphBox, BoxKind::Graph>(env, argv[1], g, "Graph")) {
+            return nullptr;
+        }
+        OgmrValidationError valErr{};
+        const OgmrStatus st = ogmrAdapterValidateGraph(a->ptr, g->ptr, &valErr);
+        if (st == OGMR_STATUS_OK) {
+            return makeNull(env);
+        }
+        if (st == OGMR_STATUS_VALIDATION_FAILED) {
+            return createValidationErrorObject(env, valErr);
+        }
+        return throwOgmrError(env, st, "ogmrAdapterValidateGraph");
     });
 }
 
@@ -3676,15 +4437,27 @@ napi_value jsExecutionCreate(napi_env env, napi_callback_info info) {
             if (present && !isNullOrUndefined(env, v)) {
                 uint32_t rawMode = 0u;
                 if (!getU32(env, v, rawMode, "stepMode")) return nullptr;
-                static_assert(sizeof(desc.stepMode) == sizeof(uint32_t), "OgmrStepMode must be 32-bit");
-                std::memcpy(&desc.stepMode, &rawMode, sizeof(uint32_t));
+                if (rawMode != static_cast<uint32_t>(OGMR_STEP_MODE_FIXED) &&
+                    rawMode != static_cast<uint32_t>(OGMR_STEP_MODE_EXACT_SUBSTEP)) {
+                    return throwOgmrError(env, OGMR_STATUS_INVALID_ARGUMENT, "ogmrExecutionCreate");
+                }
+                desc.stepMode = static_cast<OgmrStepMode>(rawMode);
             }
             descPtr = &desc;
         }
 
         ScopedOgmrHandle<OgmrExecution, ogmrExecutionRelease> exec;
         const OgmrStatus st = ogmrExecutionCreate(g->ptr, a->ptr, descPtr, exec.put());
-        if (st != OGMR_STATUS_OK) return throwOgmrError(env, st, "ogmrExecutionCreate");
+        if (st != OGMR_STATUS_OK) {
+            if (st == OGMR_STATUS_VALIDATION_FAILED) {
+                OgmrValidationError valErr{};
+                if (ogmrAdapterValidateGraph(a->ptr, g->ptr, &valErr) == OGMR_STATUS_VALIDATION_FAILED &&
+                    valErr.code != OGMR_VALIDATION_ERROR_NONE) {
+                    return throwOgmrError(env, st, "ogmrExecutionCreate", nullptr, &valErr);
+                }
+            }
+            return throwOgmrError(env, st, "ogmrExecutionCreate");
+        }
 
         ScopedCallbacksPtr cbs(env, nullptr);
         if (a->cbs) {
@@ -3927,7 +4700,7 @@ extern "C" OGMR_NODE_EXPORT napi_value napi_register_module_v1(napi_env env, nap
             makeMethod("graphGetEntryCount", &jsGraphGetEntryCount),
             makeMethod("graphGetEntryAt", &jsGraphGetEntryAt),
             makeMethod("graphDumpJson", &jsGraphDumpJson),
-            // AdapterBuilder (14)
+            // AdapterBuilder (20)
             makeMethod("adapterBuilderCreate", &jsAdapterBuilderCreate),
             makeMethod("adapterBuilderSetInChannelOpen", &jsAdapterBuilderSetInChannelOpen),
             makeMethod("adapterBuilderSetInChannelStep", &jsAdapterBuilderSetInChannelStep),
@@ -3939,11 +4712,18 @@ extern "C" OGMR_NODE_EXPORT napi_value napi_register_module_v1(napi_env env, nap
             makeMethod("adapterBuilderSetMergeLoci", &jsAdapterBuilderSetMergeLoci),
             makeMethod("adapterBuilderSetDiagnostic", &jsAdapterBuilderSetDiagnostic),
             makeMethod("adapterBuilderSetCancelResidual", &jsAdapterBuilderSetCancelResidual),
+            makeMethod("adapterBuilderSetStrictFlags", &jsAdapterBuilderSetStrictFlags),
+            makeMethod("adapterBuilderSetUnhandledLocusPolicy", &jsAdapterBuilderSetUnhandledLocusPolicy),
+            makeMethod("adapterBuilderSetClassifyLocus", &jsAdapterBuilderSetClassifyLocus),
+            makeMethod("adapterBuilderSetInHandler", &jsAdapterBuilderSetInHandler),
+            makeMethod("adapterBuilderSetOutHandler", &jsAdapterBuilderSetOutHandler),
+            makeMethod("adapterBuilderSetMergeLociForLocus", &jsAdapterBuilderSetMergeLociForLocus),
             makeMethod("adapterBuilderClear", &jsAdapterBuilderClear),
             makeMethod("adapterBuilderBuild", &jsAdapterBuilderBuild),
             makeMethod("adapterBuilderRelease", &jsAdapterBuilderRelease),
-            // Adapter (2)
+            // Adapter (3)
             makeMethod("adapterAddRef", &jsAdapterAddRef),
+            makeMethod("adapterValidateGraph", &jsAdapterValidateGraph),
             makeMethod("adapterRelease", &jsAdapterRelease),
             // Execution (5)
             makeMethod("executionCreate", &jsExecutionCreate),

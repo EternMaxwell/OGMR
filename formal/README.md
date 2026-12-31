@@ -20,7 +20,7 @@ lake build
 
 | Target | Entrypoint | Role |
 | --- | --- | --- |
-| `OGMR` | `OGMR.lean` | 27-module formal library (Tiers 0–3, examples, doc strings, zh-CN registry) |
+| `OGMR` | `OGMR.lean` | 28-module formal library (Tiers 0–3 including `OGMR.Interface.AdapterSpecialization`, examples, doc strings, zh-CN registry) |
 | `ogmr_verify` | `Main.lean` | Verified scenario runner and batch differential oracle |
 | `ogmr_spec_gen` | `SpecGen.lean` | Specification, C11 header, and ABI verification compiler |
 

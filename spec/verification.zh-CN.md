@@ -19,12 +19,12 @@
 
 | 核验项 | 内核反射结果 |
 |---|---|
-| 规范单元与证明（`Def` / `Unit` / `Prop` / `Example`） | `15` 定义 + `15` 定理单元 + `105` 性质定理（外加 `7` 组非规范示例） |
-| 分层条目数（Theory / Runtime / Interface / 示例） | `31` / `80` / `24` / `7` |
+| 规范单元与证明（`Def` / `Unit` / `Prop` / `Example`） | `16` 定义 + `15` 定理单元 + `112` 性质定理（外加 `7` 组非规范示例） |
+| 分层条目数（Theory / Runtime / Interface / 示例） | `31` / `80` / `32` / `7` |
 | 受审 TCB 义务（Tier 0–1 / Tier 2 / Tier 3） | Tier 0–1：`0` / Tier 2：`13` 项宿主边界义务 / Tier 3：`21` 项 ABI 与宿主边界义务 |
-| 已验证用户定理（公开 / 全部） | `644` / `1134` |
+| 已验证用户定理（公开 / 全部） | `651` / `1147` |
 | 基础公理 | `propext`, `Classical.choice`, `Quot.sound` |
-| C11 二进制 ABI 校验 | C11 `_Static_assert` 校验版本宏、9 个枚举的取值与宽度以及 31 个结构体的 64 位布局（`sizeof`、`alignof`、逐字段 `offsetof`）；类型化函数指针检查校验全部 82 个导出函数与 14 个回调签名。 |
+| C11 二进制 ABI 校验 | C11 `_Static_assert` 校验版本宏、11 个枚举的取值与宽度以及 33 个结构体的 64 位布局（`sizeof`、`alignof`、逐字段 `offsetof`）；类型化函数指针检查校验全部 89 个导出函数与 15 个回调签名。 |
 
 ---
 
@@ -54,13 +54,13 @@
 
 | 编号 | 对象 / API | 宿主 / ABI 边界义务 | 验证依据 |
 |---|---|---|---|
-| `TCB-T3-01` | <details><summary>共 85 项：`ABI.header.versionMacros`, `ABI.header.linkageAndCallConv`, `ABI.header.scalarSentinels` 等</summary>`ABI.header.versionMacros`, `ABI.header.linkageAndCallConv`, `ABI.header.scalarSentinels`, `ogmrContextCreate`, `ogmrContextAddRef`, `ogmrContextRelease`, `ogmrLexiconBuilderCreate`, `ogmrLexiconBuilderImport`, `ogmrLexiconBuilderAddMeasure`, `ogmrLexiconBuilderAddConversion`, `ogmrLexiconBuilderAddConcept`, `ogmrLexiconBuilderLoadJson`, `ogmrLexiconBuilderClear`, `ogmrLexiconBuilderBuild`, `ogmrLexiconBuilderGetLastError`, `ogmrLexiconBuilderRelease`, `ogmrLexiconAddRef`, `ogmrLexiconRelease`, `ogmrLexiconFindMeasure`, `ogmrLexiconFindConcept`, `ogmrLexiconGetMeasureCount`, `ogmrLexiconGetMeasureAt`, `ogmrLexiconGetMeasureInfo`, `ogmrLexiconGetConceptCount`, `ogmrLexiconGetConceptAt`, `ogmrLexiconGetConceptInfo`, `ogmrLexiconGetConversionCount`, `ogmrLexiconGetConversionAt`, `ogmrLexiconGetConversionRoute`, `ogmrLexiconDumpJson`, `ogmrGraphBuilderCreate`, `ogmrGraphBuilderAddNode`, `ogmrGraphBuilderAddInstance`, `ogmrGraphBuilderGetInstanceNode`, `ogmrGraphBuilderAddChannel`, `ogmrGraphBuilderLoadJson`, `ogmrGraphBuilderClear`, `ogmrGraphBuilderBuild`, `ogmrGraphBuilderGetLastError`, `ogmrGraphBuilderRelease`, `ogmrGraphAddRef`, `ogmrGraphRelease`, `ogmrGraphGetNodeCount`, `ogmrGraphGetNodeAt`, `ogmrGraphGetNodeInfo`, `ogmrGraphGetChannelCount`, `ogmrGraphGetChannelAt`, `ogmrGraphGetInstanceCount`, `ogmrGraphGetInstanceAt`, `ogmrGraphGetInstanceInfo`, `ogmrGraphGetEntryCount`, `ogmrGraphGetEntryAt`, `ogmrGraphDumpJson`, `ogmrAdapterBuilderCreate`, `ogmrAdapterBuilderSetInChannelOpen`, `ogmrAdapterBuilderSetInChannelStep`, `ogmrAdapterBuilderSetInChannelClose`, `ogmrAdapterBuilderSetOutChannelOpen`, `ogmrAdapterBuilderSetOutChannelPulse`, `ogmrAdapterBuilderSetOutChannelStream`, `ogmrAdapterBuilderSetOutChannelClose`, `ogmrAdapterBuilderSetMergeLoci`, `ogmrAdapterBuilderSetDiagnostic`, `ogmrAdapterBuilderSetCancelResidual`, `ogmrAdapterBuilderClear`, `ogmrAdapterBuilderBuild`, `ogmrAdapterBuilderRelease`, `ogmrAdapterAddRef`, `ogmrAdapterRelease`, `ogmrChannelOpenContextSetBandwidth`, `ogmrChannelOpenContextSetOutLocus`, `ogmrChannelOpenContextClose`, `ogmrInChannelContextSupply`, `ogmrInChannelContextSetOutLocus`, `ogmrInChannelContextClose`, `ogmrOutChannelContextConsume`, `ogmrOutChannelContextAddMatch`, `ogmrOutChannelContextSetOutLocus`, `ogmrOutChannelContextClose`, `ogmrLocusSinkWrite`, `ogmrExecutionCreate`, `ogmrExecutionStep`, `ogmrExecutionCancel`, `ogmrExecutionGetState`, `ogmrExecutionRelease`</details> | C11 宏、枚举和布局静态断言以及导出函数和回调的类型化签名检查 | C11 ABI 静态校验（`native/tests/ogmr_abi_check.c`） |
+| `TCB-T3-01` | <details><summary>共 92 项：`ABI.header.versionMacros`, `ABI.header.linkageAndCallConv`, `ABI.header.scalarSentinels` 等</summary>`ABI.header.versionMacros`, `ABI.header.linkageAndCallConv`, `ABI.header.scalarSentinels`, `ogmrContextCreate`, `ogmrContextAddRef`, `ogmrContextRelease`, `ogmrLexiconBuilderCreate`, `ogmrLexiconBuilderImport`, `ogmrLexiconBuilderAddMeasure`, `ogmrLexiconBuilderAddConversion`, `ogmrLexiconBuilderAddConcept`, `ogmrLexiconBuilderLoadJson`, `ogmrLexiconBuilderClear`, `ogmrLexiconBuilderBuild`, `ogmrLexiconBuilderGetLastError`, `ogmrLexiconBuilderRelease`, `ogmrLexiconAddRef`, `ogmrLexiconRelease`, `ogmrLexiconFindMeasure`, `ogmrLexiconFindConcept`, `ogmrLexiconGetMeasureCount`, `ogmrLexiconGetMeasureAt`, `ogmrLexiconGetMeasureInfo`, `ogmrLexiconGetConceptCount`, `ogmrLexiconGetConceptAt`, `ogmrLexiconGetConceptInfo`, `ogmrLexiconGetConversionCount`, `ogmrLexiconGetConversionAt`, `ogmrLexiconGetConversionRoute`, `ogmrLexiconDumpJson`, `ogmrGraphBuilderCreate`, `ogmrGraphBuilderAddNode`, `ogmrGraphBuilderAddInstance`, `ogmrGraphBuilderGetInstanceNode`, `ogmrGraphBuilderAddChannel`, `ogmrGraphBuilderLoadJson`, `ogmrGraphBuilderClear`, `ogmrGraphBuilderBuild`, `ogmrGraphBuilderGetLastError`, `ogmrGraphBuilderRelease`, `ogmrGraphAddRef`, `ogmrGraphRelease`, `ogmrGraphGetNodeCount`, `ogmrGraphGetNodeAt`, `ogmrGraphGetNodeInfo`, `ogmrGraphGetChannelCount`, `ogmrGraphGetChannelAt`, `ogmrGraphGetInstanceCount`, `ogmrGraphGetInstanceAt`, `ogmrGraphGetInstanceInfo`, `ogmrGraphGetEntryCount`, `ogmrGraphGetEntryAt`, `ogmrGraphDumpJson`, `ogmrAdapterBuilderCreate`, `ogmrAdapterBuilderSetInChannelOpen`, `ogmrAdapterBuilderSetInChannelStep`, `ogmrAdapterBuilderSetInChannelClose`, `ogmrAdapterBuilderSetOutChannelOpen`, `ogmrAdapterBuilderSetOutChannelPulse`, `ogmrAdapterBuilderSetOutChannelStream`, `ogmrAdapterBuilderSetOutChannelClose`, `ogmrAdapterBuilderSetMergeLoci`, `ogmrAdapterBuilderSetDiagnostic`, `ogmrAdapterBuilderSetCancelResidual`, `ogmrAdapterBuilderSetStrictFlags`, `ogmrAdapterBuilderSetUnhandledLocusPolicy`, `ogmrAdapterBuilderSetClassifyLocus`, `ogmrAdapterBuilderSetInHandler`, `ogmrAdapterBuilderSetOutHandler`, `ogmrAdapterBuilderSetMergeLociForLocus`, `ogmrAdapterBuilderClear`, `ogmrAdapterBuilderBuild`, `ogmrAdapterBuilderRelease`, `ogmrAdapterAddRef`, `ogmrAdapterValidateGraph`, `ogmrAdapterRelease`, `ogmrChannelOpenContextSetBandwidth`, `ogmrChannelOpenContextSetOutLocus`, `ogmrChannelOpenContextClose`, `ogmrInChannelContextSupply`, `ogmrInChannelContextSetOutLocus`, `ogmrInChannelContextClose`, `ogmrOutChannelContextConsume`, `ogmrOutChannelContextAddMatch`, `ogmrOutChannelContextSetOutLocus`, `ogmrOutChannelContextClose`, `ogmrLocusSinkWrite`, `ogmrExecutionCreate`, `ogmrExecutionStep`, `ogmrExecutionCancel`, `ogmrExecutionGetState`, `ogmrExecutionRelease`</details> | C11 宏、枚举和布局静态断言以及导出函数和回调的类型化签名检查 | C11 ABI 静态校验（`native/tests/ogmr_abi_check.c`） |
 | `TCB-T3-02` | `ABI.outputClearing` | 全部输出句柄、值 ID 与输出结构体指针在函数入口先清零或全零初始化 | 宿主一致性测试（`native/tests/test_c_api_gtest.cpp`、`native/tests/test_conformance_scenarios.cpp`、`bindings/node/test/binding.test.ts`） |
 | `TCB-T3-03` | <details><summary>共 13 项：`ABI.nullSafeRelease`, `ogmrContextAddRef`, `ogmrContextRelease` 等</summary>`ABI.nullSafeRelease`, `ogmrContextAddRef`, `ogmrContextRelease`, `ogmrLexiconBuilderRelease`, `ogmrLexiconAddRef`, `ogmrLexiconRelease`, `ogmrGraphBuilderRelease`, `ogmrGraphAddRef`, `ogmrGraphRelease`, `ogmrAdapterBuilderRelease`, `ogmrAdapterAddRef`, `ogmrAdapterRelease`, `ogmrExecutionRelease`</details> | `NULL` 安全 `AddRef`/`Release` 空操作与无序释放下的原子引用计数保活 | 宿主一致性与内存检测构建（`native/tests/test_c_api_gtest.cpp`、`bindings/node/test/binding.test.ts`、AddressSanitizer） |
 | `TCB-T3-04` | `ABI.locusAlignment` | 非空 `OgmrBytesView` Locus 切片满足至少 `max(16, alignof(max_align_t))` 字节（64 位平台 16 字节）对齐 | 宿主一致性与内存检测构建（`native/tests/test_c_api_gtest.cpp`、`bindings/node/test/binding.test.ts`、AddressSanitizer） |
 | `TCB-T3-05` | `ABI.countBeforePtr` | 计数在前数组视图（`count == 0 \|\| ptr != NULL`）校验 | 宿主一致性测试（`native/tests/test_c_api_gtest.cpp`、`native/tests/test_conformance_scenarios.cpp`、`bindings/node/test/binding.test.ts`） |
 | `TCB-T3-06` | `ABI.concurrency` | 宿主内存分配器与不可变句柄的无锁跨线程共享 | 宿主一致性与内存检测构建（`native/tests/test_c_api_gtest.cpp`、`bindings/node/test/binding.test.ts`、AddressSanitizer） |
-| `TCB-T3-07` | <details><summary>共 22 项：`ABI.borrowedViews`, `ogmrLexiconFindMeasure`, `ogmrLexiconFindConcept` 等</summary>`ABI.borrowedViews`, `ogmrLexiconFindMeasure`, `ogmrLexiconFindConcept`, `ogmrLexiconGetMeasureCount`, `ogmrLexiconGetMeasureAt`, `ogmrLexiconGetMeasureInfo`, `ogmrLexiconGetConceptCount`, `ogmrLexiconGetConceptAt`, `ogmrLexiconGetConceptInfo`, `ogmrLexiconGetConversionCount`, `ogmrLexiconGetConversionAt`, `ogmrLexiconGetConversionRoute`, `ogmrGraphGetNodeCount`, `ogmrGraphGetNodeAt`, `ogmrGraphGetNodeInfo`, `ogmrGraphGetChannelCount`, `ogmrGraphGetChannelAt`, `ogmrGraphGetInstanceCount`, `ogmrGraphGetInstanceAt`, `ogmrGraphGetInstanceInfo`, `ogmrGraphGetEntryCount`, `ogmrGraphGetEntryAt`</details> | 只读查询越界检查以及绑定至所属不可变句柄生命周期的借用视图安全 | 宿主一致性测试（`native/tests/test_c_api_gtest.cpp`、`native/tests/test_conformance_scenarios.cpp`、`bindings/node/test/binding.test.ts`） |
+| `TCB-T3-07` | <details><summary>共 23 项：`ABI.borrowedViews`, `ogmrLexiconFindMeasure`, `ogmrLexiconFindConcept` 等</summary>`ABI.borrowedViews`, `ogmrLexiconFindMeasure`, `ogmrLexiconFindConcept`, `ogmrLexiconGetMeasureCount`, `ogmrLexiconGetMeasureAt`, `ogmrLexiconGetMeasureInfo`, `ogmrLexiconGetConceptCount`, `ogmrLexiconGetConceptAt`, `ogmrLexiconGetConceptInfo`, `ogmrLexiconGetConversionCount`, `ogmrLexiconGetConversionAt`, `ogmrLexiconGetConversionRoute`, `ogmrGraphGetNodeCount`, `ogmrGraphGetNodeAt`, `ogmrGraphGetNodeInfo`, `ogmrGraphGetChannelCount`, `ogmrGraphGetChannelAt`, `ogmrGraphGetInstanceCount`, `ogmrGraphGetInstanceAt`, `ogmrGraphGetInstanceInfo`, `ogmrGraphGetEntryCount`, `ogmrGraphGetEntryAt`, `ogmrAdapterValidateGraph`</details> | 只读查询越界检查以及绑定至所属不可变句柄生命周期的借用视图安全 | 宿主一致性测试（`native/tests/test_c_api_gtest.cpp`、`native/tests/test_conformance_scenarios.cpp`、`bindings/node/test/binding.test.ts`） |
 | `TCB-T3-08` | <details><summary>共 5 项：`ABI.borrowedViews`, `ogmrLexiconBuilderLoadJson`, `ogmrLexiconDumpJson` 等</summary>`ABI.borrowedViews`, `ogmrLexiconBuilderLoadJson`, `ogmrLexiconDumpJson`, `ogmrGraphBuilderLoadJson`, `ogmrGraphDumpJson`</details> | 宿主 JSON 词法语法解析、Schema 校验及经 `OgmrContext` 分配器分配并通过 `OgmrStringSinkFn` 交付的序列化 | JSON Schema、测试向量与宿主一致性（`spec/schemas/*.json`、`spec/vectors/*.json`、`native/tests/test_c_api_gtest.cpp`） |
 | `TCB-T3-09` | `ABI.compileTimeExactness` | 构建期有理数校验、规范 APSP、拓扑带宽求解与单次偶舍入 binary64 物化 | 宿主一致性与差分模糊测试（`native/tests/test_c_api_gtest.cpp`、`native/tests/test_conformance_scenarios.cpp`、`native/tests/test_differential_fuzz.cpp`） |
 | `TCB-T3-10` | `ABI.runtimeBinary64Boundary`, `ogmrExecutionCancel` | 运行期 binary64 ABI 边界：有界终止、不造量、向下安全的 `budget`/`dTau`/`cancelResidual` 投影、回调后零分配提交、每槽 `<= 16 * DBL_MAX` 溢出饱和、`<= 1 ULP` 回调量化，以及在连续 `OUT(NONE)` 刷新与 `ogmrExecutionCancel` 槽位上保留或省略低于 `DBL_TRUE_MIN` 的余量而不发出零值回调（离散溢出将低于 `DBL_TRUE_MIN` 的余量向下投影为 `0.0`） | 宿主一致性与差分模糊测试（`native/tests/test_c_api_gtest.cpp`、`native/tests/test_conformance_scenarios.cpp`、`native/tests/test_differential_fuzz.cpp`） |
@@ -70,9 +70,9 @@
 | `TCB-T3-14` | `OGMR_DIAGNOSTIC_CODE_BANDWIDTH_CLAMPED` | IEEE-754 `NaN`/`-∞` 开启带宽钳制为 `0` | 宿主一致性测试（`native/tests/test_c_api_gtest.cpp`、`native/tests/test_conformance_scenarios.cpp`、`bindings/node/test/binding.test.ts`） |
 | `TCB-T3-15` | `OGMR_DIAGNOSTIC_CODE_SUPPLIED_CLAMPED` | IEEE-754 `NaN`/`±∞` 供给量钳制为 `0` | 宿主一致性测试（`native/tests/test_c_api_gtest.cpp`、`native/tests/test_conformance_scenarios.cpp`、`bindings/node/test/binding.test.ts`） |
 | `TCB-T3-16` | `OGMR_DIAGNOSTIC_CODE_CONSUMED_CLAMPED` | IEEE-754 `NaN`/`±∞` 消耗量钳制为 `0` | 宿主一致性测试（`native/tests/test_c_api_gtest.cpp`、`native/tests/test_conformance_scenarios.cpp`、`bindings/node/test/binding.test.ts`） |
-| `TCB-T3-17` | <details><summary>共 56 项：`ogmrContextCreate`, `ogmrLexiconBuilderCreate`, `ogmrLexiconBuilderImport` 等</summary>`ogmrContextCreate`, `ogmrLexiconBuilderCreate`, `ogmrLexiconBuilderImport`, `ogmrLexiconBuilderAddMeasure`, `ogmrLexiconBuilderAddConversion`, `ogmrLexiconBuilderAddConcept`, `ogmrLexiconBuilderLoadJson`, `ogmrLexiconBuilderClear`, `ogmrLexiconBuilderBuild`, `ogmrLexiconBuilderGetLastError`, `ogmrLexiconFindMeasure`, `ogmrLexiconFindConcept`, `ogmrLexiconGetMeasureAt`, `ogmrLexiconGetMeasureInfo`, `ogmrLexiconGetConceptAt`, `ogmrLexiconGetConceptInfo`, `ogmrLexiconGetConversionAt`, `ogmrLexiconGetConversionRoute`, `ogmrLexiconDumpJson`, `ogmrGraphBuilderCreate`, `ogmrGraphBuilderAddNode`, `ogmrGraphBuilderAddInstance`, `ogmrGraphBuilderGetInstanceNode`, `ogmrGraphBuilderAddChannel`, `ogmrGraphBuilderLoadJson`, `ogmrGraphBuilderClear`, `ogmrGraphBuilderBuild`, `ogmrGraphBuilderGetLastError`, `ogmrGraphGetNodeAt`, `ogmrGraphGetNodeInfo`, `ogmrGraphGetChannelAt`, `ogmrGraphGetInstanceAt`, `ogmrGraphGetInstanceInfo`, `ogmrGraphGetEntryAt`, `ogmrGraphDumpJson`, `ogmrAdapterBuilderCreate`, `ogmrAdapterBuilderSetInChannelOpen`, `ogmrAdapterBuilderSetInChannelStep`, `ogmrAdapterBuilderSetInChannelClose`, `ogmrAdapterBuilderSetOutChannelOpen`, `ogmrAdapterBuilderSetOutChannelPulse`, `ogmrAdapterBuilderSetOutChannelStream`, `ogmrAdapterBuilderSetOutChannelClose`, `ogmrAdapterBuilderSetMergeLoci`, `ogmrAdapterBuilderSetDiagnostic`, `ogmrAdapterBuilderSetCancelResidual`, `ogmrAdapterBuilderClear`, `ogmrAdapterBuilderBuild`, `ogmrChannelOpenContextSetOutLocus`, `ogmrInChannelContextSetOutLocus`, `ogmrOutChannelContextAddMatch`, `ogmrOutChannelContextSetOutLocus`, `ogmrLocusSinkWrite`, `ogmrExecutionCreate`, `ogmrExecutionStep`, `ogmrExecutionCancel`</details> | 宿主空指针校验、IEEE-754 `NaN`/`Inf` 过滤与内存不足（OOM）安全返回 | 宿主一致性测试（`native/tests/test_c_api_gtest.cpp`、`native/tests/test_conformance_scenarios.cpp`、`bindings/node/test/binding.test.ts`） |
+| `TCB-T3-17` | <details><summary>共 63 项：`ogmrContextCreate`, `ogmrLexiconBuilderCreate`, `ogmrLexiconBuilderImport` 等</summary>`ogmrContextCreate`, `ogmrLexiconBuilderCreate`, `ogmrLexiconBuilderImport`, `ogmrLexiconBuilderAddMeasure`, `ogmrLexiconBuilderAddConversion`, `ogmrLexiconBuilderAddConcept`, `ogmrLexiconBuilderLoadJson`, `ogmrLexiconBuilderClear`, `ogmrLexiconBuilderBuild`, `ogmrLexiconBuilderGetLastError`, `ogmrLexiconFindMeasure`, `ogmrLexiconFindConcept`, `ogmrLexiconGetMeasureAt`, `ogmrLexiconGetMeasureInfo`, `ogmrLexiconGetConceptAt`, `ogmrLexiconGetConceptInfo`, `ogmrLexiconGetConversionAt`, `ogmrLexiconGetConversionRoute`, `ogmrLexiconDumpJson`, `ogmrGraphBuilderCreate`, `ogmrGraphBuilderAddNode`, `ogmrGraphBuilderAddInstance`, `ogmrGraphBuilderGetInstanceNode`, `ogmrGraphBuilderAddChannel`, `ogmrGraphBuilderLoadJson`, `ogmrGraphBuilderClear`, `ogmrGraphBuilderBuild`, `ogmrGraphBuilderGetLastError`, `ogmrGraphGetNodeAt`, `ogmrGraphGetNodeInfo`, `ogmrGraphGetChannelAt`, `ogmrGraphGetInstanceAt`, `ogmrGraphGetInstanceInfo`, `ogmrGraphGetEntryAt`, `ogmrGraphDumpJson`, `ogmrAdapterBuilderCreate`, `ogmrAdapterBuilderSetInChannelOpen`, `ogmrAdapterBuilderSetInChannelStep`, `ogmrAdapterBuilderSetInChannelClose`, `ogmrAdapterBuilderSetOutChannelOpen`, `ogmrAdapterBuilderSetOutChannelPulse`, `ogmrAdapterBuilderSetOutChannelStream`, `ogmrAdapterBuilderSetOutChannelClose`, `ogmrAdapterBuilderSetMergeLoci`, `ogmrAdapterBuilderSetDiagnostic`, `ogmrAdapterBuilderSetCancelResidual`, `ogmrAdapterBuilderSetStrictFlags`, `ogmrAdapterBuilderSetUnhandledLocusPolicy`, `ogmrAdapterBuilderSetClassifyLocus`, `ogmrAdapterBuilderSetInHandler`, `ogmrAdapterBuilderSetOutHandler`, `ogmrAdapterBuilderSetMergeLociForLocus`, `ogmrAdapterBuilderClear`, `ogmrAdapterBuilderBuild`, `ogmrAdapterValidateGraph`, `ogmrChannelOpenContextSetOutLocus`, `ogmrInChannelContextSetOutLocus`, `ogmrOutChannelContextAddMatch`, `ogmrOutChannelContextSetOutLocus`, `ogmrLocusSinkWrite`, `ogmrExecutionCreate`, `ogmrExecutionStep`, `ogmrExecutionCancel`</details> | 宿主空指针校验、IEEE-754 `NaN`/`Inf` 过滤与内存不足（OOM）安全返回 | 宿主一致性测试（`native/tests/test_c_api_gtest.cpp`、`native/tests/test_conformance_scenarios.cpp`、`bindings/node/test/binding.test.ts`） |
 | `TCB-T3-18` | <details><summary>共 6 项：`ogmrLexiconBuilderAddMeasure`, `ogmrLexiconBuilderAddConcept`, `ogmrLexiconBuilderLoadJson` 等</summary>`ogmrLexiconBuilderAddMeasure`, `ogmrLexiconBuilderAddConcept`, `ogmrLexiconBuilderLoadJson`, `ogmrLexiconFindMeasure`, `ogmrLexiconFindConcept`, `ogmrGraphBuilderLoadJson`</details> | UTF-8 `OgmrStringView` 长度解析（`OGMR_STRLEN`）与非空校验 | 宿主一致性测试（`native/tests/test_c_api_gtest.cpp`、`native/tests/test_conformance_scenarios.cpp`、`bindings/node/test/binding.test.ts`） |
-| `TCB-T3-19` | `ogmrAdapterBuilderBuild` | `ogmrAdapterBuilderBuild` 对全部 5 项必填适配器回调的校验及无状态不可变 `OgmrAdapter` 编译 | 宿主一致性测试（`native/tests/test_c_api_gtest.cpp`、`native/tests/test_conformance_scenarios.cpp`、`bindings/node/test/binding.test.ts`） |
+| `TCB-T3-19` | `ogmrAdapterBuilderBuild` | `ogmrAdapterBuilderBuild` 对全局回退与特化处理器完整性的校验（拒绝部分配置的全局 `IN`/`OUT` 回调集）及无状态不可变 `OgmrAdapter` 编译 | 宿主一致性测试（`native/tests/test_c_api_gtest.cpp`、`native/tests/test_conformance_scenarios.cpp`、`bindings/node/test/binding.test.ts`） |
 | `TCB-T3-20` | <details><summary>共 11 项：`ogmrChannelOpenContextSetBandwidth`, `ogmrChannelOpenContextSetOutLocus`, `ogmrChannelOpenContextClose` 等</summary>`ogmrChannelOpenContextSetBandwidth`, `ogmrChannelOpenContextSetOutLocus`, `ogmrChannelOpenContextClose`, `ogmrInChannelContextSupply`, `ogmrInChannelContextSetOutLocus`, `ogmrInChannelContextClose`, `ogmrOutChannelContextConsume`, `ogmrOutChannelContextAddMatch`, `ogmrOutChannelContextSetOutLocus`, `ogmrOutChannelContextClose`, `ogmrLocusSinkWrite`</details> | 回调栈帧内作用域上下文 C 指针的瞬时生命周期约束 | 宿主一致性测试（`native/tests/test_c_api_gtest.cpp`、`native/tests/test_conformance_scenarios.cpp`、`bindings/node/test/binding.test.ts`） |
 | `TCB-T3-21` | `ogmrExecutionStep`, `ogmrExecutionCancel`, `ogmrExecutionRelease` | 宿主运行时回调派发在每次适配器回调入口与出口压栈/出栈所属执行实例的活跃回调栈 | 宿主一致性测试（`native/tests/test_c_api_gtest.cpp`、`native/tests/test_conformance_scenarios.cpp`、`bindings/node/test/binding.test.ts`） |
 
@@ -80,7 +80,7 @@
 
 ## 3. 证明索引（Lean 4 定义与定理签名）
 
-第 3.1–3.5 节列出支撑 [theory.zh-CN.md](theory.zh-CN.md)、[runtime.zh-CN.md](runtime.zh-CN.md)、[interface.zh-CN.md](interface.zh-CN.md) 与 [c-api.zh-CN.md](c-api.zh-CN.md) 规范单元与表格的面向规范精选定理（每条 `#proof-<anchor>` 对应 Tier 0–2 中的证明链接）；第 3.6 节给出 `formal/OGMR/` 下全部 `644` 条公开已验证用户定理（含私有辅助定理共 `1134` 条）的完整索引。
+第 3.1–3.5 节列出支撑 [theory.zh-CN.md](theory.zh-CN.md)、[runtime.zh-CN.md](runtime.zh-CN.md)、[interface.zh-CN.md](interface.zh-CN.md) 与 [c-api.zh-CN.md](c-api.zh-CN.md) 规范单元与表格的面向规范精选定理（每条 `#proof-<anchor>` 对应 Tier 0–2 中的证明链接）；第 3.6 节给出 `formal/OGMR/` 下全部 `651` 条公开已验证用户定理（含私有辅助定理共 `1147` 条）的完整索引。
 
 ### 3.1 Tier 0 — 连续核心理论（`theory.zh-CN.md`）
 
@@ -3196,6 +3196,443 @@ theorem OGMR.ApiContract.api_stepRun_cancelRun_guards_complete :
 
 </details>
 
+<a id="proof-iface_adapter_spec"></a>
+#### 适配器特化、覆盖标记与 Locus 分发
+
+**主 Lean 4 声明**：`OGMR.AdapterSpec.SpecializedAdapter` (结构)
+
+| 性质 | Lean 4 定理 |
+|---|---|
+| 覆盖标记位掩码往返与优先级单调性 | `OGMR.AdapterSpec.adapterSpec_strictFlags_and_precedence_monotone` |
+| `LOCUS_TOTAL` 下的静态覆盖全解保证 | `OGMR.AdapterSpec.adapterSpec_strictLocusTotal_guarantees_runtime_total` |
+| Binary64 1-ULP 向下投影与 `OUT(NONE)` 覆盖一致性 | `OGMR.AdapterSpec.adapterSpec_bin64_projection_requires_outNone` |
+| 三类未匹配 Locus 角色下的运行时测度守恒 | `OGMR.AdapterSpec.adapterSpec_unhandledLocus_conservation` |
+| 有状态信道处理器固定与 1:1 开启关闭配对 | `OGMR.AdapterSpec.adapterSpec_handler_pinning_open_close_pairing` |
+| 未配置分类器时的不变性与 v1.0 回调恒等 | `OGMR.AdapterSpec.adapterSpec_unclassified_ignores_nonzero_locus_handlers` |
+| 按 Locus 特化合并的完备分发与拒绝回退 | `OGMR.AdapterSpec.adapterSpec_mergeLoci_locus_dispatch` |
+
+<details>
+<summary>Lean 4 签名（结构 <code>OGMR.AdapterSpec.SpecializedAdapter</code> + 7 条性质定理）</summary>
+
+```lean
+structure OGMR.AdapterSpec.SpecializedAdapter (nM : Nat) (nC : Nat) (W : Type) (Locus : Type) where
+  strictFlags : OGMR.AdapterSpec.AdapterStrictFlags
+  unhandledLocusPolicy : OGMR.AdapterSpec.UnhandledLocusPolicy
+  classifyLocus : Option (W → Locus → OGMR.AdapterSpec.LocusTag)
+  globalIn : Option (OGMR.AdapterSpec.InHandler nM W Locus)
+  inHandlers : OGMR.AdapterSpec.LocusTag →
+      Fin nM → Option (OGMR.AdapterSpec.InHandler nM W Locus)
+  globalOut : Option (OGMR.AdapterSpec.OutConceptHandler nM nC W Locus)
+  outExactHandlers : OGMR.AdapterSpec.LocusTag →
+      Fin nM →
+        Fin nC → Option (OGMR.AdapterSpec.OutConceptHandler nM nC W Locus)
+  outWildcardHandlers : OGMR.AdapterSpec.LocusTag →
+      Fin nC → Option (OGMR.AdapterSpec.OutConceptHandler nM nC W Locus)
+  outNoneDefault : Option (OGMR.AdapterSpec.OutNoneHandler nM nC W Locus)
+  outNoneHandlers : OGMR.AdapterSpec.LocusTag →
+      Fin nM → Option (OGMR.AdapterSpec.OutNoneHandler nM nC W Locus)
+  mergeLociGlobal : Option
+      (W → List (Locus × Rat) → W × OGMR.AdapterSpec.MergeCallbackResult Locus)
+  mergeLociForLocus : OGMR.AdapterSpec.LocusTag →
+      Option
+        (W →
+          List (Locus × Rat) → W × OGMR.AdapterSpec.MergeCallbackResult Locus)
+  onDiagnostic : W → OGMR.Diagnostic → W
+  cancelResidual : W → OGMR.CancelResidualInfo nM Locus → W
+```
+
+```lean
+theorem OGMR.AdapterSpec.adapterSpec_strictFlags_and_precedence_monotone :
+  (∀ (f : OGMR.AdapterSpec.AdapterStrictFlags),
+      OGMR.AdapterSpec.AdapterStrictFlags.fromMask f.toMask = some f) ∧
+    (∀ (mask : Nat),
+        mask > 31 → OGMR.AdapterSpec.AdapterStrictFlags.fromMask mask = none) ∧
+      (OGMR.AdapterSpec.AdapterStrictFlags.strictNone.toMask = 0 ∧
+          OGMR.AdapterSpec.AdapterStrictFlags.strictDefault.toMask = 3 ∧
+            OGMR.AdapterSpec.AdapterStrictFlags.strictAll.toMask = 31) ∧
+        (∀ {nM nC : Nat} {W Locus : Type}
+            (sa : OGMR.AdapterSpec.SpecializedAdapter nM nC W Locus)
+            (f1 f2 : OGMR.AdapterSpec.AdapterStrictFlags),
+            f1.le f2 →
+              (∀ (L : OGMR.AdapterSpec.LocusTag) (m : Fin nM)
+                  (h : OGMR.AdapterSpec.InHandler nM W Locus),
+                  OGMR.AdapterSpec.resolveIn
+                        { strictFlags := f2,
+                          unhandledLocusPolicy := sa.unhandledLocusPolicy,
+                          classifyLocus := sa.classifyLocus, globalIn := sa.globalIn,
+                          inHandlers := sa.inHandlers, globalOut := sa.globalOut,
+                          outExactHandlers := sa.outExactHandlers,
+                          outWildcardHandlers := sa.outWildcardHandlers,
+                          outNoneDefault := sa.outNoneDefault,
+                          outNoneHandlers := sa.outNoneHandlers,
+                          mergeLociGlobal := sa.mergeLociGlobal,
+                          mergeLociForLocus := sa.mergeLociForLocus,
+                          onDiagnostic := sa.onDiagnostic,
+                          cancelResidual := sa.cancelResidual }
+                        L m =
+                      some h →
+                    ∃ h',
+                      OGMR.AdapterSpec.resolveIn
+                          { strictFlags := f1,
+                            unhandledLocusPolicy := sa.unhandledLocusPolicy,
+                            classifyLocus := sa.classifyLocus, globalIn := sa.globalIn,
+                            inHandlers := sa.inHandlers, globalOut := sa.globalOut,
+                            outExactHandlers := sa.outExactHandlers,
+                            outWildcardHandlers := sa.outWildcardHandlers,
+                            outNoneDefault := sa.outNoneDefault,
+                            outNoneHandlers := sa.outNoneHandlers,
+                            mergeLociGlobal := sa.mergeLociGlobal,
+                            mergeLociForLocus := sa.mergeLociForLocus,
+                            onDiagnostic := sa.onDiagnostic,
+                            cancelResidual := sa.cancelResidual }
+                          L m =
+                        some h') ∧
+                (∀ (L : OGMR.AdapterSpec.LocusTag) (m : Fin nM) (c : Fin nC)
+                    (h : OGMR.AdapterSpec.OutConceptHandler nM nC W Locus),
+                    OGMR.AdapterSpec.resolveOutConcept
+                          { strictFlags := f2,
+                            unhandledLocusPolicy := sa.unhandledLocusPolicy,
+                            classifyLocus := sa.classifyLocus, globalIn := sa.globalIn,
+                            inHandlers := sa.inHandlers, globalOut := sa.globalOut,
+                            outExactHandlers := sa.outExactHandlers,
+                            outWildcardHandlers := sa.outWildcardHandlers,
+                            outNoneDefault := sa.outNoneDefault,
+                            outNoneHandlers := sa.outNoneHandlers,
+                            mergeLociGlobal := sa.mergeLociGlobal,
+                            mergeLociForLocus := sa.mergeLociForLocus,
+                            onDiagnostic := sa.onDiagnostic,
+                            cancelResidual := sa.cancelResidual }
+                          L m c =
+                        some h →
+                      ∃ h',
+                        OGMR.AdapterSpec.resolveOutConcept
+                            { strictFlags := f1,
+                              unhandledLocusPolicy := sa.unhandledLocusPolicy,
+                              classifyLocus := sa.classifyLocus, globalIn := sa.globalIn,
+                              inHandlers := sa.inHandlers, globalOut := sa.globalOut,
+                              outExactHandlers := sa.outExactHandlers,
+                              outWildcardHandlers := sa.outWildcardHandlers,
+                              outNoneDefault := sa.outNoneDefault,
+                              outNoneHandlers := sa.outNoneHandlers,
+                              mergeLociGlobal := sa.mergeLociGlobal,
+                              mergeLociForLocus := sa.mergeLociForLocus,
+                              onDiagnostic := sa.onDiagnostic,
+                              cancelResidual := sa.cancelResidual }
+                            L m c =
+                          some h') ∧
+                  ∀ (L : OGMR.AdapterSpec.LocusTag) (m : Fin nM)
+                    (h : OGMR.AdapterSpec.OutNoneHandler nM nC W Locus),
+                    OGMR.AdapterSpec.resolveOutNone
+                          { strictFlags := f2,
+                            unhandledLocusPolicy := sa.unhandledLocusPolicy,
+                            classifyLocus := sa.classifyLocus, globalIn := sa.globalIn,
+                            inHandlers := sa.inHandlers, globalOut := sa.globalOut,
+                            outExactHandlers := sa.outExactHandlers,
+                            outWildcardHandlers := sa.outWildcardHandlers,
+                            outNoneDefault := sa.outNoneDefault,
+                            outNoneHandlers := sa.outNoneHandlers,
+                            mergeLociGlobal := sa.mergeLociGlobal,
+                            mergeLociForLocus := sa.mergeLociForLocus,
+                            onDiagnostic := sa.onDiagnostic,
+                            cancelResidual := sa.cancelResidual }
+                          L m =
+                        some h →
+                      ∃ h',
+                        OGMR.AdapterSpec.resolveOutNone
+                            { strictFlags := f1,
+                              unhandledLocusPolicy := sa.unhandledLocusPolicy,
+                              classifyLocus := sa.classifyLocus, globalIn := sa.globalIn,
+                              inHandlers := sa.inHandlers, globalOut := sa.globalOut,
+                              outExactHandlers := sa.outExactHandlers,
+                              outWildcardHandlers := sa.outWildcardHandlers,
+                              outNoneDefault := sa.outNoneDefault,
+                              outNoneHandlers := sa.outNoneHandlers,
+                              mergeLociGlobal := sa.mergeLociGlobal,
+                              mergeLociForLocus := sa.mergeLociForLocus,
+                              onDiagnostic := sa.onDiagnostic,
+                              cancelResidual := sa.cancelResidual }
+                            L m =
+                          some h') ∧
+          ∀ {nM nC : Nat} {W Locus : Type}
+            (sa : OGMR.AdapterSpec.SpecializedAdapter nM nC W Locus)
+            (L : OGMR.AdapterSpec.LocusTag) (m : Fin nM) (c : Fin nC),
+            sa.strictFlags.strictOutConceptExact = true →
+              OGMR.AdapterSpec.resolveOutConcept sa L m c =
+                OGMR.AdapterSpec.firstSome
+                  (if (L != 0) = true then sa.outExactHandlers L m c else none)
+                  (sa.outExactHandlers 0 m c)
+```
+
+```lean
+theorem OGMR.AdapterSpec.adapterSpec_strictLocusTotal_guarantees_runtime_total :
+  ∀ {nM nC nV : Nat} {W Locus : Type}
+    (sa : OGMR.AdapterSpec.SpecializedAdapter nM nC W Locus)
+    (clex : OGMR.CompiledLexicon nM nC) (g : OGMR.FlowGraph nM nC nV),
+    sa.classifyLocus.isNone = true ∨ sa.strictFlags.strictLocusTotal = true →
+      OGMR.AdapterSpec.AdapterValidForGraph sa clex g →
+        ∃ gProj,
+          OGMR.snapFlowGraphExitWeights g = Except.ok gProj ∧
+            (∀ (v : Fin nV) (L : OGMR.AdapterSpec.LocusTag),
+                OGMR.AdapterSpec.isAutoInEntry gProj v →
+                  (OGMR.AdapterSpec.resolveIn sa L (gProj.nodes v).measure).isSome =
+                    true) ∧
+              (∀ (v : Fin nV) (c : Fin nC) (L : OGMR.AdapterSpec.LocusTag),
+                  (gProj.nodes v).conceptId = some c →
+                    (OGMR.AdapterSpec.resolveOutConcept sa L (gProj.nodes v).measure
+                          c).isSome =
+                      true) ∧
+                ∀ (v : Fin nV) (m : Fin nM) (L : OGMR.AdapterSpec.LocusTag),
+                  OGMR.AdapterSpec.graphRequiresOutNone sa clex gProj v m →
+                    (OGMR.AdapterSpec.resolveOutNone sa L m).isSome = true
+```
+
+```lean
+theorem OGMR.AdapterSpec.adapterSpec_bin64_projection_requires_outNone :
+  1 < OGMR.AdapterSpec.bin64_0_1 + OGMR.AdapterSpec.bin64_0_9 ∧
+    (∃ gNone,
+        OGMR.snapFlowGraphExitWeights OGMR.AdapterSpec.bin64DustNoneGraph =
+            Except.ok gNone ∧
+          OGMR.AdapterSpec.exitWeightSum gNone ⟨0, ⋯⟩ none =
+              36028797018963965 / 36028797018963968 ∧
+            OGMR.AdapterSpec.nodeHasIncompleteProjectedRouting gNone ⟨0, ⋯⟩) ∧
+      (∃ gMatch,
+          OGMR.snapFlowGraphExitWeights OGMR.AdapterSpec.bin64DustMatchGraph =
+              Except.ok gMatch ∧
+            OGMR.AdapterSpec.exitWeightSum gMatch ⟨0, ⋯⟩ (some OGMR.ExitKind.match_) =
+                36028797018963965 / 36028797018963968 ∧
+              OGMR.AdapterSpec.nodeHasIncompleteProjectedRouting gMatch ⟨0, ⋯⟩) ∧
+        ∃ gRest,
+          OGMR.snapFlowGraphExitWeights OGMR.AdapterSpec.bin64DustRestGraph =
+              Except.ok gRest ∧
+            OGMR.AdapterSpec.exitWeightSum gRest ⟨0, ⋯⟩ (some OGMR.ExitKind.rest) =
+                36028797018963965 / 36028797018963968 ∧
+              OGMR.AdapterSpec.nodeHasIncompleteProjectedRouting gRest ⟨0, ⋯⟩
+```
+
+```lean
+theorem OGMR.AdapterSpec.adapterSpec_unhandledLocus_conservation :
+  ∀ (policy : OGMR.AdapterSpec.UnhandledLocusPolicy) (flowKind : OGMR.FlowKind) (Q : Rat)
+    (restWeights : List Rat),
+    0 ≤ Q →
+      (∀ (w : Rat), w ∈ restWeights → 0 ≤ w) →
+        List.foldl (fun x1 x2 => x1 + x2) 0 restWeights ≤ 1 →
+          (have out :=
+              OGMR.AdapterSpec.settleUnhandledOutConcept policy flowKind Q restWeights;
+            out.emittedDiag = OGMR.DiagnosticCode.unhandledLocus ∧
+              out.invokedOpen = false ∧
+                out.invokedClose = false ∧
+                  out.consumed = 0 ∧
+                    out.held = 0 ∧
+                      (∀ (p : OGMR.FlowKind × Rat),
+                          p ∈ out.restRoutes → p.fst = flowKind ∧ 0 ≤ p.snd) ∧
+                        0 ≤ out.dissipated ∧
+                          List.foldl (fun x1 x2 => x1 + x2) 0
+                                      (List.map Prod.snd out.restRoutes) +
+                                    out.dissipated +
+                                  out.consumed +
+                                out.held =
+                              Q ∧
+                            (policy = OGMR.AdapterSpec.UnhandledLocusPolicy.outNone →
+                              out.restRoutes = [] ∧ out.dissipated = Q)) ∧
+            (have inRes := OGMR.AdapterSpec.settleUnhandledIn;
+              inRes.emittedDiag = OGMR.DiagnosticCode.unhandledLocus ∧
+                inRes.invokedOpen = false ∧
+                  inRes.invokedStep = false ∧
+                    inRes.invokedClose = false ∧
+                      inRes.supplied = 0 ∧ inRes.closed = true) ∧
+              have noneRes := OGMR.AdapterSpec.settleUnhandledOutNone Q;
+              noneRes.emittedDiag = OGMR.DiagnosticCode.unhandledLocus ∧
+                noneRes.diagChannelId = 0 ∧
+                  noneRes.invokedPulseOrStream = false ∧
+                    0 ≤ noneRes.dissipated ∧ noneRes.dissipated = Q
+```
+
+```lean
+theorem OGMR.AdapterSpec.adapterSpec_handler_pinning_open_close_pairing :
+  ∀ {H Locus : Type} (classify : Locus → OGMR.AdapterSpec.LocusTag)
+    (resolve : OGMR.AdapterSpec.LocusTag → Option H) (initialIn : Locus)
+    (activeOps : List (OGMR.AdapterSpec.PinnedChannelOp Locus)),
+    (∀ (op : OGMR.AdapterSpec.PinnedChannelOp Locus),
+        op ∈ activeOps → op.isActive = true) →
+      (∀ (h : H),
+          resolve (classify initialIn) = some h →
+            have st0 := OGMR.AdapterSpec.openPinnedChannel classify resolve initialIn;
+            have stMid := OGMR.AdapterSpec.runPinnedChannelOps st0 activeOps;
+            have stClose :=
+              OGMR.AdapterSpec.stepPinnedChannel stMid
+                OGMR.AdapterSpec.PinnedChannelOp.closeNormal;
+            have stCancel :=
+              OGMR.AdapterSpec.stepPinnedChannel stMid
+                OGMR.AdapterSpec.PinnedChannelOp.cancel;
+            have stRel :=
+              OGMR.AdapterSpec.stepPinnedChannel stMid
+                OGMR.AdapterSpec.PinnedChannelOp.releaseNoCallback;
+            stMid.phase = OGMR.AdapterSpec.PinnedChannelPhase.open_ h ∧
+              stMid.openCount = 1 ∧
+                stMid.closeCount = 0 ∧
+                  (∀ (ev : OGMR.AdapterSpec.ChannelTraceEvent H),
+                      ev ∈ stMid.trace →
+                        OGMR.AdapterSpec.ChannelTraceEvent.usesHandler h ev) ∧
+                    stClose.phase = OGMR.AdapterSpec.PinnedChannelPhase.closedNormal ∧
+                      stClose.openCount = 1 ∧
+                        stClose.closeCount = 1 ∧
+                          (∀ (ev : OGMR.AdapterSpec.ChannelTraceEvent H),
+                              ev ∈ stClose.trace →
+                                OGMR.AdapterSpec.ChannelTraceEvent.usesHandler h ev) ∧
+                            stCancel.phase =
+                                OGMR.AdapterSpec.PinnedChannelPhase.closedCancelled ∧
+                              stCancel.openCount = 1 ∧
+                                stCancel.closeCount = 1 ∧
+                                  (∀ (ev : OGMR.AdapterSpec.ChannelTraceEvent H),
+                                      ev ∈ stCancel.trace →
+                                        OGMR.AdapterSpec.ChannelTraceEvent.usesHandler h
+                                          ev) ∧
+                                    stRel.phase =
+                                        OGMR.AdapterSpec.PinnedChannelPhase.released ∧
+                                      stRel.openCount = 1 ∧
+                                        stRel.closeCount = 0 ∧
+                                          stRel.trace = stMid.trace) ∧
+        ∀ (anyOps : List (OGMR.AdapterSpec.PinnedChannelOp Locus)),
+          resolve (classify initialIn) = none →
+            have st :=
+              OGMR.AdapterSpec.runPinnedChannelOps
+                (OGMR.AdapterSpec.openPinnedChannel classify resolve initialIn) anyOps;
+            st.phase =
+                OGMR.AdapterSpec.PinnedChannelPhase.unhandledOpen (classify initialIn) ∧
+              st.openCount = 0 ∧
+                st.closeCount = 0 ∧
+                  st.trace =
+                    [OGMR.AdapterSpec.ChannelTraceEvent.unhandledDiag
+                        (classify initialIn)]
+```
+
+```lean
+theorem OGMR.AdapterSpec.adapterSpec_unclassified_ignores_nonzero_locus_handlers :
+  ∀ {nM nC : Nat} {W Locus : Type},
+    (∀ (sa1 sa2 : OGMR.AdapterSpec.SpecializedAdapter nM nC W Locus) (w : W)
+        (loc fallback : Locus) (entries : List (Locus × Rat)),
+        sa1.classifyLocus = none →
+          sa2.classifyLocus = none →
+            sa1.strictFlags = sa2.strictFlags →
+              sa1.globalIn = sa2.globalIn →
+                sa1.globalOut = sa2.globalOut →
+                  sa1.outNoneDefault = sa2.outNoneDefault →
+                    sa1.mergeLociGlobal = sa2.mergeLociGlobal →
+                      sa1.inHandlers 0 = sa2.inHandlers 0 →
+                        sa1.outExactHandlers 0 = sa2.outExactHandlers 0 →
+                          sa1.outWildcardHandlers 0 = sa2.outWildcardHandlers 0 →
+                            sa1.outNoneHandlers 0 = sa2.outNoneHandlers 0 →
+                              OGMR.AdapterSpec.effectiveLocusTag sa1 w loc = 0 ∧
+                                OGMR.AdapterSpec.effectiveLocusTag sa2 w loc = 0 ∧
+                                  OGMR.AdapterSpec.resolveMergeLoci sa1 w fallback
+                                        entries =
+                                      OGMR.AdapterSpec.resolveMergeLoci sa2 w fallback
+                                        entries ∧
+                                    ∀ (m : Fin nM),
+                                      OGMR.AdapterSpec.resolveIn sa1
+                                            (OGMR.AdapterSpec.effectiveLocusTag sa1 w loc)
+                                            m =
+                                          OGMR.AdapterSpec.resolveIn sa2
+                                            (OGMR.AdapterSpec.effectiveLocusTag sa2 w loc)
+                                            m ∧
+                                        OGMR.AdapterSpec.resolveOutNone sa1
+                                              (OGMR.AdapterSpec.effectiveLocusTag sa1 w
+                                                loc)
+                                              m =
+                                            OGMR.AdapterSpec.resolveOutNone sa2
+                                              (OGMR.AdapterSpec.effectiveLocusTag sa2 w
+                                                loc)
+                                              m ∧
+                                          (OGMR.AdapterSpec.staticCoversIn sa1 m ↔
+                                              OGMR.AdapterSpec.staticCoversIn sa2 m) ∧
+                                            (OGMR.AdapterSpec.staticCoversOutNone sa1 m ↔
+                                                OGMR.AdapterSpec.staticCoversOutNone sa2
+                                                  m) ∧
+                                              ∀ (c : Fin nC),
+                                                OGMR.AdapterSpec.resolveOutConcept sa1
+                                                      (OGMR.AdapterSpec.effectiveLocusTag
+                                                        sa1 w loc)
+                                                      m c =
+                                                    OGMR.AdapterSpec.resolveOutConcept sa2
+                                                      (OGMR.AdapterSpec.effectiveLocusTag
+                                                        sa2 w loc)
+                                                      m c ∧
+                                                  (OGMR.AdapterSpec.staticCoversOutConcept
+                                                      sa1 m c ↔
+                                                    OGMR.AdapterSpec.staticCoversOutConcept
+                                                      sa2 m c)) ∧
+      ∀ (adp : OGMR.Adapter nM nC W Locus) (w : W) (loc fallback : Locus)
+        (entries : List (Locus × Rat)),
+        have sa := OGMR.AdapterSpec.ofGlobalAdapter adp;
+        OGMR.AdapterSpec.effectiveLocusTag sa w loc = 0 ∧
+          (entries.length < 2 →
+              OGMR.AdapterSpec.resolveMergeLoci sa w fallback entries =
+                (w, OGMR.maxWeightLocus fallback entries)) ∧
+            (entries.length ≥ 2 →
+                OGMR.AdapterSpec.resolveMergeLoci sa w fallback entries =
+                  adp.mergeLoci w entries) ∧
+              ∀ (m : Fin nM),
+                OGMR.AdapterSpec.resolveIn sa 0 m =
+                    some
+                      { openFn := adp.inChannelOpen, stepFn := adp.inChannelStep,
+                        closeFn := adp.inChannelClose } ∧
+                  OGMR.AdapterSpec.resolveOutNone sa 0 m =
+                      some
+                        { pulseFn := adp.outChannelPulse,
+                          streamFn := adp.outChannelStream } ∧
+                    ∀ (c : Fin nC),
+                      OGMR.AdapterSpec.resolveOutConcept sa 0 m c =
+                        some
+                          { openFn := adp.outChannelOpen, pulseFn := adp.outChannelPulse,
+                            streamFn := adp.outChannelStream,
+                            closeFn := adp.outChannelClose }
+```
+
+```lean
+theorem OGMR.AdapterSpec.adapterSpec_mergeLoci_locus_dispatch :
+  ∀ {nM nC : Nat} {W Locus : Type}
+    (sa : OGMR.AdapterSpec.SpecializedAdapter nM nC W Locus) (w : W) (fallback : Locus)
+    (entries : List (Locus × Rat)),
+    (entries.length < 2 →
+        OGMR.AdapterSpec.resolveMergeLoci sa w fallback entries =
+          (w, OGMR.maxWeightLocus fallback entries)) ∧
+      (∀ (f : W → Locus → OGMR.AdapterSpec.LocusTag) (L : OGMR.AdapterSpec.LocusTag)
+          (fn : W → List (Locus × Rat) → W × OGMR.AdapterSpec.MergeCallbackResult Locus),
+          entries.length ≥ 2 →
+            sa.classifyLocus = some f →
+              OGMR.AdapterSpec.uniformNonZeroTag (List.map (fun p => f w p.fst) entries) =
+                  some L →
+                sa.mergeLociForLocus L = some fn →
+                  (∀ (w' : W) (loc : Locus),
+                      fn w entries =
+                          (w', OGMR.AdapterSpec.MergeCallbackResult.accepted loc) →
+                        OGMR.AdapterSpec.resolveMergeLoci sa w fallback entries =
+                          (w', loc)) ∧
+                    ∀ (w' : W),
+                      fn w entries = (w', OGMR.AdapterSpec.MergeCallbackResult.rejected) →
+                        OGMR.AdapterSpec.resolveMergeLoci sa w fallback entries =
+                          (w', OGMR.maxWeightLocus fallback entries)) ∧
+        (entries.length ≥ 2 →
+          (sa.classifyLocus = none ∨
+              (∃ f,
+                  sa.classifyLocus = some f ∧
+                    OGMR.AdapterSpec.uniformNonZeroTag
+                        (List.map (fun p => f w p.fst) entries) =
+                      none) ∨
+                ∃ f L,
+                  sa.classifyLocus = some f ∧
+                    OGMR.AdapterSpec.uniformNonZeroTag
+                          (List.map (fun p => f w p.fst) entries) =
+                        some L ∧
+                      sa.mergeLociForLocus L = none) →
+            OGMR.AdapterSpec.resolveMergeLoci sa w fallback entries =
+              match sa.mergeLociGlobal with
+              | some fn => OGMR.AdapterSpec.applyMergeCallback fn w fallback entries
+              | none => (w, OGMR.maxWeightLocus fallback entries))
+```
+
+</details>
+
 <a id="proof-iface_lexicon_builder"></a>
 #### 词典导入与构建健全性
 
@@ -4430,27 +4867,31 @@ theorem OGMR.ApiContract.api_guardedDispatch_reentrancy_and_scope_lifetime :
                                       resOO.snd.snd = none) ∧
                               (∀ (tok : OGMR.ApiContract.OpenScopeToken Locus),
                                   resOO.snd.snd = some tok → tok.active = false) ∧
-                                (∀ (bw : OGMR.Bandwidth Rat),
-                                    OGMR.ApiContract.openScopeSetBandwidthOpt
-                                        resOO.snd.snd bw =
-                                      Except.error OGMR.ApiStatus.invalidState) ∧
-                                  OGMR.ApiContract.openScopeCloseOpt resOO.snd.snd =
-                                      Except.error OGMR.ApiStatus.invalidState ∧
-                                    (∀ (loc : Locus),
+                                (have expectedErr :=
+                                    if conceptId.isNone = true then
+                                      OGMR.ApiStatus.invalidArgument
+                                    else OGMR.ApiStatus.invalidState;
+                                  (∀ (bw : OGMR.Bandwidth Rat),
+                                      OGMR.ApiContract.openScopeSetBandwidthOpt
+                                          resOO.snd.snd bw =
+                                        Except.error expectedErr) ∧
+                                    OGMR.ApiContract.openScopeCloseOpt resOO.snd.snd =
+                                        Except.error expectedErr ∧
+                                      ∀ (loc : Locus),
                                         OGMR.ApiContract.openScopeSetOutLocusOpt
                                             resOO.snd.snd loc =
-                                          Except.error OGMR.ApiStatus.invalidState) ∧
-                                      ∀ (sid : Nat),
-                                        ctx.nextScopeId ≤ sid →
-                                          sid < resOO.fst.nextScopeId →
+                                          Except.error expectedErr) ∧
+                                  ∀ (sid : Nat),
+                                    ctx.nextScopeId ≤ sid →
+                                      sid < resOO.fst.nextScopeId →
+                                        OGMR.ApiContract.AllRetiredScopeOpsRejected
+                                            resOO.fst sid ∧
+                                          OGMR.ApiContract.AllRetiredScopeOpsRejected ctxG
+                                              sid ∧
                                             OGMR.ApiContract.AllRetiredScopeOpsRejected
-                                                resOO.fst sid ∧
+                                                ctxEnter2 sid ∧
                                               OGMR.ApiContract.AllRetiredScopeOpsRejected
-                                                  ctxG sid ∧
-                                                OGMR.ApiContract.AllRetiredScopeOpsRejected
-                                                    ctxEnter2 sid ∧
-                                                  OGMR.ApiContract.AllRetiredScopeOpsRejected
-                                                    ctxExec2 sid) ∧
+                                                ctxExec2 sid) ∧
             (∀ (onEnter : W → OGMR.ApiContract.InScopeToken Locus → W)
                 (body gBody : OGMR.ApiContract.CallbackProg W Locus) (w2 : W)
                 (p2 : OGMR.ApiContract.CallbackProg W Locus)
@@ -4515,33 +4956,36 @@ theorem OGMR.ApiContract.api_guardedDispatch_reentrancy_and_scope_lifetime :
                                       resOS.snd.fst.shouldClose = false) ∧
                                     (∀ (tok : OGMR.ApiContract.OutScopeToken Locus),
                                         resOS.snd.snd = some tok → tok.active = false) ∧
-                                      (∀ (cons : Rat),
-                                          OGMR.ApiContract.outScopeConsumeOpt
-                                              resOS.snd.snd cons =
-                                            Except.error OGMR.ApiStatus.invalidState) ∧
-                                        OGMR.ApiContract.outScopeCloseOpt resOS.snd.snd =
-                                            Except.error OGMR.ApiStatus.invalidState ∧
-                                          (∀ (loc : Locus),
+                                      (have expectedErr :=
+                                          if conceptId.isNone = true then
+                                            OGMR.ApiStatus.invalidArgument
+                                          else OGMR.ApiStatus.invalidState;
+                                        (∀ (cons : Rat),
+                                            OGMR.ApiContract.outScopeConsumeOpt
+                                                resOS.snd.snd cons =
+                                              Except.error expectedErr) ∧
+                                          OGMR.ApiContract.outScopeCloseOpt
+                                                resOS.snd.snd =
+                                              Except.error expectedErr ∧
+                                            ∀ (loc : Locus),
                                               OGMR.ApiContract.outScopeSetOutLocusOpt
                                                     resOS.snd.snd loc =
-                                                  Except.error
-                                                    OGMR.ApiStatus.invalidState ∧
+                                                  Except.error expectedErr ∧
                                                 ∀ (g : Rat),
                                                   OGMR.ApiContract.outScopeAddMatchOpt
                                                       resOS.snd.snd loc g =
-                                                    Except.error
-                                                      OGMR.ApiStatus.invalidState) ∧
-                                            ∀ (sid : Nat),
-                                              ctx.nextScopeId ≤ sid →
-                                                sid < resOS.fst.nextScopeId →
+                                                    Except.error expectedErr) ∧
+                                        ∀ (sid : Nat),
+                                          ctx.nextScopeId ≤ sid →
+                                            sid < resOS.fst.nextScopeId →
+                                              OGMR.ApiContract.AllRetiredScopeOpsRejected
+                                                  resOS.fst sid ∧
+                                                OGMR.ApiContract.AllRetiredScopeOpsRejected
+                                                    ctxG sid ∧
                                                   OGMR.ApiContract.AllRetiredScopeOpsRejected
-                                                      resOS.fst sid ∧
+                                                      ctxEnter2 sid ∧
                                                     OGMR.ApiContract.AllRetiredScopeOpsRejected
-                                                        ctxG sid ∧
-                                                      OGMR.ApiContract.AllRetiredScopeOpsRejected
-                                                          ctxEnter2 sid ∧
-                                                        OGMR.ApiContract.AllRetiredScopeOpsRejected
-                                                          ctxExec2 sid) ∧
+                                                      ctxExec2 sid) ∧
                 (∀ (onEnter : W → OGMR.ApiContract.LocusSinkToken Locus → W)
                     (body gBody : OGMR.ApiContract.CallbackProg W Locus) (w2 : W)
                     (p2 : OGMR.ApiContract.CallbackProg W Locus)
@@ -4642,11 +5086,11 @@ theorem OGMR.ApiContract.scoped_callback_firewall_exact :
                     OGMR.ApiContract.openScopeClose ot =
                         Except.error OGMR.ApiStatus.invalidState ∧
                       OGMR.ApiContract.openScopeSetBandwidthOpt none bw =
-                          Except.error OGMR.ApiStatus.invalidState ∧
+                          Except.error OGMR.ApiStatus.invalidArgument ∧
                         OGMR.ApiContract.openScopeSetOutLocusOpt none loc =
-                            Except.error OGMR.ApiStatus.invalidState ∧
+                            Except.error OGMR.ApiStatus.invalidArgument ∧
                           OGMR.ApiContract.openScopeCloseOpt none =
-                              Except.error OGMR.ApiStatus.invalidState ∧
+                              Except.error OGMR.ApiStatus.invalidArgument ∧
                             OGMR.ApiContract.inScopeSupply it amt =
                                 Except.error OGMR.ApiStatus.invalidState ∧
                               OGMR.ApiContract.inScopeSetOutLocus it loc =
@@ -4662,24 +5106,26 @@ theorem OGMR.ApiContract.scoped_callback_firewall_exact :
                                         OGMR.ApiContract.outScopeClose ut =
                                             Except.error OGMR.ApiStatus.invalidState ∧
                                           OGMR.ApiContract.outScopeConsumeOpt none cons =
-                                              Except.error OGMR.ApiStatus.invalidState ∧
+                                              Except.error
+                                                OGMR.ApiStatus.invalidArgument ∧
                                             OGMR.ApiContract.outScopeAddMatchOpt none loc
                                                   g =
-                                                Except.error OGMR.ApiStatus.invalidState ∧
+                                                Except.error
+                                                  OGMR.ApiStatus.invalidArgument ∧
                                               OGMR.ApiContract.outScopeSetOutLocusOpt none
                                                     loc =
                                                   Except.error
-                                                    OGMR.ApiStatus.invalidState ∧
+                                                    OGMR.ApiStatus.invalidArgument ∧
                                                 OGMR.ApiContract.outScopeCloseOpt none =
                                                     Except.error
-                                                      OGMR.ApiStatus.invalidState ∧
+                                                      OGMR.ApiStatus.invalidArgument ∧
                                                   OGMR.ApiContract.locusSinkWrite lt loc =
                                                       Except.error
                                                         OGMR.ApiStatus.invalidState ∧
                                                     OGMR.ApiContract.applyScopedAction
                                                         none cmd =
                                                       Except.error
-                                                        OGMR.ApiStatus.invalidState) ∧
+                                                        OGMR.ApiStatus.invalidArgument) ∧
       (∀ (ctxId sid : Nat) (cmd : OGMR.ApiContract.ScopedActionCmd Locus),
           OGMR.ApiContract.mintFrameHandle ctxId sid
                 (OGMR.ApiContract.AdapterCallbackFrame.outChannelOpen none) =
@@ -4697,49 +5143,57 @@ theorem OGMR.ApiContract.scoped_callback_firewall_exact :
                         OGMR.ApiContract.AdapterCallbackFrame.outChannelClose =
                       none ∧
                     OGMR.ApiContract.mintFrameHandle ctxId sid
-                          OGMR.ApiContract.AdapterCallbackFrame.onDiagnostic =
+                          OGMR.ApiContract.AdapterCallbackFrame.classifyLocus =
                         none ∧
                       OGMR.ApiContract.mintFrameHandle ctxId sid
-                            OGMR.ApiContract.AdapterCallbackFrame.cancelResidual =
+                            OGMR.ApiContract.AdapterCallbackFrame.onDiagnostic =
                           none ∧
-                        OGMR.ApiContract.applyScopedAction
-                              (OGMR.ApiContract.mintFrameHandle ctxId sid
-                                (OGMR.ApiContract.AdapterCallbackFrame.outChannelOpen
-                                  none))
-                              cmd =
-                            Except.error OGMR.ApiStatus.invalidState ∧
+                        OGMR.ApiContract.mintFrameHandle ctxId sid
+                              OGMR.ApiContract.AdapterCallbackFrame.cancelResidual =
+                            none ∧
                           OGMR.ApiContract.applyScopedAction
                                 (OGMR.ApiContract.mintFrameHandle ctxId sid
-                                  (OGMR.ApiContract.AdapterCallbackFrame.outChannelPulse
+                                  (OGMR.ApiContract.AdapterCallbackFrame.outChannelOpen
                                     none))
                                 cmd =
-                              Except.error OGMR.ApiStatus.invalidState ∧
+                              Except.error OGMR.ApiStatus.invalidArgument ∧
                             OGMR.ApiContract.applyScopedAction
                                   (OGMR.ApiContract.mintFrameHandle ctxId sid
-                                    (OGMR.ApiContract.AdapterCallbackFrame.outChannelStream
+                                    (OGMR.ApiContract.AdapterCallbackFrame.outChannelPulse
                                       none))
                                   cmd =
-                                Except.error OGMR.ApiStatus.invalidState ∧
+                                Except.error OGMR.ApiStatus.invalidArgument ∧
                               OGMR.ApiContract.applyScopedAction
                                     (OGMR.ApiContract.mintFrameHandle ctxId sid
-                                      OGMR.ApiContract.AdapterCallbackFrame.inChannelClose)
+                                      (OGMR.ApiContract.AdapterCallbackFrame.outChannelStream
+                                        none))
                                     cmd =
-                                  Except.error OGMR.ApiStatus.invalidState ∧
+                                  Except.error OGMR.ApiStatus.invalidArgument ∧
                                 OGMR.ApiContract.applyScopedAction
                                       (OGMR.ApiContract.mintFrameHandle ctxId sid
-                                        OGMR.ApiContract.AdapterCallbackFrame.outChannelClose)
+                                        OGMR.ApiContract.AdapterCallbackFrame.inChannelClose)
                                       cmd =
-                                    Except.error OGMR.ApiStatus.invalidState ∧
+                                    Except.error OGMR.ApiStatus.invalidArgument ∧
                                   OGMR.ApiContract.applyScopedAction
                                         (OGMR.ApiContract.mintFrameHandle ctxId sid
-                                          OGMR.ApiContract.AdapterCallbackFrame.onDiagnostic)
+                                          OGMR.ApiContract.AdapterCallbackFrame.outChannelClose)
                                         cmd =
-                                      Except.error OGMR.ApiStatus.invalidState ∧
+                                      Except.error OGMR.ApiStatus.invalidArgument ∧
                                     OGMR.ApiContract.applyScopedAction
-                                        (OGMR.ApiContract.mintFrameHandle ctxId sid
-                                          OGMR.ApiContract.AdapterCallbackFrame.cancelResidual)
-                                        cmd =
-                                      Except.error OGMR.ApiStatus.invalidState) ∧
+                                          (OGMR.ApiContract.mintFrameHandle ctxId sid
+                                            OGMR.ApiContract.AdapterCallbackFrame.classifyLocus)
+                                          cmd =
+                                        Except.error OGMR.ApiStatus.invalidArgument ∧
+                                      OGMR.ApiContract.applyScopedAction
+                                            (OGMR.ApiContract.mintFrameHandle ctxId sid
+                                              OGMR.ApiContract.AdapterCallbackFrame.onDiagnostic)
+                                            cmd =
+                                          Except.error OGMR.ApiStatus.invalidArgument ∧
+                                        OGMR.ApiContract.applyScopedAction
+                                            (OGMR.ApiContract.mintFrameHandle ctxId sid
+                                              OGMR.ApiContract.AdapterCallbackFrame.cancelResidual)
+                                            cmd =
+                                          Except.error OGMR.ApiStatus.invalidArgument) ∧
         (∀ (ot : OGMR.ApiContract.OpenScopeToken Locus) (ctxId sid c : Nat)
             (bw : OGMR.Bandwidth Rat) (loc : Locus) (amt cons g : Rat),
             ot.active = true →
@@ -5937,9 +6391,10 @@ theorem OGMR.lexiconBuilderImport_collision_iff :
 ### 3.6 全部公开已验证定理索引
 
 <details>
-<summary>全部 644 条公开已验证用户定理（分布在 23 个受审模块，按模块分组）</summary>
+<summary>全部 651 条公开已验证用户定理（分布在 24 个受审模块，按模块分组）</summary>
 
 - **`OGMR.Bindings.AbiSpec`** (4): `OGMR.AbiSpec.CFuncGroup.all_complete`, `OGMR.AbiSpec.abi_all_enums_bijective_with_lean`, `OGMR.AbiSpec.abi_all_struct_layouts_verified`, `OGMR.AbiSpec.abi_tables_lockstep_with_interface_spec`
+- **`OGMR.Interface.AdapterSpecialization`** (7): `OGMR.AdapterSpec.adapterSpec_bin64_projection_requires_outNone`, `OGMR.AdapterSpec.adapterSpec_handler_pinning_open_close_pairing`, `OGMR.AdapterSpec.adapterSpec_mergeLoci_locus_dispatch`, `OGMR.AdapterSpec.adapterSpec_strictFlags_and_precedence_monotone`, `OGMR.AdapterSpec.adapterSpec_strictLocusTotal_guarantees_runtime_total`, `OGMR.AdapterSpec.adapterSpec_unclassified_ignores_nonzero_locus_handlers`, `OGMR.AdapterSpec.adapterSpec_unhandledLocus_conservation`
 - **`OGMR.Interface.ApiContract`** (20): `OGMR.ApiContract.api_cancelRun_isolates_other_runs`, `OGMR.ApiContract.api_createRun_and_releaseRun_zero_callbacks`, `OGMR.ApiContract.api_createRun_preserves_contextInv`, `OGMR.ApiContract.api_createRun_rejects_zero_entry_graph`, `OGMR.ApiContract.api_cross_context_token_isolation`, `OGMR.ApiContract.api_guardedDispatch_reentrancy_and_scope_lifetime`, `OGMR.ApiContract.api_outChannelPulse_close_noop`, `OGMR.ApiContract.api_outNone_has_no_writable_token`, `OGMR.ApiContract.api_perRun_nonReentrancy_guard`, `OGMR.ApiContract.api_releaseRun_preserves_contextInv`, `OGMR.ApiContract.api_runGetState_exact`, `OGMR.ApiContract.api_stepRun_and_cancelRun_terminal_rejected`, `OGMR.ApiContract.api_stepRun_cancelRun_guards_complete`, `OGMR.ApiContract.api_stepRun_isolates_other_runs`, `OGMR.ApiContract.api_stepRun_preserves_all_runInv_and_contextInv`, `OGMR.ApiContract.dispatchOutStepFrame_pulse_never_sets_shouldClose`, `OGMR.ApiContract.execCallbackProg_preserves_inv_and_monotone`, `OGMR.ApiContract.r6_retained_context_token`, `OGMR.ApiContract.scoped_callback_firewall_exact`, `OGMR.ApiContract.withCallbackGuard_preserves_inv_and_monotone`
 - **`OGMR.Interface.Authoring`** (60): `OGMR.AuthoringOracle.modularity_composition_and_diamond_import_verified`, `OGMR.assemblyTotalNodes_prefix_bound`, `OGMR.assemblyTotalNodes_swap`, `OGMR.assembly_swap_instances_iso`, `OGMR.authoring_builder_and_composition_sound`, `OGMR.builder_lastError_contract_sound`, `OGMR.builders_clear_preserves_inv`, `OGMR.builders_status_matrix_sound`, `OGMR.compileCoreGraphOption_spec`, `OGMR.extension_lowering_soundness`, `OGMR.flattenGraphAssembly_autoIn_iff`, `OGMR.graphAsset_provenance_bidirectional_sound`, `OGMR.graphBuilderAddChannelWithDiag_ok_iff`, `OGMR.graphBuilderAddChannel_inv`, `OGMR.graphBuilderAddInstanceWithDiag_ok_iff`, `OGMR.graphBuilderAddInstance_inv`, `OGMR.graphBuilderAddInstance_sameLexicon_eq`, `OGMR.graphBuilderAddNode_inv`, `OGMR.graphBuilderBuildWithDiag_no_none_on_validationFailed`, `OGMR.graphBuilderBuild_inv`, `OGMR.graphBuilderBuild_sound`, `OGMR.graphBuilderClear_inv`, `OGMR.graphBuilderCreate_inv`, `OGMR.graph_flattening_runtime_equiv`, `OGMR.insertById_pairwise`, `OGMR.insertById_perm`, `OGMR.instListResolveEndpoint_injective`, `OGMR.instListTotalNodes_append`, `OGMR.lexiconBuilderBuildWithDiag_arbitrage`, `OGMR.lexiconBuilderBuildWithDiag_no_none_on_validationFailed`, `OGMR.lexiconBuilderBuildWithDiag_ok_iff`, `OGMR.lexiconBuilderBuild_perm_invariant`, `OGMR.lexiconBuilderBuild_sound`, `OGMR.lexiconBuilderImport_collision_iff`, `OGMR.lexiconBuilderImport_cross_context_err`, `OGMR.lexiconBuilderImport_diamond_idempotent`, `OGMR.lexiconBuilderImport_self_idempotent`, `OGMR.lexiconBuilder_import_and_build_sound`, `OGMR.remapFlowGraph_autoInNodes_eq`, `OGMR.resolveRawConcepts_length`, `OGMR.snapExitWeightsDown_sound`, `OGMR.snapFlowGraphExitWeightsWithDiag_err_spec`, `OGMR.snapFlowGraphExitWeightsWithDiag_ok_iff`, `OGMR.snapFlowGraphExitWeights_autoInNodes_eq`, `OGMR.snapFlowGraphExitWeights_id_of_valid`, `OGMR.snapFlowGraphExitWeights_preserves_shape`, `OGMR.sortById_perm`, `OGMR.sortById_perm_eq`, `OGMR.sortById_sorted`, `OGMR.sorted_distinct_perm_eq`, `OGMR.sorted_distinct_strict_lt`, `OGMR.stageSameLexiconInstance_inv`, `OGMR.swapAdjFin_inv`, `OGMR.validateAuthoringGraph_edges_validInternalBandwidth`, `OGMR.validateAuthoringGraph_nonempty`, `OGMR.validateAuthoringGraph_of_validatePattern`, `OGMR.validateFlowGraphWithDiag_no_none_on_validationFailed`, `OGMR.validateFlowGraphWithDiag_ok_iff`, `OGMR.validateRule4ZeroLatencyCyclesWithDiag_err_spec`, `OGMR.validateRule4ZeroLatencyCyclesWithDiag_ok_iff`
 - **`OGMR.Interface.InterfaceSpec`** (3): `OGMR.Interface.Spec.abstractSanitizationFirewall_bijective`, `OGMR.Interface.Spec.abstractScopedMatrix_bijective`, `OGMR.Interface.Spec.abstractStatuses_bijective`
@@ -5969,7 +6424,7 @@ theorem OGMR.lexiconBuilderImport_collision_iff :
 
 ## 4. 表格与 C11 API 证明追溯矩阵
 
-列出附证明追溯的结构化表格与全部 82 个导出 C11 函数的 Lean 4 定理及受审验证依据。
+列出附证明追溯的结构化表格与全部 89 个导出 C11 函数的 Lean 4 定理及受审验证依据。
 
 <a id="backing-runtime"></a>
 ### 4.1 Tier 1 运行时表格（零 TCB）
@@ -6009,14 +6464,14 @@ theorem OGMR.lexiconBuilderImport_collision_iff :
 | `Context` | `api_createRun_preserves_contextInv` | `TCB-T2-01` (宿主一致性) |
 | `Lexicon` | `validateLexicon_sound`, `compileApsp_canonical_optimal_and_invariant`, `lexicon_json_roundtrip_complete` | `TCB-T2-02` (宿主一致性) |
 | `Graph` | `graphBuilderBuild_sound`, `graphAsset_provenance_bidirectional_sound`, `lowerGraph_wellTyped`, `graph_json_roundtrip_complete`, `api_createRun_rejects_zero_entry_graph` | `TCB-T2-02` (宿主一致性), `TCB-T2-03` (宿主一致性) |
-| `Adapter` | `api_createRun_and_releaseRun_zero_callbacks`, `api_stepRun_preserves_all_runInv_and_contextInv` | `TCB-T2-02` (宿主一致性) |
-| `Execution` | `channelId_allocSeq_valid_and_distinct`, `api_createRun_and_releaseRun_zero_callbacks`, `api_createRun_rejects_zero_entry_graph`, `api_perRun_nonReentrancy_guard` | `TCB-T2-04` (宿主一致性) |
+| `Adapter` | `api_createRun_and_releaseRun_zero_callbacks`, `api_stepRun_preserves_all_runInv_and_contextInv`, `adapterSpec_strictFlags_and_precedence_monotone`, `adapterSpec_strictLocusTotal_guarantees_runtime_total`, `adapterSpec_handler_pinning_open_close_pairing` | `TCB-T2-02` (宿主一致性) |
+| `Execution` | `channelId_allocSeq_valid_and_distinct`, `api_createRun_and_releaseRun_zero_callbacks`, `api_createRun_rejects_zero_entry_graph`, `api_perRun_nonReentrancy_guard`, `adapterSpec_handler_pinning_open_close_pairing` | `TCB-T2-04` (宿主一致性) |
 | `OpenScope / InScope / OutScope / LocusSink` | `scoped_callback_firewall_exact`, `api_cross_context_token_isolation`, `api_guardedDispatch_reentrancy_and_scope_lifetime` | `TCB-T2-05` (宿主一致性) |
 | `LexiconBuilder / GraphBuilder / AdapterBuilder` | `builders_status_matrix_sound`, `builder_lastError_contract_sound`, `snapExitWeightsDown_sound`, `lexiconBuilder_import_and_build_sound`, `graphBuilderBuild_sound`, `graphAsset_provenance_bidirectional_sound`, `json_graph_lowering_sound`, `json_builder_load_atomic_sound` | `TCB-T2-06` (宿主一致性) |
 | `OK` | `engine_status_checks_exact` | — |
-| `INVALID_ARGUMENT` | `builders_status_matrix_sound`, `api_stepRun_cancelRun_guards_complete`, `api_cross_context_token_isolation` | `TCB-T2-07` (宿主一致性) |
+| `INVALID_ARGUMENT` | `builders_status_matrix_sound`, `api_stepRun_cancelRun_guards_complete`, `scoped_callback_firewall_exact`, `api_cross_context_token_isolation` | `TCB-T2-07` (宿主一致性) |
 | `INVALID_STATE` | `scoped_callback_firewall_exact`, `api_stepRun_and_cancelRun_terminal_rejected` | — |
-| `VALIDATION_FAILED` | `lexiconBuilder_import_and_build_sound`, `graphBuilderBuild_sound`, `api_createRun_rejects_zero_entry_graph`, `snapExitWeightsDown_sound`, `builders_status_matrix_sound`, `json_graph_lowering_sound` | — |
+| `VALIDATION_FAILED` | `lexiconBuilder_import_and_build_sound`, `graphBuilderBuild_sound`, `api_createRun_rejects_zero_entry_graph`, `adapterSpec_strictLocusTotal_guarantees_runtime_total`, `snapExitWeightsDown_sound`, `builders_status_matrix_sound`, `json_graph_lowering_sound` | — |
 | `ALREADY_EXISTS` | `lexiconBuilderImport_collision_iff`, `lexiconBuilder_import_and_build_sound` | — |
 | `REENTRANT_CALL` | `api_perRun_nonReentrancy_guard`, `api_guardedDispatch_reentrancy_and_scope_lifetime` | `TCB-T2-04` (宿主一致性) |
 | `NOT_FOUND` | `builders_status_matrix_sound` | — |
@@ -6037,7 +6492,8 @@ theorem OGMR.lexiconBuilderImport_collision_iff :
 | `CONSUMED_CLAMPED` | `engine_diag_outStep_consumed_and_matchGain_exact`, `controlVolume_adversarial_safety` | `TCB-T2-12` (宿主一致性) |
 | `MATCH_GAIN_CLAMPED` | `engine_diag_outStep_consumed_and_matchGain_exact`, `engine_normalizeMatches_ratio_exact` | — |
 | `ACTIVATION_LIMIT_HIT` | `engine_diag_activationLimitHit_iff`, `engine_stage3_keepAlive_and_flush` | — |
-| 忠实的核心语义与回调表面 | `channelId_allocSeq_valid_and_distinct`, `api_createRun_and_releaseRun_zero_callbacks`, `api_perRun_nonReentrancy_guard` | — |
+| `UNHANDLED_LOCUS` | `adapterSpec_unhandledLocus_conservation`, `adapterSpec_handler_pinning_open_close_pairing`, `adapterSpec_strictLocusTotal_guarantees_runtime_total` | — |
+| 忠实的核心语义与回调表面 | `channelId_allocSeq_valid_and_distinct`, `api_createRun_and_releaseRun_zero_callbacks`, `api_perRun_nonReentrancy_guard`, `adapterSpec_strictFlags_and_precedence_monotone`, `adapterSpec_strictLocusTotal_guarantees_runtime_total`, `adapterSpec_handler_pinning_open_close_pairing` | — |
 | 图正交性与 Locus 上下文隔离 | `authoring_builder_and_composition_sound`, `graphAsset_provenance_bidirectional_sound`, `engine_out_locus_fiber_isolation` | `TCB-T2-13` (宿主一致性) |
 | 规范 JSON 互换与原子加载 | `json_graph_lowering_sound`, `json_builder_load_atomic_sound`, `lexicon_json_roundtrip_complete`, `graph_json_roundtrip_complete` | `TCB-T2-06` (宿主一致性) |
 | 可观测所有权、借用与错误边界 | `extension_lowering_soundness`, `api_guardedDispatch_reentrancy_and_scope_lifetime`, `builder_lastError_contract_sound` | `TCB-T2-03` (宿主一致性), `TCB-T2-05` (宿主一致性) |
@@ -6052,8 +6508,9 @@ theorem OGMR.lexiconBuilderImport_collision_iff :
 | `OGMR_DIAGNOSTIC_CODE_CONSUMED_CLAMPED` | `engine_diag_outStep_consumed_and_matchGain_exact`, `controlVolume_adversarial_safety` | `TCB-T3-16` (宿主一致性) |
 | `OGMR_DIAGNOSTIC_CODE_MATCH_GAIN_CLAMPED` | `engine_diag_outStep_consumed_and_matchGain_exact`, `engine_normalizeMatches_ratio_exact` | — |
 | `OGMR_DIAGNOSTIC_CODE_ACTIVATION_LIMIT_HIT` | `engine_diag_activationLimitHit_iff`, `engine_stage3_keepAlive_and_flush` | — |
+| `OGMR_DIAGNOSTIC_CODE_UNHANDLED_LOCUS` | `adapterSpec_unhandledLocus_conservation`, `adapterSpec_handler_pinning_open_close_pairing`, `adapterSpec_strictLocusTotal_guarantees_runtime_total` | — |
 
-#### 导出 C11 函数 (82)
+#### 导出 C11 函数 (89)
 
 | 函数 | Lean 4 定理 | 受审验证依据 |
 |---|---|---|
@@ -6118,10 +6575,17 @@ theorem OGMR.lexiconBuilderImport_collision_iff :
 | `ogmrAdapterBuilderSetMergeLoci` | `maxWeightLocus_mem_and_max`, `maxWeightLocus_first_tie_break` | `TCB-T3-01` (C11 ABI 校验), `TCB-T3-17` (宿主一致性) |
 | `ogmrAdapterBuilderSetDiagnostic` | — | `TCB-T3-01` (C11 ABI 校验), `TCB-T3-17` (宿主一致性) |
 | `ogmrAdapterBuilderSetCancelResidual` | `engine_cancelRun_exact_trace`, `engine_cancelRun_zero_residual` | `TCB-T3-01` (C11 ABI 校验), `TCB-T3-17` (宿主一致性) |
+| `ogmrAdapterBuilderSetStrictFlags` | `adapterSpec_strictFlags_and_precedence_monotone` | `TCB-T3-01` (C11 ABI 校验), `TCB-T3-17` (宿主一致性) |
+| `ogmrAdapterBuilderSetUnhandledLocusPolicy` | `adapterSpec_unhandledLocus_conservation` | `TCB-T3-01` (C11 ABI 校验), `TCB-T3-17` (宿主一致性) |
+| `ogmrAdapterBuilderSetClassifyLocus` | `adapterSpec_unclassified_ignores_nonzero_locus_handlers` | `TCB-T3-01` (C11 ABI 校验), `TCB-T3-17` (宿主一致性) |
+| `ogmrAdapterBuilderSetInHandler` | `adapterSpec_strictFlags_and_precedence_monotone`, `adapterSpec_handler_pinning_open_close_pairing` | `TCB-T3-01` (C11 ABI 校验), `TCB-T3-17` (宿主一致性) |
+| `ogmrAdapterBuilderSetOutHandler` | `adapterSpec_strictFlags_and_precedence_monotone`, `adapterSpec_handler_pinning_open_close_pairing` | `TCB-T3-01` (C11 ABI 校验), `TCB-T3-17` (宿主一致性) |
+| `ogmrAdapterBuilderSetMergeLociForLocus` | `adapterSpec_mergeLoci_locus_dispatch`, `maxWeightLocus_mem_and_max`, `maxWeightLocus_first_tie_break` | `TCB-T3-01` (C11 ABI 校验), `TCB-T3-17` (宿主一致性) |
 | `ogmrAdapterBuilderClear` | — | `TCB-T3-01` (C11 ABI 校验), `TCB-T3-17` (宿主一致性) |
-| `ogmrAdapterBuilderBuild` | — | `TCB-T3-01` (C11 ABI 校验), `TCB-T3-17` (宿主一致性), `TCB-T3-19` (宿主一致性) |
+| `ogmrAdapterBuilderBuild` | `adapterSpec_strictFlags_and_precedence_monotone` | `TCB-T3-01` (C11 ABI 校验), `TCB-T3-17` (宿主一致性), `TCB-T3-19` (宿主一致性) |
 | `ogmrAdapterBuilderRelease` | — | `TCB-T3-01` (C11 ABI 校验), `TCB-T3-03` (宿主一致性) |
 | `ogmrAdapterAddRef` | — | `TCB-T3-01` (C11 ABI 校验), `TCB-T3-03` (宿主一致性) |
+| `ogmrAdapterValidateGraph` | `adapterSpec_strictLocusTotal_guarantees_runtime_total`, `adapterSpec_bin64_projection_requires_outNone`, `adapterSpec_unclassified_ignores_nonzero_locus_handlers` | `TCB-T3-01` (C11 ABI 校验), `TCB-T3-07` (宿主一致性), `TCB-T3-17` (宿主一致性) |
 | `ogmrAdapterRelease` | — | `TCB-T3-01` (C11 ABI 校验), `TCB-T3-03` (宿主一致性) |
 | `ogmrChannelOpenContextSetBandwidth` | `scoped_callback_firewall_exact`, `api_cross_context_token_isolation`, `engine_diag_bandwidthClamped_on_open` | `TCB-T3-01` (C11 ABI 校验), `TCB-T3-20` (宿主一致性) |
 | `ogmrChannelOpenContextSetOutLocus` | `scoped_callback_firewall_exact`, `api_cross_context_token_isolation`, `engine_out_locus_fiber_isolation` | `TCB-T3-01` (C11 ABI 校验), `TCB-T3-20` (宿主一致性), `TCB-T3-17` (宿主一致性) |
@@ -6134,7 +6598,7 @@ theorem OGMR.lexiconBuilderImport_collision_iff :
 | `ogmrOutChannelContextSetOutLocus` | `scoped_callback_firewall_exact`, `api_cross_context_token_isolation`, `engine_out_locus_fiber_isolation`, `api_guardedDispatch_reentrancy_and_scope_lifetime` | `TCB-T3-01` (C11 ABI 校验), `TCB-T3-20` (宿主一致性), `TCB-T3-17` (宿主一致性) |
 | `ogmrOutChannelContextClose` | `scoped_callback_firewall_exact`, `api_cross_context_token_isolation`, `api_outChannelPulse_close_noop`, `controlVolume_close_unsealing`, `engine_controlVolume_hold_and_close_unseal_exact` | `TCB-T3-01` (C11 ABI 校验), `TCB-T3-20` (宿主一致性) |
 | `ogmrLocusSinkWrite` | `scoped_callback_firewall_exact`, `api_cross_context_token_isolation`, `api_guardedDispatch_reentrancy_and_scope_lifetime`, `maxWeightLocus_mem_and_max`, `maxWeightLocus_first_tie_break` | `TCB-T3-01` (C11 ABI 校验), `TCB-T3-20` (宿主一致性), `TCB-T3-17` (宿主一致性) |
-| `ogmrExecutionCreate` | `api_createRun_and_releaseRun_zero_callbacks`, `api_createRun_rejects_zero_entry_graph`, `engine_createRunCore_zero_callbacks`, `channelId_allocSeq_valid_and_distinct` | `TCB-T3-01` (C11 ABI 校验), `TCB-T3-17` (宿主一致性) |
+| `ogmrExecutionCreate` | `api_createRun_and_releaseRun_zero_callbacks`, `api_createRun_rejects_zero_entry_graph`, `adapterSpec_strictLocusTotal_guarantees_runtime_total`, `engine_createRunCore_zero_callbacks`, `channelId_allocSeq_valid_and_distinct` | `TCB-T3-01` (C11 ABI 校验), `TCB-T3-17` (宿主一致性) |
 | `ogmrExecutionStep` | `engine_stepRun_preserves_inv`, `api_stepRun_preserves_all_runInv_and_contextInv`, `api_perRun_nonReentrancy_guard`, `api_stepRun_cancelRun_guards_complete` | `TCB-T3-01` (C11 ABI 校验), `TCB-T3-17` (宿主一致性), `TCB-T3-21` (宿主一致性) |
 | `ogmrExecutionCancel` | `engine_cancelRun_exact_trace`, `engine_cancelRun_zero_residual`, `api_perRun_nonReentrancy_guard`, `api_stepRun_cancelRun_guards_complete` | `TCB-T3-01` (C11 ABI 校验), `TCB-T3-17` (宿主一致性), `TCB-T3-21` (宿主一致性), `TCB-T3-10` (宿主一致性) |
 | `ogmrExecutionGetState` | `api_runGetState_exact` | `TCB-T3-01` (C11 ABI 校验) |

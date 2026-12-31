@@ -9,6 +9,10 @@ if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
 endif()
 
 include(cmake/OGMROptions.cmake)
+option(OGMR_STRICT_ORACLE "Require the differential oracle in native tests" OFF)
+if(OGMR_STRICT_ORACLE)
+    set(OGMR_EFFECTIVE_ORACLE_MODE REQUIRED)
+endif()
 find_package(Threads REQUIRED)
 
 function(ogmr_enable_asan target)
@@ -63,6 +67,7 @@ function(ogmr_configure_target target language)
 endfunction()
 
 add_library(ogmr_core_objects OBJECT
+    src/adapter.cpp
     src/lexicon.cpp
     src/graph.cpp
     src/runtime.cpp
@@ -122,4 +127,5 @@ endif()
 include(cmake/OGMRVerification.cmake)
 if(OGMR_BUILD_TESTS)
     include(cmake/OGMRTests.cmake)
+    target_sources(ogmr_conformance_tests PRIVATE tests/test_adapter_specialization.cpp)
 endif()

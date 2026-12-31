@@ -6,7 +6,8 @@ OGMR is a domain-agnostic runtime for conserved scalar measures flowing across d
 
 - **Conserved Measure Kernel**: Continuous-to-discrete transport and boundary semantics for conserved scalar measures, leaving spatial, physical, and domain rules to the host world.
 - **Modular Authoring & JSON Interchange**: Composable lexicons and reusable nested graphs with Draft 2020-12 JSON schemas ([`spec/schemas/`](spec/schemas/)) and cross-language conformance vectors ([`spec/vectors/`](spec/vectors/)).
-- **Abstract Interface & C11 ABI**: Language-agnostic object and callback interface ([`spec/interface.md`](spec/interface.md)) projected onto a 64-bit C11 ABI ([`spec/c-api.md`](spec/c-api.md)), implemented in C++23 with custom allocator routing and a Node-API v8 TypeScript package (`@ogmr/node`, [`bindings/node/`](bindings/node/)) with zero runtime npm dependencies.
+- **Abstract Interface & C11 ABI**: Language-agnostic object and callback interface ([`spec/interface.md`](spec/interface.md)) projected onto a 64-bit C11 ABI (89 exported functions, 33 structs, 11 enums, 15 callback typedefs; [`spec/c-api.md`](spec/c-api.md)), implemented in C++23 with custom allocator routing and a Node-API v8 TypeScript package (`@ogmr/node`, [`bindings/node/`](bindings/node/)) with zero runtime npm dependencies.
+- **Adapter Specialization**: Stateless `Adapter` dispatch combines optional global fallbacks with specialized `(locusTag, measureId, conceptId)` handlers, configurable `OgmrAdapterStrictFlags`, optional `classifyLocus`, `UnhandledLocusPolicy`, and read-only pre-flight graph validation via `ogmrAdapterValidateGraph`.
 - **Formal Model & Verification**: Pairs a Lean 4 formal model and generated bilingual specifications with C11 compile-time ABI checks and native/binding conformance suites (see [`spec/verification.md`](spec/verification.md)).
 - **Blueprint Studio & Multi-World Examples**: TypeScript showcase under [`examples/ts/`](examples/ts/) featuring an interactive browser workbench ([`examples/ts/viz/`](examples/ts/viz/)) and multi-world preset catalog ([`examples/ts/presets/`](examples/ts/presets/)) across 2D, 3D, voxel, and non-spatial host worlds ([`examples/ts/worlds/`](examples/ts/worlds/)).
 
@@ -18,8 +19,8 @@ Start from the specification index in English ([`spec/README.md`](spec/README.md
 | --- | --- | --- |
 | Tier 0 | [`spec/theory.md`](spec/theory.md) | Continuous measure-flow algebra, Skorokhod reflection, LIF dynamics, and discretization bounds |
 | Tier 1 | [`spec/runtime.md`](spec/runtime.md) | Flow graphs, Core IR, boundary channels, and four-stage stepping |
-| Tier 2 | [`spec/interface.md`](spec/interface.md) | Language-agnostic API, modular authoring, JSON interchange, and callback permissions |
-| Tier 3 | [`spec/c-api.md`](spec/c-api.md) | C11 header (`ogmr.h`) and 64-bit standard-layout ABI |
+| Tier 2 | [`spec/interface.md`](spec/interface.md) | Language-agnostic API, adapter specialization, modular authoring, JSON interchange, and callback permissions |
+| Tier 3 | [`spec/c-api.md`](spec/c-api.md) | C11 header (`ogmr.h`) and 64-bit standard-layout ABI (89 functions, 33 structs, 11 enums, 15 callbacks) |
 | Appendix | [`spec/verification.md`](spec/verification.md) | Lean 4 proof index, verification summary, and TCB inventory |
 
 ## Repository Layout

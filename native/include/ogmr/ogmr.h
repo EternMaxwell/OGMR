@@ -118,8 +118,10 @@ typedef struct OgmrLexiconImpl* OgmrLexicon;
  * flat JSON export.
  */
 typedef struct OgmrGraphImpl* OgmrGraph;
-/* Stateless immutable callback dispatch table reusable across Executions and worlds; world
- * userdata is supplied per Step/Cancel call.
+/* Stateless immutable callback dispatch table (global fallbacks plus optional (locusTag,
+ * measureId, conceptId) specializations, strictFlags, classifyLocus, and
+ * unhandledLocusPolicy) reusable across Executions and worlds; world userdata is supplied
+ * per Step/Cancel call.
  */
 typedef struct OgmrAdapterImpl* OgmrAdapter;
 
@@ -134,7 +136,8 @@ typedef struct OgmrLexiconBuilderImpl* OgmrLexiconBuilder;
  * GetLastError diagnostics, and compilation into OgmrGraph.
  */
 typedef struct OgmrGraphBuilderImpl* OgmrGraphBuilder;
-/* Stateless adapter builder supporting callback setters, Clear reuse, and
+/* Stateless adapter builder supporting global callback setters, specialized IN/OUT/mergeLoci
+ * handlers, strictFlags, classifyLocus, unhandledLocusPolicy, Clear reuse, and
  * intact-across-Build compilation into OgmrAdapter.
  */
 typedef struct OgmrAdapterBuilderImpl* OgmrAdapterBuilder;
@@ -159,7 +162,7 @@ typedef struct OgmrOutChannelContextImpl* OgmrOutChannelContext;
 typedef struct OgmrLocusSinkImpl* OgmrLocusSink;
 
 /* ========================================================================= */
-/* 4. Enumerations (9 *_FORCE32 4-Byte Enums)                                */
+/* 4. Enumerations (11 *_FORCE32 4-Byte Enums)                                */
 /* ========================================================================= */
 
 /* Uniform C11 status codes across authoring, JSON interchange, read-only query, scoped
@@ -169,12 +172,12 @@ typedef enum OgmrStatus {
     /* Operation succeeded. */
     OGMR_STATUS_OK = 0,
     /* NULL required pointer, empty name, invalid range/whitelist/arity, out-of-bounds index,
-     * cross-Context asset or live foreign callback token, 0 sentinel ID, or NaN/invalid
-     * float, negative/non-finite dTau, or bandwidth < 0.0 on non-clamping operations
-     * (authored internal channels, dTau, ogmrOutChannelContextAddMatch gains, and builder
-     * scalars; by contrast, ogmrChannelOpenContextSetBandwidth, ogmrInChannelContextSupply,
-     * and ogmrOutChannelContextConsume clamp out-of-range/non-finite values with
-     * diagnostics).
+     * cross-Context asset or live foreign callback token, 0 sentinel ID, unknown strictFlags
+     * bit or enum value, forbidden handler key/NULL combination, or NaN/invalid float,
+     * negative/non-finite dTau, or bandwidth < 0.0 on non-clamping operations (authored
+     * internal channels, dTau, ogmrOutChannelContextAddMatch gains, and builder scalars; by
+     * contrast, ogmrChannelOpenContextSetBandwidth, ogmrInChannelContextSupply, and
+     * ogmrOutChannelContextConsume clamp out-of-range/non-finite values with diagnostics).
      */
     OGMR_STATUS_INVALID_ARGUMENT = 1,
     /* Expired callback token (regardless of former Context), wrong callback scope or
@@ -183,8 +186,9 @@ typedef enum OgmrStatus {
      */
     OGMR_STATUS_INVALID_STATE = 2,
     /* Lexicon arbitrage cycle, empty 0-node graph, sub-Markov weight sum > 1 + n * 2^-52,
-     * unreachable measure conversion, non-contractive zero-latency cycle, 0-entry graph
-     * passed to ogmrExecutionCreate, missing required Adapter callback, or
+     * unreachable measure conversion, non-contractive zero-latency cycle, 0-entry graph or
+     * insufficient Adapter coverage in ogmrAdapterValidateGraph / ogmrExecutionCreate,
+     * incomplete or partial Adapter callback set in ogmrAdapterBuilderBuild, or
      * malformed/invalid/cyclic JSON payload (builder build errors inspectable via
      * ogmr*BuilderGetLastError).
      */
@@ -278,7 +282,7 @@ typedef enum OgmrCloseReason {
     OGMR_CLOSE_REASON_FORCE32 = 0x7FFFFFFF
 } OgmrCloseReason;
 
-/* Runtime clamping and activation-budget diagnostic codes. */
+/* Runtime clamping, activation-budget, and unhandled-locus diagnostic codes. */
 typedef enum OgmrDiagnosticCode {
     /* Sentinel / no diagnostic. */
     OGMR_DIAGNOSTIC_CODE_NONE = 0,
@@ -303,6 +307,11 @@ typedef enum OgmrDiagnosticCode {
      * preserved for next step.
      */
     OGMR_DIAGNOSTIC_CODE_ACTIVATION_LIMIT_HIT = 5,
+    /* Classified runtime locusTag had no matching global or specialized handler under
+     * configured strictFlags (reported = (double)locusTag, clamped = 0.0; channelId =
+     * channel ID for IN/OUT(concept) or OGMR_CHANNEL_ID_NONE for OUT(NONE)).
+     */
+    OGMR_DIAGNOSTIC_CODE_UNHANDLED_LOCUS = 6,
     OGMR_DIAGNOSTIC_CODE_FORCE32 = 0x7FFFFFFF
 } OgmrDiagnosticCode;
 
@@ -339,7 +348,7 @@ typedef enum OgmrJsonErrorCode {
 } OgmrJsonErrorCode;
 
 /* Structured static validation error codes reported in OgmrValidationError by authoring
- * builders.
+ * builders and ogmrAdapterValidateGraph.
  */
 typedef enum OgmrValidationErrorCode {
     /* No validation error (zero-initialized sentinel). */
@@ -348,9 +357,9 @@ typedef enum OgmrValidationErrorCode {
      * (prod(rate / (1 - loss))) exceeds 1.
      */
     OGMR_VALIDATION_ERROR_ARBITRAGE_CYCLE = 1,
-    /* Graph has no nodes (empty graph cannot be compiled; non-empty graphs with zero
-     * automatic IN entries are valid reusable subgraphs rejected only at Execution
-     * creation).
+    /* Graph has no nodes at ogmrGraphBuilderBuild (or zero automatic IN entries at
+     * ogmrAdapterValidateGraph; non-empty 0-entry graphs are valid reusable subgraphs
+     * rejected only when validated for Execution).
      */
     OGMR_VALIDATION_ERROR_EMPTY_GRAPH = 2,
     /* Outgoing (node, exit) weight sum exceeds the 1 + n * 2^-52 binary64 rounding
@@ -376,11 +385,78 @@ typedef enum OgmrValidationErrorCode {
      * subgraph instantiation).
      */
     OGMR_VALIDATION_ERROR_UNRESOLVED_CONCEPT = 10,
+    /* Automatic IN entry measureId is not covered by the Adapter under its configured
+     * strictFlags and classifyLocus (measureId set).
+     */
+    OGMR_VALIDATION_ERROR_UNHANDLED_IN_MEASURE = 11,
+    /* OUT(concept) node (measureId, conceptId) is not covered by the Adapter under its
+     * configured strictFlags and classifyLocus (nodeId, measureId, conceptId set).
+     */
+    OGMR_VALIDATION_ERROR_UNHANDLED_OUT_CONCEPT = 12,
+    /* OUT(NONE)-emitting node measureId is not covered by the Adapter under its configured
+     * strictFlags, classifyLocus, and unhandledLocusPolicy (nodeId, measureId set).
+     */
+    OGMR_VALIDATION_ERROR_UNHANDLED_OUT_NONE = 13,
     OGMR_VALIDATION_ERROR_FORCE32 = 0x7FFFFFFF
 } OgmrValidationErrorCode;
 
+/* Bitmask constants controlling static and runtime fallback restrictions on OgmrAdapter
+ * (passed as uint32_t to ogmrAdapterBuilderSetStrictFlags; default 0 =
+ * OGMR_ADAPTER_STRICT_NONE).
+ */
+typedef enum OgmrAdapterStrictFlags {
+    /* No strict fallback restrictions (v1.0-compatible default; global fallbacks permitted
+     * everywhere).
+     */
+    OGMR_ADAPTER_STRICT_NONE = 0,
+    /* Disallow global (0, 0) IN fallback; require specialized InHandler(L, m) coverage for
+     * automatic IN entries.
+     */
+    OGMR_ADAPTER_STRICT_IN = 1,
+    /* Disallow global (0, 0, 0) OUT fallback for OUT(concept) nodes; concept-wildcard (L, 0,
+     * c) handlers remain permitted.
+     */
+    OGMR_ADAPTER_STRICT_OUT_CONCEPT = 2,
+    /* Disallow both global (0, 0, 0) fallback and (L, 0, c) concept-wildcard handlers;
+     * require exact (L, m, c) OUT(concept) handlers (implies
+     * OGMR_ADAPTER_STRICT_OUT_CONCEPT).
+     */
+    OGMR_ADAPTER_STRICT_OUT_CONCEPT_EXACT = 4,
+    /* Disallow default OutHandler(0, 0, 0) and global outChannelPulse/outChannelStream
+     * fallback for OUT(NONE); require per-measure OutHandler(L, m, 0).
+     */
+    OGMR_ADAPTER_STRICT_OUT_NONE = 8,
+    /* Require locus-wildcard (L == 0) coverage during static validation alongside any
+     * locus-specific (L != 0) handlers, guaranteeing total runtime dispatch with zero
+     * UNHANDLED_LOCUS occurrences.
+     */
+    OGMR_ADAPTER_STRICT_LOCUS_TOTAL = 16,
+    /* Recommended strict preset combining OGMR_ADAPTER_STRICT_IN |
+     * OGMR_ADAPTER_STRICT_OUT_CONCEPT (0x03).
+     */
+    OGMR_ADAPTER_STRICT_DEFAULT = 3,
+    /* Mask of all five defined strict bits (0x1F). */
+    OGMR_ADAPTER_STRICT_ALL = 31,
+    OGMR_ADAPTER_STRICT_FORCE32 = 0x7FFFFFFF
+} OgmrAdapterStrictFlags;
+
+/* Runtime routing policy applied when an arriving OUT(concept) channel's classified locusTag
+ * has no matching handler (default 0 = OGMR_UNHANDLED_LOCUS_POLICY_REST).
+ */
+typedef enum OgmrUnhandledLocusPolicy {
+    /* Emit OGMR_DIAGNOSTIC_CODE_UNHANDLED_LOCUS and route arriving OUT(concept) measure to
+     * the node's REST exit preserving flowKind (unrouted REST spills to OUT(NONE) as usual).
+     */
+    OGMR_UNHANDLED_LOCUS_POLICY_REST = 0,
+    /* Emit OGMR_DIAGNOSTIC_CODE_UNHANDLED_LOCUS and dissipate arriving OUT(concept) measure
+     * directly to OUT(NONE), bypassing downstream REST edges.
+     */
+    OGMR_UNHANDLED_LOCUS_POLICY_OUT_NONE = 1,
+    OGMR_UNHANDLED_LOCUS_POLICY_FORCE32 = 0x7FFFFFFF
+} OgmrUnhandledLocusPolicy;
+
 /* ========================================================================= */
-/* 5. Callback Typedefs (14) & Standard-Layout Structs (31)                   */
+/* 5. Callback Typedefs (15) & Standard-Layout Structs (33)                   */
 /* ========================================================================= */
 
 typedef struct OgmrBytesView OgmrBytesView;
@@ -414,6 +490,8 @@ typedef struct OgmrLocusMergeEntry OgmrLocusMergeEntry;
 typedef struct OgmrDiagnostic OgmrDiagnostic;
 typedef struct OgmrValidationError OgmrValidationError;
 typedef struct OgmrCancelResidualInfo OgmrCancelResidualInfo;
+typedef struct OgmrInHandler OgmrInHandler;
+typedef struct OgmrOutHandler OgmrOutHandler;
 
 /* Custom allocator callback (required when OgmrContextDesc.allocator is non-NULL). Allocates
  * at least size bytes (never 0) aligned to non-zero power-of-two alignment (size need not be
@@ -439,10 +517,11 @@ typedef void (OGMR_CALL *OgmrDeallocateFn)(void* userdata, void* ptr, size_t siz
  * pointer.
  */
 typedef void (OGMR_CALL *OgmrInChannelOpenFn)(void* userdata, const OgmrInChannelOpenInfo* info, OgmrChannelOpenContext context);
-/* Required Adapter callback (MUST be non-NULL for ogmrAdapterBuilderBuild). Invoked once per
- * active IN channel each step to submit supply via ogmrInChannelContextSupply, update
- * outLocus, or close; info, its borrowed locus views, and context are valid only during the
- * call, and userdata is the per-call ogmrExecutionStep pointer.
+/* IN supply callback (required inside OgmrInHandler and when configuring the global IN
+ * fallback). Invoked once per active IN channel each step to submit supply via
+ * ogmrInChannelContextSupply, update outLocus, or close; info, its borrowed locus views, and
+ * context are valid only during the call, and userdata is the per-call ogmrExecutionStep
+ * pointer.
  */
 typedef void (OGMR_CALL *OgmrInChannelStepFn)(void* userdata, const OgmrInChannelStepInfo* info, OgmrInChannelContext context);
 /* Optional Adapter callback (NULL ignores IN close notifications). Invoked once when an open
@@ -450,31 +529,34 @@ typedef void (OGMR_CALL *OgmrInChannelStepFn)(void* userdata, const OgmrInChanne
  * borrowed inLocus/outLocus views are valid only during the call.
  */
 typedef void (OGMR_CALL *OgmrInChannelCloseFn)(void* userdata, const OgmrInChannelCloseInfo* info);
-/* Required Adapter callback (MUST be non-NULL for ogmrAdapterBuilderBuild). Invoked when an
- * OUT(concept) channel opens (never for OUT(NONE)) to configure B_eff, initial outLocus, or
- * immediate close via context; info, borrowed params/inLocus views, and context are valid
- * only during the call.
+/* OUT(concept) open callback (required when configuring the global OUT fallback or a
+ * specialized OUT(concept) OgmrOutHandler; MUST be NULL for OUT(NONE) OgmrOutHandler).
+ * Invoked when an OUT(concept) channel opens (never for OUT(NONE)) to configure B_eff,
+ * initial outLocus, or immediate close via context; info, borrowed params/inLocus views, and
+ * context are valid only during the call.
  */
 typedef void (OGMR_CALL *OgmrOutChannelOpenFn)(void* userdata, const OgmrOutChannelOpenInfo* info, OgmrChannelOpenContext context);
-/* Required Adapter callback (MUST be non-NULL for ogmrAdapterBuilderBuild). Delivers
- * instantaneous OUT(concept) pulses (B_eff == +INFINITY, non-NULL context) and discrete
- * read-only OUT(NONE) dissipations (conceptId == 0, context == NULL); info, borrowed
- * params/locus views, and context are valid only during the call.
+/* OUT pulse callback (required inside OgmrOutHandler and when configuring the global OUT
+ * fallback). Delivers instantaneous OUT(concept) pulses (B_eff == +INFINITY, non-NULL
+ * context) and discrete read-only OUT(NONE) dissipations (conceptId == 0, context == NULL);
+ * info, borrowed params/locus views, and context are valid only during the call.
  */
 typedef void (OGMR_CALL *OgmrOutChannelPulseFn)(void* userdata, const OgmrOutChannelPulseInfo* info, OgmrOutChannelContext context);
-/* Required Adapter callback (MUST be non-NULL for ogmrAdapterBuilderBuild). Delivers
- * time-stepped OUT(concept) slices (non-NULL context) and coalesced continuous read-only
- * OUT(NONE) dissipations (conceptId == 0, context == NULL); info, borrowed params/locus
- * views, and context are valid only during the call.
+/* OUT stream callback (required inside OgmrOutHandler and when configuring the global OUT
+ * fallback). Delivers time-stepped OUT(concept) slices (non-NULL context) and coalesced
+ * continuous read-only OUT(NONE) dissipations (conceptId == 0, context == NULL); info,
+ * borrowed params/locus views, and context are valid only during the call.
  */
 typedef void (OGMR_CALL *OgmrOutChannelStreamFn)(void* userdata, const OgmrOutChannelStreamInfo* info, OgmrOutChannelContext context);
-/* Required Adapter callback (MUST be non-NULL for ogmrAdapterBuilderBuild). Paired 1:1 with
- * outChannelOpen under natural termination (DEPLETED/BY_WORLD) and cancellation (CANCELLED),
- * skipped on ogmrExecutionRelease, and never called for OUT(NONE); info and its borrowed
- * params/locus views are valid only during the call.
+/* OUT(concept) close callback (required when configuring the global OUT fallback or a
+ * specialized OUT(concept) OgmrOutHandler; MUST be NULL for OUT(NONE) OgmrOutHandler).
+ * Paired 1:1 with outChannelOpen under natural termination (DEPLETED/BY_WORLD) and
+ * cancellation (CANCELLED), skipped on ogmrExecutionRelease, and never called for OUT(NONE);
+ * info and its borrowed params/locus views are valid only during the call.
  */
 typedef void (OGMR_CALL *OgmrOutChannelCloseFn)(void* userdata, const OgmrOutChannelCloseInfo* info);
-/* Optional Adapter callback (NULL selects deterministic first-maximum-weight fallback).
+/* Optional Adapter callback (NULL selects deterministic first-maximum-weight fallback; may
+ * also be registered per non-zero locusTag via ogmrAdapterBuilderSetMergeLociForLocus).
  * Merges entryCount >= 2 loci whose internal logical weights are positive by writing via
  * ogmrLocusSinkWrite and returning OGMR_TRUE; returning OGMR_FALSE or omitting a successful
  * write triggers the deterministic first-maximum-weight fallback computed over internal
@@ -484,9 +566,9 @@ typedef void (OGMR_CALL *OgmrOutChannelCloseFn)(void* userdata, const OgmrOutCha
  * the call.
  */
 typedef OgmrBool (OGMR_CALL *OgmrMergeLociFn)(void* userdata, uint32_t entryCount, const OgmrLocusMergeEntry* entries, OgmrLocusSink sink);
-/* Optional Adapter callback (NULL disables runtime diagnostics). Receives read-only clamping
- * and activation-limit notifications during stepping; diagnostic is borrowed only for the
- * duration of the call.
+/* Optional Adapter callback (NULL disables runtime diagnostics). Receives read-only
+ * clamping, activation-limit, and unhandled-locus notifications during stepping; diagnostic
+ * is borrowed only for the duration of the call.
  */
 typedef void (OGMR_CALL *OgmrDiagnosticFn)(void* userdata, const OgmrDiagnostic* diagnostic);
 /* Optional Adapter callback (NULL suppresses residual notifications only; open-channel close
@@ -495,6 +577,14 @@ typedef void (OGMR_CALL *OgmrDiagnosticFn)(void* userdata, const OgmrDiagnostic*
  * only during the call.
  */
 typedef void (OGMR_CALL *OgmrCancelResidualFn)(void* userdata, const OgmrCancelResidualInfo* info);
+/* Optional stateless locus classifier callback (NULL disables locus classification and
+ * treats every locus as tag 0). Invoked with the live per-call ogmrExecutionStep or
+ * ogmrExecutionCancel userdata under the Execution non-reentrancy guard to map a 16-byte
+ * aligned locus view to a uint32_t locusTag (0 = wildcard/unclassified; non-zero selects
+ * locus-specialized handlers and mergeLociForLocus overrides); locus is borrowed only for
+ * the duration of the call.
+ */
+typedef uint32_t (OGMR_CALL *OgmrClassifyLocusFn)(void* userdata, OgmrBytesView locus);
 /* Required synchronous JSON output callback passed to ogmrLexiconDumpJson and
  * ogmrGraphDumpJson (MUST be non-NULL). Receives a borrowed UTF-8 JSON slice text valid only
  * during the call (allocated via the owning OgmrContext allocator and freed before the dump
@@ -967,21 +1057,27 @@ struct OgmrLocusMergeEntry {
     double weight;
 };
 
-/* Runtime clamping and activation-budget diagnostic payload. */
+/* Runtime clamping, activation-budget, and unhandled-locus diagnostic payload. */
 struct OgmrDiagnostic {
-    /* Diagnostic code (1..5). */
+    /* Diagnostic code (1..6). */
     OgmrDiagnosticCode code;
-    /* Triggering channel correlation ID (OGMR_CHANNEL_ID_NONE for ACTIVATION_LIMIT_HIT). */
+    /* Triggering channel correlation ID (OGMR_CHANNEL_ID_NONE for ACTIVATION_LIMIT_HIT and
+     * OUT(NONE) UNHANDLED_LOCUS).
+     */
     OgmrChannelId channelId;
-    /* Raw Adapter submitted value, gain sum, or activation cap. */
+    /* Raw Adapter submitted value, gain sum, activation cap, or (double)locusTag for
+     * UNHANDLED_LOCUS.
+     */
     double reported;
-    /* Clamped value applied by Core. */
+    /* Clamped value applied by Core (0.0 for UNHANDLED_LOCUS). */
     double clamped;
     /* Execution sourceTag. */
     uint64_t sourceTag;
 };
 
-/* Zero-allocation structured static validation error reported via builder GetLastError. */
+/* Zero-allocation structured static validation error reported via builder GetLastError and
+ * ogmrAdapterValidateGraph.
+ */
 struct OgmrValidationError {
     /* Structured validation error code (OGMR_VALIDATION_ERROR_NONE when none). */
     OgmrValidationErrorCode code;
@@ -1030,8 +1126,34 @@ struct OgmrCancelResidualInfo {
     uint64_t sourceTag;
 };
 
+/* Specialized IN channel handler bundle registered via ogmrAdapterBuilderSetInHandler. */
+struct OgmrInHandler {
+    /* Optional IN open callback (NULL = default +INFINITY bandwidth, outLocus = inLocus,
+     * stay open).
+     */
+    OgmrInChannelOpenFn open;
+    /* Required non-NULL IN step callback. */
+    OgmrInChannelStepFn step;
+    /* Optional IN close callback (NULL = no-op). */
+    OgmrInChannelCloseFn close;
+};
+
+/* Unified specialized OUT handler bundle registered via ogmrAdapterBuilderSetOutHandler for
+ * both OUT(concept) (conceptId != 0) and OUT(NONE) (conceptId == 0).
+ */
+struct OgmrOutHandler {
+    /* Required non-NULL when conceptId != 0; MUST be NULL when conceptId == 0 (OUT(NONE)). */
+    OgmrOutChannelOpenFn open;
+    /* Required non-NULL pulse settlement callback. */
+    OgmrOutChannelPulseFn pulse;
+    /* Required non-NULL stream settlement callback. */
+    OgmrOutChannelStreamFn stream;
+    /* Required non-NULL when conceptId != 0; MUST be NULL when conceptId == 0 (OUT(NONE)). */
+    OgmrOutChannelCloseFn close;
+};
+
 /* ========================================================================= */
-/* 6. Exported C11 Functions (82)                                            */
+/* 6. Exported C11 Functions (89)                                            */
 /* ========================================================================= */
 
 /* --- Context Management (3) --- */
@@ -1243,11 +1365,11 @@ OGMR_API OgmrStatus OGMR_CALL ogmrGraphBuilderClear(OgmrGraphBuilder builder);
  * bidirectional provenance. Tolerates outgoing (node, exit) binary64 weight sums in (1, 1 +
  * n * 2^-52] via 1-ULP downward weight projection into Core IR (see Section 1.1) while
  * preserving authored weights unchanged. Compiles Core IR whenever entryCount >= 1;
- * non-empty 0-entry graphs succeed as reusable subgraphs (entryCount == 0, rejected only at
- * ogmrExecutionCreate). Preserves prior staged authored content, resets
- * ogmrGraphBuilderGetLastError on entry (when accepted), and records a structured
- * OgmrValidationError whenever validation fails (non-validation failures such as a NULL
- * outGraph returning OGMR_STATUS_INVALID_ARGUMENT or OGMR_STATUS_OUT_OF_MEMORY do not
+ * non-empty 0-entry graphs succeed as reusable subgraphs (entryCount == 0, rejected at
+ * ogmrAdapterValidateGraph and ogmrExecutionCreate). Preserves prior staged authored
+ * content, resets ogmrGraphBuilderGetLastError on entry (when accepted), and records a
+ * structured OgmrValidationError whenever validation fails (non-validation failures such as
+ * a NULL outGraph returning OGMR_STATUS_INVALID_ARGUMENT or OGMR_STATUS_OUT_OF_MEMORY do not
  * produce a validation error).
  */
 OGMR_API OgmrStatus OGMR_CALL ogmrGraphBuilderBuild(OgmrGraphBuilder builder, OgmrGraph* outGraph);
@@ -1328,53 +1450,64 @@ OGMR_API OgmrStatus OGMR_CALL ogmrGraphGetEntryAt(OgmrGraph graph, uint32_t inde
  */
 OGMR_API OgmrStatus OGMR_CALL ogmrGraphDumpJson(OgmrGraph graph, OgmrStringSinkFn sink, void* userdata);
 
-/* --- Stateless Adapter Building & Lifecycle (16) --- */
+/* --- Stateless Adapter Building & Lifecycle (23) --- */
 
 /* Creates a single-owner mutable OgmrAdapterBuilder associated with context (all callbacks
- * initialized to NULL).
+ * and specialized handlers cleared, strictFlags = OGMR_ADAPTER_STRICT_NONE,
+ * unhandledLocusPolicy = OGMR_UNHANDLED_LOCUS_POLICY_REST).
  */
 OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderCreate(OgmrContext context, OgmrAdapterBuilder* outBuilder);
 
 /* Configures or clears (NULL = default +INFINITY bandwidth, outLocus = inLocus, stay open)
- * the optional inChannelOpen callback on builder.
+ * the optional global fallback inChannelOpen callback on builder.
  */
 OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetInChannelOpen(OgmrAdapterBuilder builder, OgmrInChannelOpenFn fn);
 
-/* Configures or clears (NULL) the required inChannelStep callback on builder. */
+/* Configures or clears (NULL) the global fallback inChannelStep callback on builder
+ * (required when global inChannelOpen/inChannelClose are set or no specialized IN handler is
+ * registered).
+ */
 OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetInChannelStep(OgmrAdapterBuilder builder, OgmrInChannelStepFn fn);
 
-/* Configures or clears (NULL = no-op) the optional inChannelClose callback on builder. */
+/* Configures or clears (NULL = no-op) the optional global fallback inChannelClose callback
+ * on builder.
+ */
 OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetInChannelClose(OgmrAdapterBuilder builder, OgmrInChannelCloseFn fn);
 
-/* Configures or clears (NULL) the required outChannelOpen callback on builder (invoked only
- * for OUT(concept) with conceptId != 0).
+/* Configures or clears (NULL) the global fallback outChannelOpen callback on builder
+ * (invoked only for OUT(concept) with conceptId != 0; global OUT callbacks must be either
+ * all 4 set or all 4 NULL at build time).
  */
 OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetOutChannelOpen(OgmrAdapterBuilder builder, OgmrOutChannelOpenFn fn);
 
-/* Configures or clears (NULL) the required outChannelPulse callback on builder (handles
- * instantaneous PULSE with B_eff == +INFINITY and discrete OUT(NONE)).
+/* Configures or clears (NULL) the global fallback outChannelPulse callback on builder
+ * (handles instantaneous PULSE with B_eff == +INFINITY and discrete OUT(NONE); global OUT
+ * callbacks must be either all 4 set or all 4 NULL at build time).
  */
 OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetOutChannelPulse(OgmrAdapterBuilder builder, OgmrOutChannelPulseFn fn);
 
-/* Configures or clears (NULL) the required outChannelStream callback on builder (handles
- * CONTINUOUS, PULSE with finite B_eff, and coalesced continuous OUT(NONE)).
+/* Configures or clears (NULL) the global fallback outChannelStream callback on builder
+ * (handles CONTINUOUS, PULSE with finite B_eff, and coalesced continuous OUT(NONE); global
+ * OUT callbacks must be either all 4 set or all 4 NULL at build time).
  */
 OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetOutChannelStream(OgmrAdapterBuilder builder, OgmrOutChannelStreamFn fn);
 
-/* Configures or clears (NULL) the required outChannelClose callback on builder (paired 1:1
- * with outChannelOpen under natural termination and cancellation; ogmrExecutionRelease skips
- * callbacks; never called for OUT(NONE)).
+/* Configures or clears (NULL) the global fallback outChannelClose callback on builder
+ * (paired 1:1 with outChannelOpen under natural termination and cancellation;
+ * ogmrExecutionRelease skips callbacks; never called for OUT(NONE); global OUT callbacks
+ * must be either all 4 set or all 4 NULL at build time).
  */
 OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetOutChannelClose(OgmrAdapterBuilder builder, OgmrOutChannelCloseFn fn);
 
-/* Configures or clears the optional N-ary mergeLoci callback on builder. Core uses the
- * deterministic first-maximum-weight fallback whenever mergeLoci is NULL, returns
- * OGMR_FALSE, or does not call ogmrLocusSinkWrite successfully.
+/* Configures or clears the optional global N-ary mergeLoci callback on builder (invoked when
+ * no locus-specific mergeLociForLocus override applies). Core uses the deterministic
+ * first-maximum-weight fallback whenever mergeLoci is NULL, returns OGMR_FALSE, or does not
+ * call ogmrLocusSinkWrite successfully.
  */
 OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetMergeLoci(OgmrAdapterBuilder builder, OgmrMergeLociFn fn);
 
-/* Configures or clears (NULL) the optional runtime clamping and activation-limit diagnostic
- * callback on builder.
+/* Configures or clears (NULL) the optional runtime clamping, activation-limit, and
+ * unhandled-locus diagnostic callback on builder.
  */
 OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetDiagnostic(OgmrAdapterBuilder builder, OgmrDiagnosticFn fn);
 
@@ -1384,15 +1517,68 @@ OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetDiagnostic(OgmrAdapterBuilder
  */
 OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetCancelResidual(OgmrAdapterBuilder builder, OgmrCancelResidualFn fn);
 
-/* Clears all configured callbacks (including optional cancelResidual) on builder back to
- * NULL while retaining its OgmrContext binding. Previously built OgmrAdapter handles are
- * unaffected.
+/* Configures the 5-bit OgmrAdapterStrictFlags bitmask on builder controlling which global or
+ * wildcard fallbacks are permitted during static graph validation and runtime handler
+ * dispatch (default OGMR_ADAPTER_STRICT_NONE = 0; reset to 0 by ogmrAdapterBuilderClear).
+ * Rejects any unknown bit outside OGMR_ADAPTER_STRICT_ALL (0x1F).
+ */
+OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetStrictFlags(OgmrAdapterBuilder builder, uint32_t strictFlags);
+
+/* Configures the runtime routing policy applied when an arriving OUT(concept) channel's
+ * classified locusTag has no matching handler (default OGMR_UNHANDLED_LOCUS_POLICY_REST;
+ * reset to REST by ogmrAdapterBuilderClear).
+ */
+OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetUnhandledLocusPolicy(OgmrAdapterBuilder builder, OgmrUnhandledLocusPolicy policy);
+
+/* Configures or clears (NULL = disabled, treating every locus as tag 0) the optional
+ * stateless classifyLocus callback on builder. When NULL, locus-specific (locusTag != 0)
+ * handlers and mergeLociForLocus overrides are unreachable and excluded from static graph
+ * coverage.
+ */
+OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetClassifyLocus(OgmrAdapterBuilder builder, OgmrClassifyLocusFn fn);
+
+/* Registers, replaces, or removes (handler == NULL, idempotent) a specialized IN channel
+ * handler bundle for (locusTag, measureId) on builder (locusTag == 0 matches any locus;
+ * measureId MUST be non-zero). Precedence at channel open: (L, m) [when L != 0] > (0, m) >
+ * global (0, 0) [when !STRICT_IN].
+ */
+OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetInHandler(OgmrAdapterBuilder builder, uint32_t locusTag, OgmrMeasureId measureId, const OgmrInHandler* handler);
+
+/* Registers, replaces, or removes (handler == NULL, idempotent) a specialized OUT handler
+ * bundle for (locusTag, measureId, conceptId) on builder. When conceptId != 0
+ * (OUT(concept)), locusTag and measureId may be 0 or non-zero and handler != NULL requires
+ * all four callbacks (open, pulse, stream, close) non-NULL. When conceptId == 0 (OUT(NONE)),
+ * keys (0, 0, 0), (0, m, 0), and (L, m, 0) are valid while (L != 0, 0, 0) is rejected to
+ * prevent diamond ambiguity, and handler != NULL requires open == NULL && close == NULL &&
+ * pulse != NULL && stream != NULL.
+ */
+OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetOutHandler(OgmrAdapterBuilder builder, uint32_t locusTag, OgmrMeasureId measureId, OgmrConceptId conceptId, const OgmrOutHandler* handler);
+
+/* Registers, replaces, or removes (fn == NULL, idempotent) a locus-specific mergeLoci
+ * override for non-zero locusTag on builder. Invoked when classifyLocus != NULL and all
+ * entryCount >= 2 incoming merge entries classify to the same non-zero locusTag (if that
+ * override returns OGMR_FALSE or omits a successful ogmrLocusSinkWrite, Core falls back
+ * directly to the deterministic first-maximum-weight entry without invoking global
+ * mergeLoci); otherwise Core falls back to global mergeLoci and then the deterministic
+ * first-maximum-weight fallback.
+ */
+OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetMergeLociForLocus(OgmrAdapterBuilder builder, uint32_t locusTag, OgmrMergeLociFn fn);
+
+/* Clears all global callbacks, specialized IN/OUT handlers, classifyLocus, mergeLociForLocus
+ * overrides, resets strictFlags to OGMR_ADAPTER_STRICT_NONE (0) and unhandledLocusPolicy to
+ * OGMR_UNHANDLED_LOCUS_POLICY_REST (0), while retaining its OgmrContext binding. Previously
+ * built OgmrAdapter handles are unaffected.
  */
 OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderClear(OgmrAdapterBuilder builder);
 
-/* Validates that inChannelStep, outChannelOpen, outChannelPulse, outChannelStream, and
- * outChannelClose are set and compiles a stateless immutable OgmrAdapter reusable across
- * Executions and worlds. Leaves builder intact.
+/* Validates global/specialized handler completeness and compiles a stateless immutable
+ * OgmrAdapter reusable across Executions and worlds. Global IN fallback must be either valid
+ * (inChannelStep != NULL) or completely unset (inChannelOpen == NULL && inChannelStep ==
+ * NULL && inChannelClose == NULL with at least one ogmrAdapterBuilderSetInHandler
+ * registration). Global OUT fallback must be either complete (all four of outChannelOpen,
+ * outChannelPulse, outChannelStream, outChannelClose non-NULL) or completely unset (all four
+ * NULL). Partial global IN or OUT callback sets and adapters with no global or specialized
+ * IN handler are rejected with OGMR_STATUS_VALIDATION_FAILED. Leaves builder intact.
  */
 OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderBuild(OgmrAdapterBuilder builder, OgmrAdapter* outAdapter);
 
@@ -1403,6 +1589,27 @@ OGMR_API void OGMR_CALL ogmrAdapterBuilderRelease(OgmrAdapterBuilder builder);
  * no-op).
  */
 OGMR_API void OGMR_CALL ogmrAdapterAddRef(OgmrAdapter adapter);
+
+/* Pure, thread-safe read-only pre-flight check performing the exact static coverage
+ * validation run by ogmrExecutionCreate. Verifies that adapter and graph share the same
+ * OgmrContext, ogmrGraphGetEntryCount(graph) >= 1, and every automatic IN entry,
+ * OUT(concept) node, and static OUT(NONE) emission requirement is covered on the compiled
+ * projected graph under adapter's strictFlags, classifyLocus, and unhandledLocusPolicy
+ * (locus-specific L != 0 handlers never satisfy static coverage when classifyLocus == NULL
+ * or OGMR_ADAPTER_STRICT_LOCUS_TOTAL is enabled). Static OUT(NONE) requirements cover all
+ * five emission sources: (1) incomplete projected routing splits (< 1.0 after binary64 1-ULP
+ * downward projection on conceptless NONE or concept MATCH/REST), (2) LIF threshold storage
+ * or positive leakage (threshold > 0.0 or leak > 0.0), (3) lossy measure conversion hops
+ * along positive-weight edges' canonical routes (including intermediate hop source measures
+ * attributed to the edge's source nodeId), (4a) non-LIF nodes reachable along zero-latency
+ * positive-weight non-LIF edges from any directed non-LIF zero-latency cycle (quantum
+ * cutoff) and (4b) concept nodes lying on any positive-weight infinite-bandwidth directed
+ * cycle including LIF-mediated cycles (blocked re-entry), and (5) concept nodes with
+ * uncovered (0, m, c) dispatch when unhandledLocusPolicy ==
+ * OGMR_UNHANDLED_LOCUS_POLICY_OUT_NONE. When outError != NULL, zeroes *outError on entry and
+ * populates structured failure fields on OGMR_STATUS_VALIDATION_FAILED.
+ */
+OGMR_API OgmrStatus OGMR_CALL ogmrAdapterValidateGraph(OgmrAdapter adapter, OgmrGraph graph, OgmrValidationError* outError);
 
 /* Atomically decrements the reference count of a stateless immutable OgmrAdapter (NULL-safe
  * no-op; retained internally by active Executions).
@@ -1482,9 +1689,11 @@ OGMR_API OgmrStatus OGMR_CALL ogmrLocusSinkWrite(OgmrLocusSink sink, OgmrBytesVi
 /* --- Execution Lifecycle (5) --- */
 
 /* Creates an ACTIVE OgmrExecution binding executable graph (ogmrGraphGetEntryCount(graph) >=
- * 1) and adapter (copying *desc and initialLocus bytes). Invokes no Adapter callbacks;
- * automatic IN channels open on the first step. Rejects valid 0-entry reusable graphs with
- * OGMR_STATUS_VALIDATION_FAILED.
+ * 1) and adapter (copying *desc and initialLocus bytes). Runs the exact static graph
+ * coverage check of ogmrAdapterValidateGraph before allocating execution state, and invokes
+ * no Adapter callbacks; automatic IN channels open on the first step. Rejects valid 0-entry
+ * reusable graphs and uncovered graphs under adapter's strictFlags, classifyLocus, and
+ * unhandledLocusPolicy with OGMR_STATUS_VALIDATION_FAILED.
  */
 OGMR_API OgmrStatus OGMR_CALL ogmrExecutionCreate(OgmrGraph graph, OgmrAdapter adapter, const OgmrExecutionDesc* desc, OgmrExecution* outExecution);
 

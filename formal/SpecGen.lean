@@ -23,7 +23,7 @@ import OGMR.Spec.I18nZh
   3. Generic `SpecRecord` integrity (unique keys, non-blank English text, backing-tier caps, and
      Tier-2 ↔ Tier-3 ABI lockstep);
   4. CompCert-style explicit TCB boundary inventory (strictly 0 TCB in Tiers 0–1);
-  5. Project-wide module-owned axiom audit across the audited 27-module `formal/OGMR` formal corpus
+  5. Project-wide module-owned axiom audit across the audited 28-module `formal/OGMR` formal corpus
      (0 `.axiomInfo`, 0 `sorryAx`, 0 `partial def` inside `OGMR`, strictly
      `{propext, Classical.choice, Quot.sound}`; the 4 `partial def` helpers in `formal/SpecGen.lean`
      are meta-level spec-generator utilities outside `OGMR`);
@@ -952,8 +952,12 @@ private def gfmSlug (heading : String) : String :=
       some c.toLower
     else none
 
+private def escapeMdTableCell (s : String) : String :=
+  (s.replace "\\|" "|").replace "|" "\\|"
+
 private def mdTable (headers : List String) (rows : List (List String)) : List String :=
-  let mkRow (cells : List String) : String := "| " ++ String.intercalate " | " cells ++ " |"
+  let mkRow (cells : List String) : String :=
+    "| " ++ String.intercalate " | " (cells.map escapeMdTableCell) ++ " |"
   let sep := "|" ++ String.intercalate "|" (headers.map fun _ => "---") ++ "|"
   mkRow headers :: sep :: rows.map mkRow
 

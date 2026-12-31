@@ -42,7 +42,7 @@ _Static_assert(sizeof(OgmrInChannelContext) == sizeof(void*), "OgmrInChannelCont
 _Static_assert(sizeof(OgmrOutChannelContext) == sizeof(void*), "OgmrOutChannelContext handle baseline");
 _Static_assert(sizeof(OgmrLocusSink) == sizeof(void*), "OgmrLocusSink handle baseline");
 
-/* All 9 enumerations: 32-bit width + every enumerator value + *_FORCE32 */
+/* All 11 enumerations: 32-bit width + every enumerator value + *_FORCE32 */
 _Static_assert(sizeof(OgmrStatus) == 4u, "OgmrStatus must be 32-bit");
 _Static_assert(OGMR_STATUS_OK == 0
             && OGMR_STATUS_INVALID_ARGUMENT == 1
@@ -90,6 +90,7 @@ _Static_assert(OGMR_DIAGNOSTIC_CODE_NONE == 0
             && OGMR_DIAGNOSTIC_CODE_CONSUMED_CLAMPED == 3
             && OGMR_DIAGNOSTIC_CODE_MATCH_GAIN_CLAMPED == 4
             && OGMR_DIAGNOSTIC_CODE_ACTIVATION_LIMIT_HIT == 5
+            && OGMR_DIAGNOSTIC_CODE_UNHANDLED_LOCUS == 6
             && OGMR_DIAGNOSTIC_CODE_FORCE32 == 0x7FFFFFFF, "OgmrDiagnosticCode baseline");
 
 _Static_assert(sizeof(OgmrJsonErrorCode) == 4u, "OgmrJsonErrorCode must be 32-bit");
@@ -116,9 +117,27 @@ _Static_assert(OGMR_VALIDATION_ERROR_NONE == 0
             && OGMR_VALIDATION_ERROR_INVALID_PARAM_COUNT == 8
             && OGMR_VALIDATION_ERROR_INVALID_EXIT_KIND == 9
             && OGMR_VALIDATION_ERROR_UNRESOLVED_CONCEPT == 10
+            && OGMR_VALIDATION_ERROR_UNHANDLED_IN_MEASURE == 11
+            && OGMR_VALIDATION_ERROR_UNHANDLED_OUT_CONCEPT == 12
+            && OGMR_VALIDATION_ERROR_UNHANDLED_OUT_NONE == 13
             && OGMR_VALIDATION_ERROR_FORCE32 == 0x7FFFFFFF, "OgmrValidationErrorCode baseline");
+_Static_assert(sizeof(OgmrAdapterStrictFlags) == 4u
+            && OGMR_ADAPTER_STRICT_NONE == 0 && OGMR_ADAPTER_STRICT_IN == 1
+            && OGMR_ADAPTER_STRICT_OUT_CONCEPT == 2 && OGMR_ADAPTER_STRICT_OUT_CONCEPT_EXACT == 4
+            && OGMR_ADAPTER_STRICT_OUT_NONE == 8 && OGMR_ADAPTER_STRICT_LOCUS_TOTAL == 16
+            && OGMR_ADAPTER_STRICT_DEFAULT == 3 && OGMR_ADAPTER_STRICT_ALL == 31
+            && OGMR_ADAPTER_STRICT_FORCE32 == 0x7FFFFFFF, "OgmrAdapterStrictFlags baseline");
+_Static_assert(sizeof(OgmrUnhandledLocusPolicy) == 4u
+            && OGMR_UNHANDLED_LOCUS_POLICY_REST == 0 && OGMR_UNHANDLED_LOCUS_POLICY_OUT_NONE == 1
+            && OGMR_UNHANDLED_LOCUS_POLICY_FORCE32 == 0x7FFFFFFF, "OgmrUnhandledLocusPolicy baseline");
 
-/* All 31 standard-layout structs on 64-bit targets */
+/* All 33 standard-layout structs on 64-bit targets */
+_Static_assert(sizeof(OgmrInHandler) == 24u && offsetof(OgmrInHandler, open) == 0u
+            && offsetof(OgmrInHandler, step) == 8u && offsetof(OgmrInHandler, close) == 16u,
+               "OgmrInHandler baseline");
+_Static_assert(sizeof(OgmrOutHandler) == 32u && offsetof(OgmrOutHandler, open) == 0u
+            && offsetof(OgmrOutHandler, pulse) == 8u && offsetof(OgmrOutHandler, stream) == 16u
+            && offsetof(OgmrOutHandler, close) == 24u, "OgmrOutHandler baseline");
 #if defined(__x86_64__) || defined(_M_X64) || defined(__aarch64__) || defined(_M_ARM64)
 _Static_assert(sizeof(OgmrBytesView) == 16u && offsetof(OgmrBytesView, size) == 8u, "OgmrBytesView baseline");
 _Static_assert(sizeof(OgmrStringView) == 16u && offsetof(OgmrStringView, length) == 8u, "OgmrStringView baseline");
@@ -154,7 +173,7 @@ _Static_assert(sizeof(OgmrCancelResidualInfo) == 40u && offsetof(OgmrCancelResid
 #endif
 
 /* ========================================================================= */
-/* Pure C11 End-to-End Smoke Test + Lean-Generated 82-Symbol ABI Link Check  */
+/* Pure C11 End-to-End Smoke Test + Lean-Generated 89-Symbol ABI Link Check  */
 /* ========================================================================= */
 
 extern size_t ogmr_abi_verify_signatures_and_link(void);
@@ -365,8 +384,8 @@ static void OGMR_CALL c11_close_out(void* ud, const OgmrOutChannelCloseInfo* inf
 }
 
 int ogmr_c11_smoke_test(void) {
-    /* Force linkage and signature verification of all 82 public C11 exports */
-    if (ogmr_abi_verify_signatures_and_link() != 82u) return 100;
+    /* Force linkage and signature verification of all 89 public C11 exports */
+    if (ogmr_abi_verify_signatures_and_link() != 89u) return 100;
 
     OgmrContext ctx = NULL;
     if (ogmrContextCreate(NULL, &ctx) != OGMR_STATUS_OK || !ctx) return 1;

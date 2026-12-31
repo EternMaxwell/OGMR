@@ -2,7 +2,7 @@
 
 > Tier 3 — `native/include/ogmr/ogmr.h` 接口参考与 64 位标准布局 ABI
 
-本文档说明 [`native/include/ogmr/ogmr.h`](../native/include/ogmr/ogmr.h)（规范基线 `v1.0`）：12 个不透明句柄、5 个值标识符、14 个回调类型定义、9 个 4 字节枚举、31 个 64 位标准布局结构体与 82 个导出函数。
+本文档说明 [`native/include/ogmr/ogmr.h`](../native/include/ogmr/ogmr.h)（规范基线 `v1.0`）：12 个不透明句柄、5 个值标识符、15 个回调类型定义、11 个 4 字节枚举、33 个 64 位标准布局结构体与 89 个导出函数。
 
 连续理论见 [theory.zh-CN.md](theory.zh-CN.md)，运行时语义见 [runtime.zh-CN.md](runtime.zh-CN.md)，抽象接口见 [interface.zh-CN.md](interface.zh-CN.md)，形式化证明与 TCB 清单见 [verification.zh-CN.md](verification.zh-CN.md)。
 
@@ -11,9 +11,9 @@
 - [1. 头文件约定、通用契约与自定义分配器](#1-头文件约定通用契约与自定义分配器)
 - [2. 不透明句柄、值标识符与回调类型定义](#2-不透明句柄值标识符与回调类型定义)
 - [3. 回调作用域上下文与 C11 钳制差异](#3-回调作用域上下文与-c11-钳制差异)
-- [4. 枚举定义（9 个 `*_FORCE32` 4 字节枚举）](#4-枚举定义9-个-_force32-4-字节枚举)
-- [5. 标准布局结构体与 64 位 ABI（31 个结构体）](#5-标准布局结构体与-64-位-abi31-个结构体)
-- [6. 导出 C11 函数（82 个函数）](#6-导出-c11-函数82-个函数)
+- [4. 枚举定义（11 个 `*_FORCE32` 4 字节枚举）](#4-枚举定义11-个-_force32-4-字节枚举)
+- [5. 标准布局结构体与 64 位 ABI（33 个结构体）](#5-标准布局结构体与-64-位-abi33-个结构体)
+- [6. 导出 C11 函数（89 个函数）](#6-导出-c11-函数89-个函数)
 - [7. 最小 C11 调用示例](#7-最小-c11-调用示例)
 - [8. 形式化验证与 ABI TCB](#8-形式化验证与-abi-tcb)
 
@@ -102,10 +102,10 @@ typedef uint32_t OgmrBool;
 | `OgmrContext` | 共享不可变与根句柄 | 根共享句柄，管理内存分配策略、数值精度与单步激活上限配置，以及上下文全局测度/概念 ID 分配。 |
 | `OgmrLexicon` | 共享不可变与根句柄 | 已编译的不可变无套利词典，预计算全测度对规范最优转换路由，支持只读查询与规范 JSON 导出。 |
 | `OgmrGraph` | 共享不可变与根句柄 | 已编译的不可变流图 G = (V, E)，无损保留作者图面、直接子图实例 DAG、节点/信道溯源以及（entryCount >= 1 时的）Core IR；任意 entryCount >= 0 均可在 OgmrGraphBuilder 中复用，entryCount >= 1 时可在 ogmrExecutionCreate 中执行，支持只读自省与规范扁平 JSON 导出。 |
-| `OgmrAdapter` | 共享不可变与根句柄 | 无状态不可变回调分发表，可跨执行实例与世界并发复用；世界 userdata 在每次 Step/Cancel 调用时传入。 |
+| `OgmrAdapter` | 共享不可变与根句柄 | 无状态不可变回调分发表（全局回退及可选 (locusTag, measureId, conceptId) 特化处理器、strictFlags、classifyLocus 与 unhandledLocusPolicy），可跨执行实例与世界并发复用；世界 userdata 在每次 Step/Cancel 调用时传入。 |
 | `OgmrLexiconBuilder` | 独占所有权可变句柄 | 可变词典构建器，支持原子菱形导入、原子 LoadJson 与 Clear 复用；Build 后保持暂存状态不变。 |
 | `OgmrGraphBuilder` | 独占所有权可变句柄 | 统一图构建与嵌套子图组合构建器，支持直接节点、子图 OgmrGraph 实例、统一信道、原子 LoadJson、Clear 复用与 GetLastError 诊断，编译产出 OgmrGraph。 |
-| `OgmrAdapterBuilder` | 独占所有权可变句柄 | 可变适配器构建器，支持回调配置与 Clear 复用；Build 后保持配置不变。 |
+| `OgmrAdapterBuilder` | 独占所有权可变句柄 | 可变适配器构建器，支持全局回调、特化 IN/OUT/mergeLoci 处理器、strictFlags、classifyLocus、unhandledLocusPolicy 配置与 Clear 复用；Build 后保持配置不变。 |
 | `OgmrExecution` | 独占所有权可变句柄 | 可变执行实例；每次调用 Step/Cancel 时传入世界 userdata，Create/Release 不触发适配器回调，禁止对同一实例重入。 |
 | `OgmrChannelOpenContext` | 回调作用域令牌 | 仅在当前活跃 inChannelOpen 或 outChannelOpen 回调内有效的非拥有作用域令牌。 |
 | `OgmrInChannelContext` | 回调作用域令牌 | 仅在当前活跃 inChannelStep 回调内有效的非拥有作用域令牌。 |
@@ -122,7 +122,7 @@ typedef uint32_t OgmrBool;
 | `OgmrInstanceId` | `uint32_t` | 单个 OgmrGraph 或 OgmrGraphBuilder 内从 1 开始的局部子图实例标识符（0 = OGMR_INSTANCE_ID_NONE）。 |
 | `OgmrChannelId` | `uint64_t` | 单个执行实例内从 1 开始单调递增的 64 位信道关联键（0 = OGMR_CHANNEL_ID_NONE）。 |
 
-### 2.3 回调类型定义（14 个）
+### 2.3 回调类型定义（15 个）
 
 #### `OgmrAllocateFn`
 
@@ -162,7 +162,7 @@ typedef void (OGMR_CALL *OgmrInChannelOpenFn)(void* userdata, const OgmrInChanne
 typedef void (OGMR_CALL *OgmrInChannelStepFn)(void* userdata, const OgmrInChannelStepInfo* info, OgmrInChannelContext context);
 ```
 
-必填适配器回调（`ogmrAdapterBuilderBuild` 要求非 `NULL`）。每步对每条活跃 `IN` 信道调用一次，通过 `ogmrInChannelContextSupply` 提交供给、更新 `outLocus` 或关闭；`info`、借用 Locus 视图与 `context` 仅在回调期间有效，`userdata` 为本次 `ogmrExecutionStep` 传入的指针。
+`IN` 供给回调（配置 `OgmrInHandler` 或全局 `IN` 回退时必填）。每步对每条活跃 `IN` 信道调用一次，通过 `ogmrInChannelContextSupply` 提交供给、更新 `outLocus` 或关闭；`info`、借用 Locus 视图与 `context` 仅在回调期间有效，`userdata` 为本次 `ogmrExecutionStep` 传入的指针。
 
 #### `OgmrInChannelCloseFn`
 
@@ -178,7 +178,7 @@ typedef void (OGMR_CALL *OgmrInChannelCloseFn)(void* userdata, const OgmrInChann
 typedef void (OGMR_CALL *OgmrOutChannelOpenFn)(void* userdata, const OgmrOutChannelOpenInfo* info, OgmrChannelOpenContext context);
 ```
 
-必填适配器回调（`ogmrAdapterBuilderBuild` 要求非 `NULL`）。在 `OUT(concept)` 信道开启时调用（`OUT(NONE)` 不调用），通过 `context` 配置 `B_eff`、初始 `outLocus` 或即时关闭；`info`、借用的 `params`/`inLocus` 视图与 `context` 仅在回调期间有效。
+`OUT(concept)` 开启回调（配置全局 `OUT` 回退或 `OUT(concept)` 特化 `OgmrOutHandler` 时必填；`OUT(NONE)` `OgmrOutHandler` 须为 `NULL`）。在 `OUT(concept)` 信道开启时调用（`OUT(NONE)` 不调用），通过 `context` 配置 `B_eff`、初始 `outLocus` 或即时关闭；`info`、借用的 `params`/`inLocus` 视图与 `context` 仅在回调期间有效。
 
 #### `OgmrOutChannelPulseFn`
 
@@ -186,7 +186,7 @@ typedef void (OGMR_CALL *OgmrOutChannelOpenFn)(void* userdata, const OgmrOutChan
 typedef void (OGMR_CALL *OgmrOutChannelPulseFn)(void* userdata, const OgmrOutChannelPulseInfo* info, OgmrOutChannelContext context);
 ```
 
-必填适配器回调（`ogmrAdapterBuilderBuild` 要求非 `NULL`）。交付瞬时 `OUT(concept)` 脉冲（`B_eff == +INFINITY`，非 `NULL` `context`）及离散只读 `OUT(NONE)` 耗散（`conceptId == 0`，`context == NULL`）；`info`、借用的 `params`/Locus 视图与 `context` 仅在回调期间有效。
+`OUT` 脉冲回调（配置 `OgmrOutHandler` 或全局 `OUT` 回退时必填）。交付瞬时 `OUT(concept)` 脉冲（`B_eff == +INFINITY`，非 `NULL` `context`）及离散只读 `OUT(NONE)` 耗散（`conceptId == 0`，`context == NULL`）；`info`、借用的 `params`/Locus 视图与 `context` 仅在回调期间有效。
 
 #### `OgmrOutChannelStreamFn`
 
@@ -194,7 +194,7 @@ typedef void (OGMR_CALL *OgmrOutChannelPulseFn)(void* userdata, const OgmrOutCha
 typedef void (OGMR_CALL *OgmrOutChannelStreamFn)(void* userdata, const OgmrOutChannelStreamInfo* info, OgmrOutChannelContext context);
 ```
 
-必填适配器回调（`ogmrAdapterBuilderBuild` 要求非 `NULL`）。交付按时间步进的 `OUT(concept)` 切片（非 `NULL` `context`）及按步合并的连续只读 `OUT(NONE)` 耗散（`conceptId == 0`，`context == NULL`）；`info`、借用的 `params`/Locus 视图与 `context` 仅在回调期间有效。
+`OUT` 流式回调（配置 `OgmrOutHandler` 或全局 `OUT` 回退时必填）。交付按时间步进的 `OUT(concept)` 切片（非 `NULL` `context`）及按步合并的连续只读 `OUT(NONE)` 耗散（`conceptId == 0`，`context == NULL`）；`info`、借用的 `params`/Locus 视图与 `context` 仅在回调期间有效。
 
 #### `OgmrOutChannelCloseFn`
 
@@ -202,7 +202,7 @@ typedef void (OGMR_CALL *OgmrOutChannelStreamFn)(void* userdata, const OgmrOutCh
 typedef void (OGMR_CALL *OgmrOutChannelCloseFn)(void* userdata, const OgmrOutChannelCloseInfo* info);
 ```
 
-必填适配器回调（`ogmrAdapterBuilderBuild` 要求非 `NULL`）。在自然终止（`DEPLETED`/`BY_WORLD`）与取消（`CANCELLED`）下与 `outChannelOpen` 1:1 配对，`ogmrExecutionRelease` 跳过回调，且从不对 `OUT(NONE)` 调用；`info` 与其借用的 `params`/Locus 视图仅在回调期间有效。
+`OUT(concept)` 关闭回调（配置全局 `OUT` 回退或 `OUT(concept)` 特化 `OgmrOutHandler` 时必填；`OUT(NONE)` `OgmrOutHandler` 须为 `NULL`）。在自然终止（`DEPLETED`/`BY_WORLD`）与取消（`CANCELLED`）下与 `outChannelOpen` 1:1 配对，`ogmrExecutionRelease` 跳过回调，且从不对 `OUT(NONE)` 调用；`info` 与其借用的 `params`/Locus 视图仅在回调期间有效。
 
 #### `OgmrMergeLociFn`
 
@@ -210,7 +210,7 @@ typedef void (OGMR_CALL *OgmrOutChannelCloseFn)(void* userdata, const OgmrOutCha
 typedef OgmrBool (OGMR_CALL *OgmrMergeLociFn)(void* userdata, uint32_t entryCount, const OgmrLocusMergeEntry* entries, OgmrLocusSink sink);
 ```
 
-可选适配器回调（`NULL` 选择确定性首现最大权重回退）。通过 `ogmrLocusSinkWrite` 写入合并结果并返回 `OGMR_TRUE` 以合并 `entryCount >= 2` 条内部逻辑权重为正的 Locus；返回 `OGMR_FALSE` 或未成功调用 `ogmrLocusSinkWrite` 时触发基于内部逻辑正权重计算的确定性首现最大权重回退。核心可能将 `entries[i].weight` 统一缩放以适配 binary64，极小相对权重可能向下投影为 `0.0`，因此自定义 `mergeLoci` 回调须容忍 `0.0` 权重条目。`entries`、内嵌 Locus 视图与 `sink` 仅在回调期间有效。
+可选适配器回调（`NULL` 选择确定性首现最大权重回退；亦可通过 `ogmrAdapterBuilderSetMergeLociForLocus` 按非零 `locusTag` 注册覆盖）。通过 `ogmrLocusSinkWrite` 写入合并结果并返回 `OGMR_TRUE` 以合并 `entryCount >= 2` 条内部逻辑权重为正的 Locus；返回 `OGMR_FALSE` 或未成功调用 `ogmrLocusSinkWrite` 时触发基于内部逻辑正权重计算的确定性首现最大权重回退。核心可能将 `entries[i].weight` 统一缩放以适配 binary64，极小相对权重可能向下投影为 `0.0`，因此自定义 `mergeLoci` 回调须容忍 `0.0` 权重条目。`entries`、内嵌 Locus 视图与 `sink` 仅在回调期间有效。
 
 #### `OgmrDiagnosticFn`
 
@@ -218,7 +218,7 @@ typedef OgmrBool (OGMR_CALL *OgmrMergeLociFn)(void* userdata, uint32_t entryCoun
 typedef void (OGMR_CALL *OgmrDiagnosticFn)(void* userdata, const OgmrDiagnostic* diagnostic);
 ```
 
-可选适配器回调（`NULL` 关闭运行时诊断）。在步进期间接收只读钳制与激活上限通知；`diagnostic` 仅在回调期间借用有效。
+可选适配器回调（`NULL` 关闭运行时诊断）。在步进期间接收只读钳制、激活上限与未匹配 Locus 通知；`diagnostic` 仅在回调期间借用有效。
 
 #### `OgmrCancelResidualFn`
 
@@ -227,6 +227,14 @@ typedef void (OGMR_CALL *OgmrCancelResidualFn)(void* userdata, const OgmrCancelR
 ```
 
 可选适配器回调（`NULL` 仅抑制余量通知；`ogmrExecutionCancel` 期间仍会执行开放信道的关闭回调）。接收 `ogmrExecutionCancel` 期间排空的拓扑无关正持仓余量；`info` 与其借用的 `locus` 视图仅在回调期间有效。
+
+#### `OgmrClassifyLocusFn`
+
+```c
+typedef uint32_t (OGMR_CALL *OgmrClassifyLocusFn)(void* userdata, OgmrBytesView locus);
+```
+
+可选无状态 Locus 分类器回调（`NULL` 关闭分类，所有 Locus 视为标签 `0`）。在执行实例非重入守卫下携带本次 `ogmrExecutionStep` 或 `ogmrExecutionCancel` 的 `userdata` 调用，将 16 字节对齐的 `locus` 视图映射为 `uint32_t` 类型 `locusTag`（`0` 表示通配/未分类，非零值用于选择按 Locus 特化处理器及 `mergeLociForLocus` 覆盖）；`locus` 仅在回调期间借用有效。
 
 #### `OgmrStringSinkFn`
 
@@ -267,10 +275,11 @@ typedef void (OGMR_CALL *OgmrStringSinkFn)(void* userdata, OgmrStringView text);
 | `ogmrOutChannelContextConsume`（`amount`） | `NaN`、`+-INFINITY`、`< 0.0` 或有限 `> budget` | `NaN`/`+-INFINITY`/`< 0.0` -> `0.0`；有限 `> budget` -> 公布的 `budget`（上限 `DBL_MAX`）；见 [runtime.zh-CN.md](runtime.zh-CN.md#输入钳制与诊断) | `OGMR_DIAGNOSTIC_CODE_CONSUMED_CLAMPED` |
 | `ogmrOutChannelContextAddMatch`（`gain`） | 单次回调内总和 `> 1.0`（`NaN`、`+-INFINITY` 或 `< 0.0` 立即以 `OGMR_STATUS_INVALID_ARGUMENT` 拒绝） | 追加前拒绝非法 `gain`；单次回调内总和 `> 1.0` 按 [runtime.zh-CN.md](runtime.zh-CN.md#输入钳制与诊断) 归一化 | `OGMR_DIAGNOSTIC_CODE_MATCH_GAIN_CLAMPED` |
 | `ogmrExecutionStep`（`maxActivationsPerStep`） | 达到单步激活上限且仍有就绪任务未完成 | 以 `channelId == OGMR_CHANNEL_ID_NONE` 报告并顺延剩余就绪任务；见 [runtime.zh-CN.md](runtime.zh-CN.md#输入钳制与诊断) | `OGMR_DIAGNOSTIC_CODE_ACTIVATION_LIMIT_HIT` |
+| 信道开启 / `OUT(NONE)` 分发（分类后的 `locusTag`） | 在当前 `strictFlags` 下无匹配的全局或特化处理器 | 发出 `OGMR_DIAGNOSTIC_CODE_UNHANDLED_LOCUS`（`reported = (double)locusTag`、`clamped = 0.0`、`OUT(NONE)` 时 `channelId = OGMR_CHANNEL_ID_NONE`），跳过 `open`/`close`，按 `unhandledLocusPolicy` 路由 `OUT(concept)`（保持原 `flowKind` 走 `REST` 或直走 `OUT(NONE)`），以零供给关闭 `IN`，并将未匹配 `OUT(NONE)` 直接记入 `dissipated` 账目 | `OGMR_DIAGNOSTIC_CODE_UNHANDLED_LOCUS` |
 
 ---
 
-## 4. 枚举定义（9 个 `*_FORCE32` 4 字节枚举）
+## 4. 枚举定义（11 个 `*_FORCE32` 4 字节枚举）
 
 每个枚举均包含 `0x7FFFFFFF` 哨兵成员，在 64 位 LP64/LLP64 C11/C++ 平台上固定占用 4 字节（`sizeof == 4`）。
 
@@ -281,9 +290,9 @@ typedef void (OGMR_CALL *OgmrStringSinkFn)(void* userdata, OgmrStringView text);
 | 枚举成员 | 值 | 语义 |
 |---|---|---|
 | `OGMR_STATUS_OK` | `0` | 操作成功。 |
-| `OGMR_STATUS_INVALID_ARGUMENT` | `1` | 空必填指针、空名称、非法区间/白名单/参数个数、索引越界、跨上下文资产或活跃外部回调令牌、哨兵 0 ID，或非钳制操作上的 NaN/非法浮点数、负/非有限 dTau 或 bandwidth < 0.0（作者层内部信道、dTau、ogmrOutChannelContextAddMatch 增益与构建器标量；相比之下，ogmrChannelOpenContextSetBandwidth、ogmrInChannelContextSupply 与 ogmrOutChannelContextConsume 对越界/非有限值执行钳制并报告诊断）。 |
+| `OGMR_STATUS_INVALID_ARGUMENT` | `1` | 空必填指针、空名称、非法区间/白名单/参数个数、索引越界、跨上下文资产或活跃外部回调令牌、哨兵 0 ID、未知 strictFlags 掩码位或枚举值、非法处理器键/空指针组合，或非钳制操作上的 NaN/非法浮点数、负/非有限 dTau 或 bandwidth < 0.0（作者层内部信道、dTau、ogmrOutChannelContextAddMatch 增益与构建器标量；相比之下，ogmrChannelOpenContextSetBandwidth、ogmrInChannelContextSupply 与 ogmrOutChannelContextConsume 对越界/非有限值执行钳制并报告诊断）。 |
 | `OGMR_STATUS_INVALID_STATE` | `2` | 回调令牌已过期（无论原属哪个上下文）、回调作用域不匹配或当前信道角色不允许的操作，或终态执行实例（FINISHED/CANCELLED）。 |
-| `OGMR_STATUS_VALIDATION_FAILED` | `3` | 词典存在套利环、0 节点空图、次马尔可夫权重和 > 1 + n * 2^-52、测度转换不可达、非收缩零延迟环、向 ogmrExecutionCreate 传入 0 入口图、缺少必填适配器回调，或非法/循环 JSON 载荷（构建器构建错误可通过 ogmr*BuilderGetLastError 查询）。 |
+| `OGMR_STATUS_VALIDATION_FAILED` | `3` | 词典存在套利环、0 节点空图、次马尔可夫权重和 > 1 + n * 2^-52、测度转换不可达、非收缩零延迟环、ogmrAdapterValidateGraph / ogmrExecutionCreate 中的 0 入口图或适配器覆盖不足、ogmrAdapterBuilderBuild 中不完整或部分配置的全局回调集，或非法/循环 JSON 载荷（构建器构建错误可通过 ogmr*BuilderGetLastError 查询）。 |
 | `OGMR_STATUS_ALREADY_EXISTS` | `4` | 同一词典命名空间内测度/概念重名，或原子导入时不同 ID 发生同名冲突。 |
 | `OGMR_STATUS_REENTRANT_CALL` | `5` | 在执行实例的适配器回调期间重入该实例，或在同线程的分配器回调期间重入可变构建器。 |
 | `OGMR_STATUS_NOT_FOUND` | `6` | 未知非零测度/概念/节点/实例 ID，或只读查询中未找到符号名。 |
@@ -346,7 +355,7 @@ typedef void (OGMR_CALL *OgmrStringSinkFn)(void* userdata, OgmrStringView text);
 
 ### `OgmrDiagnosticCode`
 
-运行时钳制与激活上限诊断码。
+运行时钳制、激活上限与未匹配 Locus 诊断码。
 
 | 枚举成员 | 值 | 语义 |
 |---|---|---|
@@ -356,6 +365,7 @@ typedef void (OGMR_CALL *OgmrStringSinkFn)(void* userdata, OgmrStringView text);
 | `OGMR_DIAGNOSTIC_CODE_CONSUMED_CLAMPED` | `3` | outChannelPulse 或 outChannelStream 消耗量为 NaN、+-INFINITY、< 0.0 或 > budget，已钳制至 [0.0, budget]。 |
 | `OGMR_DIAGNOSTIC_CODE_MATCH_GAIN_CLAMPED` | `4` | 单次 outChannelPulse 或 outChannelStream 回调内追加的 ogmrOutChannelContextAddMatch 增益之和超过 1.0，已按比例归一化并保持两两比值不变。 |
 | `OGMR_DIAGNOSTIC_CODE_ACTIVATION_LIMIT_HIT` | `5` | 触及 maxActivationsPerStep 上限且仍有未完成就绪任务，剩余任务顺延至下一步。 |
+| `OGMR_DIAGNOSTIC_CODE_UNHANDLED_LOCUS` | `6` | 运行时分类后的 locusTag 在当前 strictFlags 下无匹配的全局或特化处理器（reported = (double)locusTag，clamped = 0.0；IN/OUT(concept) 时 channelId 为信道 ID，OUT(NONE) 时为 OGMR_CHANNEL_ID_NONE）。 |
 | `OGMR_DIAGNOSTIC_CODE_FORCE32` | `0x7FFFFFFF` | 强制 32 位枚举宽度。 |
 
 ### `OgmrJsonErrorCode`
@@ -377,13 +387,13 @@ typedef void (OGMR_CALL *OgmrStringSinkFn)(void* userdata, OgmrStringView text);
 
 ### `OgmrValidationErrorCode`
 
-作者层构建器在 `OgmrValidationError` 中报告的结构化静态校验错误码。
+作者层构建器与 `ogmrAdapterValidateGraph` 在 `OgmrValidationError` 中报告的结构化静态校验错误码。
 
 | 枚举成员 | 值 | 语义 |
 |---|---|---|
 | `OGMR_VALIDATION_ERROR_NONE` | `0` | 无校验错误（零初始化哨兵）。 |
 | `OGMR_VALIDATION_ERROR_ARBITRAGE_CYCLE` | `1` | 转换图中存在复合转换增益（prod(rate / (1 - loss))）超过 1 的套利环。 |
-| `OGMR_VALIDATION_ERROR_EMPTY_GRAPH` | `2` | 图不含任何节点（空图无法编译；含节点但无自动 IN 入口的图属于合法可复用子图，仅在创建 Execution 时拒绝）。 |
+| `OGMR_VALIDATION_ERROR_EMPTY_GRAPH` | `2` | ogmrGraphBuilderBuild 时图不含任何节点，或 ogmrAdapterValidateGraph 时图不含自动 IN 入口（非空 0 入口图属于合法可复用子图，仅在用于执行校验时拒绝）。 |
 | `OGMR_VALIDATION_ERROR_EXIT_WEIGHT_OVERFLOW` | `3` | 出边 (node, exit) 权重和超出 1 + n * 2^-52 的 binary64 舍入容差。 |
 | `OGMR_VALIDATION_ERROR_ZERO_LATENCY_CYCLE` | `4` | 无穷带宽零延迟环未满足收缩条件（< 1）。 |
 | `OGMR_VALIDATION_ERROR_UNREACHABLE_CONVERSION` | `5` | 信道连接的两测度在绑定词典中不存在合法转换路由。 |
@@ -392,13 +402,42 @@ typedef void (OGMR_CALL *OgmrStringSinkFn)(void* userdata, OgmrStringView text);
 | `OGMR_VALIDATION_ERROR_INVALID_PARAM_COUNT` | `8` | 节点参数个数与其概念参数规范不符。 |
 | `OGMR_VALIDATION_ERROR_INVALID_EXIT_KIND` | `9` | 信道 exitKind 与源节点是否绑定概念不兼容。 |
 | `OGMR_VALIDATION_ERROR_UNRESOLVED_CONCEPT` | `10` | 概念 ID 未注册于构建器绑定的词典中（直接节点作者层或子图实例化时）。 |
+| `OGMR_VALIDATION_ERROR_UNHANDLED_IN_MEASURE` | `11` | 自动 IN 入口的 measureId 在当前 strictFlags 与 classifyLocus 配置下未被适配器覆盖（填充 measureId）。 |
+| `OGMR_VALIDATION_ERROR_UNHANDLED_OUT_CONCEPT` | `12` | OUT(concept) 节点的 (measureId, conceptId) 在当前 strictFlags 与 classifyLocus 配置下未被适配器覆盖（填充 nodeId、measureId、conceptId）。 |
+| `OGMR_VALIDATION_ERROR_UNHANDLED_OUT_NONE` | `13` | 可发出 OUT(NONE) 的节点 measureId 在当前 strictFlags、classifyLocus 与 unhandledLocusPolicy 配置下未被适配器覆盖（填充 nodeId、measureId）。 |
 | `OGMR_VALIDATION_ERROR_FORCE32` | `0x7FFFFFFF` | 强制 32 位枚举宽度。 |
+
+### `OgmrAdapterStrictFlags`
+
+控制 `OgmrAdapter` 静态覆盖校验与运行时回退限制的位掩码常量（以 `uint32_t` 传给 `ogmrAdapterBuilderSetStrictFlags`，默认 `0 = OGMR_ADAPTER_STRICT_NONE`）。
+
+| 枚举成员 | 值 | 语义 |
+|---|---|---|
+| `OGMR_ADAPTER_STRICT_NONE` | `0` | 不启用回退限制（兼容 v1.0 的默认配置，允许全部全局回退）。 |
+| `OGMR_ADAPTER_STRICT_IN` | `1` | 禁止自动 IN 入口回退至全局 (0, 0)，要求特化 InHandler(L, m) 覆盖。 |
+| `OGMR_ADAPTER_STRICT_OUT_CONCEPT` | `2` | 禁止 OUT(concept) 节点回退至全局 (0, 0, 0)；允许概念通配 (L, 0, c) 处理器。 |
+| `OGMR_ADAPTER_STRICT_OUT_CONCEPT_EXACT` | `4` | 同时禁止全局 (0, 0, 0) 回退与 (L, 0, c) 概念通配处理器，要求精确 (L, m, c) 覆盖（隐含 OGMR_ADAPTER_STRICT_OUT_CONCEPT）。 |
+| `OGMR_ADAPTER_STRICT_OUT_NONE` | `8` | 禁止 OUT(NONE) 回退至默认 OutHandler(0, 0, 0) 或全局 outChannelPulse/outChannelStream，要求按测度注册 OutHandler(L, m, 0)。 |
+| `OGMR_ADAPTER_STRICT_LOCUS_TOTAL` | `16` | 静态校验时要求除按 Locus 特化处理器（L != 0）外另具备通配（L == 0）覆盖，保证运行期分发全解且不触发 UNHANDLED_LOCUS。 |
+| `OGMR_ADAPTER_STRICT_DEFAULT` | `3` | 推荐组合预设：OGMR_ADAPTER_STRICT_IN \| OGMR_ADAPTER_STRICT_OUT_CONCEPT（0x03）。 |
+| `OGMR_ADAPTER_STRICT_ALL` | `31` | 全部五个已定义限制位的完整掩码（0x1F）。 |
+| `OGMR_ADAPTER_STRICT_FORCE32` | `0x7FFFFFFF` | 强制 32 位枚举宽度。 |
+
+### `OgmrUnhandledLocusPolicy`
+
+到达的 `OUT(concept)` 信道分类后的 `locusTag` 无匹配处理器时的运行时路由策略（默认 `0 = OGMR_UNHANDLED_LOCUS_POLICY_REST`）。
+
+| 枚举成员 | 值 | 语义 |
+|---|---|---|
+| `OGMR_UNHANDLED_LOCUS_POLICY_REST` | `0` | 发出 OGMR_DIAGNOSTIC_CODE_UNHANDLED_LOCUS 并保持原 flowKind 将到达的 OUT(concept) 测度路由至节点的 REST 出口（未连边 REST 按常规溢出至 OUT(NONE)）。 |
+| `OGMR_UNHANDLED_LOCUS_POLICY_OUT_NONE` | `1` | 发出 OGMR_DIAGNOSTIC_CODE_UNHANDLED_LOCUS 并将到达的 OUT(concept) 测度直接耗散至 OUT(NONE)，跳过下游 REST 出边。 |
+| `OGMR_UNHANDLED_LOCUS_POLICY_FORCE32` | `0x7FFFFFFF` | 强制 32 位枚举宽度。 |
 
 ---
 
-## 5. 标准布局结构体与 64 位 ABI（31 个结构体）
+## 5. 标准布局结构体与 64 位 ABI（33 个结构体）
 
-全部 31 个公开结构体均为 C11 标准布局类型，要求自然平台对齐（禁止在 `#pragma pack(1)` 下包含 `ogmr.h`）。C11 `_Static_assert` 对照 Lean 4 布局模型校验 64 位 `sizeof`、`alignof` 与逐字段 `offsetof`，下表中的显式填充字节数由上述经校验的布局推导得出。
+全部 33 个公开结构体均为 C11 标准布局类型，要求自然平台对齐（禁止在 `#pragma pack(1)` 下包含 `ogmr.h`）。C11 `_Static_assert` 对照 Lean 4 布局模型校验 64 位 `sizeof`、`alignof` 与逐字段 `offsetof`，下表中的显式填充字节数由上述经校验的布局推导得出。
 
 ### 5.1 64 位布局总览
 
@@ -432,9 +471,11 @@ typedef void (OGMR_CALL *OgmrStringSinkFn)(void* userdata, OgmrStringView text);
 | `OgmrOutChannelStreamInfo` | `88` | `8` | `4` | 传给 outChannelStream 回调的时间步进输出载荷（CONTINUOUS、有限带宽 PULSE 或合并的连续 OUT(NONE)；不暴露任何下游出口权重）。 |
 | `OgmrOutChannelCloseInfo` | `72` | `8` | `0` | 传给 outChannelClose 回调的 OUT(concept) 关闭载荷（自然终止与取消时与 outChannelOpen 1:1 配对；Release 跳过回调；OUT(NONE) 不调用）。 |
 | `OgmrLocusMergeEntry` | `24` | `8` | `0` | 传入 N 元 mergeLoci 的加权 Locus 条目。 |
-| `OgmrDiagnostic` | `40` | `8` | `4` | 运行时钳制与激活上限诊断载荷。 |
-| `OgmrValidationError` | `40` | `8` | `4` | 经构建器 GetLastError 查询的零分配结构化静态校验错误载荷。 |
+| `OgmrDiagnostic` | `40` | `8` | `4` | 运行时钳制、激活上限与未匹配 Locus 诊断载荷。 |
+| `OgmrValidationError` | `40` | `8` | `4` | 经构建器 GetLastError 或 ogmrAdapterValidateGraph 查询的零分配结构化静态校验错误载荷。 |
 | `OgmrCancelResidualInfo` | `40` | `8` | `4` | 取消执行实例期间排空的正量物理持仓余量载荷，交付给可选 cancelResidual 回调（拓扑无关）。 |
+| `OgmrInHandler` | `24` | `8` | `0` | 通过 ogmrAdapterBuilderSetInHandler 注册的特化 IN 信道处理器包。 |
+| `OgmrOutHandler` | `32` | `8` | `0` | 通过 ogmrAdapterBuilderSetOutHandler 注册的统一特化 OUT 处理器包，同时覆盖 OUT(concept)（conceptId != 0）与 OUT(NONE)（conceptId == 0）。 |
 
 ### 5.2 逐结构体字段布局
 
@@ -828,21 +869,21 @@ OgmrGraphBuilder 中连接任意两个统一节点（本地或实例化）的有
 
 #### `OgmrDiagnostic`
 
-运行时钳制与激活上限诊断载荷。
+运行时钳制、激活上限与未匹配 Locus 诊断载荷。
 
 *64 位 ABI 布局*：`sizeof = 40`，`alignof = 8`，填充 `4` 字节。
 
 | `offsetof` | 字段 | C11 类型 | 字节 | 说明 |
 |---|---|---|---|---|
-| `+0` | `code` | `OgmrDiagnosticCode` | `4` | 诊断码（1..5）。 |
-| `+8` | `channelId` | `OgmrChannelId` | `8` | 触发诊断的信道关联 ID（ACTIVATION_LIMIT_HIT 时为 OGMR_CHANNEL_ID_NONE）。 |
-| `+16` | `reported` | `double` | `8` | 适配器提交的原始值、增益和或激活上限。 |
-| `+24` | `clamped` | `double` | `8` | 核心实际生效的钳制后数值。 |
+| `+0` | `code` | `OgmrDiagnosticCode` | `4` | 诊断码（1..6）。 |
+| `+8` | `channelId` | `OgmrChannelId` | `8` | 触发诊断的信道关联 ID（ACTIVATION_LIMIT_HIT 与 OUT(NONE) UNHANDLED_LOCUS 时为 OGMR_CHANNEL_ID_NONE）。 |
+| `+16` | `reported` | `double` | `8` | 适配器提交的原始值、增益和、激活上限，或 UNHANDLED_LOCUS 时的 (double)locusTag。 |
+| `+24` | `clamped` | `double` | `8` | 核心实际生效的钳制后数值（UNHANDLED_LOCUS 时为 0.0）。 |
 | `+32` | `sourceTag` | `uint64_t` | `8` | 执行实例的 sourceTag。 |
 
 #### `OgmrValidationError`
 
-经构建器 GetLastError 查询的零分配结构化静态校验错误载荷。
+经构建器 GetLastError 或 ogmrAdapterValidateGraph 查询的零分配结构化静态校验错误载荷。
 
 *64 位 ABI 布局*：`sizeof = 40`，`alignof = 8`，填充 `4` 字节。
 
@@ -870,13 +911,38 @@ OgmrGraphBuilder 中连接任意两个统一节点（本地或实例化）的有
 | `+16` | `locus` | `OgmrBytesView` | `16` | 余量滞留处的 16 字节对齐 Locus 字节视图（输出信道 outLocus、节点 Locus 或 initLocus、内部管道 Locus 或令牌 Locus）。 |
 | `+32` | `sourceTag` | `uint64_t` | `8` | 执行实例来源标签。 |
 
+#### `OgmrInHandler`
+
+通过 ogmrAdapterBuilderSetInHandler 注册的特化 IN 信道处理器包。
+
+*64 位 ABI 布局*：`sizeof = 24`，`alignof = 8`，填充 `0` 字节。
+
+| `offsetof` | 字段 | C11 类型 | 字节 | 说明 |
+|---|---|---|---|---|
+| `+0` | `open` | `OgmrInChannelOpenFn` | `8` | 可选 IN 开启回调（NULL 表示默认 +INFINITY 带宽、outLocus = inLocus 并保持开放）。 |
+| `+8` | `step` | `OgmrInChannelStepFn` | `8` | 必填非 NULL 的 IN 步进回调。 |
+| `+16` | `close` | `OgmrInChannelCloseFn` | `8` | 可选 IN 关闭回调（NULL 表示空操作）。 |
+
+#### `OgmrOutHandler`
+
+通过 ogmrAdapterBuilderSetOutHandler 注册的统一特化 OUT 处理器包，同时覆盖 OUT(concept)（conceptId != 0）与 OUT(NONE)（conceptId == 0）。
+
+*64 位 ABI 布局*：`sizeof = 32`，`alignof = 8`，填充 `0` 字节。
+
+| `offsetof` | 字段 | C11 类型 | 字节 | 说明 |
+|---|---|---|---|---|
+| `+0` | `open` | `OgmrOutChannelOpenFn` | `8` | conceptId != 0 时必填非 NULL；conceptId == 0（OUT(NONE)）时必须为 NULL。 |
+| `+8` | `pulse` | `OgmrOutChannelPulseFn` | `8` | 必填非 NULL 的脉冲结算回调。 |
+| `+16` | `stream` | `OgmrOutChannelStreamFn` | `8` | 必填非 NULL 的流式结算回调。 |
+| `+24` | `close` | `OgmrOutChannelCloseFn` | `8` | conceptId != 0 时必填非 NULL；conceptId == 0（OUT(NONE)）时必须为 NULL。 |
+
 ---
 
-## 6. 导出 C11 函数（82 个函数）
+## 6. 导出 C11 函数（89 个函数）
 
-以下按功能分组列出 `ogmr.h` 全部 82 个导出函数的原型、前置条件、行为与 `OgmrStatus` 返回值。逐函数的 Lean 4 定理与 TCB 追溯见 [verification.zh-CN.md#backing-capi](verification.zh-CN.md#backing-capi)。
+以下按功能分组列出 `ogmr.h` 全部 89 个导出函数的原型、前置条件、行为与 `OgmrStatus` 返回值。逐函数的 Lean 4 定理与 TCB 追溯见 [verification.zh-CN.md#backing-capi](verification.zh-CN.md#backing-capi)。
 
-**功能分组**：[上下文管理（Context） (3)](#上下文管理context-3) · [词典构建、查询与生命周期（Lexicon） (24)](#词典构建查询与生命周期lexicon-24) · [图构建、组合、自省与生命周期（Graph） (23)](#图构建组合自省与生命周期graph-23) · [无状态适配器构建与生命周期（Adapter） (16)](#无状态适配器构建与生命周期adapter-16) · [回调作用域操作（Scoped Callbacks） (11)](#回调作用域操作scoped-callbacks-11) · [执行实例生命周期（Execution） (5)](#执行实例生命周期execution-5)
+**功能分组**：[上下文管理（Context） (3)](#上下文管理context-3) · [词典构建、查询与生命周期（Lexicon） (24)](#词典构建查询与生命周期lexicon-24) · [图构建、组合、自省与生命周期（Graph） (23)](#图构建组合自省与生命周期graph-23) · [无状态适配器构建与生命周期（Adapter） (23)](#无状态适配器构建与生命周期adapter-23) · [回调作用域操作（Scoped Callbacks） (11)](#回调作用域操作scoped-callbacks-11) · [执行实例生命周期（Execution） (5)](#执行实例生命周期execution-5)
 
 ### 上下文管理（Context） (3)
 
@@ -1558,7 +1624,7 @@ OGMR_API OgmrStatus OGMR_CALL ogmrGraphBuilderClear(OgmrGraphBuilder builder);
 OGMR_API OgmrStatus OGMR_CALL ogmrGraphBuilderBuild(OgmrGraphBuilder builder, OgmrGraph* outGraph);
 ```
 
-校验并将暂存节点、子图实例与信道编译为不可变 `OgmrGraph`，无损保留作者图面、直接子图实例 DAG 与双向溯源信息。通过向 Core IR 执行 1-ULP 向下权重投影（见第 1.1 节）容忍落在 `(1, 1 + n * 2^-52]` 内的出边 `(node, exit)` binary64 权重和，同时原样保留作者权重；凡 `entryCount >= 1` 均编译 Core IR，非空 0 入口图作为可复用子图成功构建（`entryCount == 0`，仅在 `ogmrExecutionCreate` 时拒绝）。保留先前暂存的作者内容，被接受时在入口处重置 `ogmrGraphBuilderGetLastError`，并在校验失败时记录结构化 `OgmrValidationError`（非校验类失败如 `outGraph == NULL` 返回 `OGMR_STATUS_INVALID_ARGUMENT` 或 `OGMR_STATUS_OUT_OF_MEMORY` 不生成校验错误）。
+校验并将暂存节点、子图实例与信道编译为不可变 `OgmrGraph`，无损保留作者图面、直接子图实例 DAG 与双向溯源信息。通过向 Core IR 执行 1-ULP 向下权重投影（见第 1.1 节）容忍落在 `(1, 1 + n * 2^-52]` 内的出边 `(node, exit)` binary64 权重和，同时原样保留作者权重；凡 `entryCount >= 1` 均编译 Core IR，非空 0 入口图作为可复用子图成功构建（`entryCount == 0`，在 `ogmrAdapterValidateGraph` 与 `ogmrExecutionCreate` 时拒绝）。保留先前暂存的作者内容，被接受时在入口处重置 `ogmrGraphBuilderGetLastError`，并在校验失败时记录结构化 `OgmrValidationError`（非校验类失败如 `outGraph == NULL` 返回 `OGMR_STATUS_INVALID_ARGUMENT` 或 `OGMR_STATUS_OUT_OF_MEMORY` 不生成校验错误）。
 
 **前置条件**
 
@@ -1828,7 +1894,7 @@ OGMR_API OgmrStatus OGMR_CALL ogmrGraphDumpJson(OgmrGraph graph, OgmrStringSinkF
 | `OGMR_STATUS_INVALID_ARGUMENT` | `graph == NULL` 或 `sink == NULL`。 |
 | `OGMR_STATUS_OUT_OF_MEMORY` | 序列化 JSON 期间内存分配失败（不调用 `sink`）。 |
 
-### 无状态适配器构建与生命周期（Adapter） (16)
+### 无状态适配器构建与生命周期（Adapter） (23)
 
 #### `ogmrAdapterBuilderCreate`
 
@@ -1836,7 +1902,7 @@ OGMR_API OgmrStatus OGMR_CALL ogmrGraphDumpJson(OgmrGraph graph, OgmrStringSinkF
 OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderCreate(OgmrContext context, OgmrAdapterBuilder* outBuilder);
 ```
 
-创建关联至 `context` 的 `OgmrAdapterBuilder`（所有回调初始为 `NULL`）。
+创建关联至 `context` 的 `OgmrAdapterBuilder`（所有回调与特化处理器均清空，`strictFlags = OGMR_ADAPTER_STRICT_NONE`，`unhandledLocusPolicy = OGMR_UNHANDLED_LOCUS_POLICY_REST`）。
 
 **前置条件**
 
@@ -1856,7 +1922,7 @@ OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderCreate(OgmrContext context, Ogmr
 OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetInChannelOpen(OgmrAdapterBuilder builder, OgmrInChannelOpenFn fn);
 ```
 
-在 `builder` 上设置或清除（`NULL` 表示默认 `+INFINITY` 带宽、`outLocus = inLocus`、保持开放）可选 `inChannelOpen` 回调。
+在 `builder` 上设置或清除（`NULL` 表示默认 `+INFINITY` 带宽、`outLocus = inLocus`、保持开放）可选全局回退 `inChannelOpen` 回调。
 
 **前置条件**
 
@@ -1876,7 +1942,7 @@ OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetInChannelOpen(OgmrAdapterBuil
 OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetInChannelStep(OgmrAdapterBuilder builder, OgmrInChannelStepFn fn);
 ```
 
-在 `builder` 上设置或清除（`NULL`）必填 `inChannelStep` 回调。
+在 `builder` 上设置或清除（`NULL`）全局回退 `inChannelStep` 回调（配置了全局 `inChannelOpen`/`inChannelClose` 或未注册任何特化 `IN` 处理器时必填）。
 
 **前置条件**
 
@@ -1896,7 +1962,7 @@ OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetInChannelStep(OgmrAdapterBuil
 OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetInChannelClose(OgmrAdapterBuilder builder, OgmrInChannelCloseFn fn);
 ```
 
-在 `builder` 上设置或清除（`NULL` 表示空操作）可选 `inChannelClose` 回调。
+在 `builder` 上设置或清除（`NULL` 表示空操作）可选全局回退 `inChannelClose` 回调。
 
 **前置条件**
 
@@ -1916,7 +1982,7 @@ OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetInChannelClose(OgmrAdapterBui
 OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetOutChannelOpen(OgmrAdapterBuilder builder, OgmrOutChannelOpenFn fn);
 ```
 
-在 `builder` 上设置或清除（`NULL`）必填 `outChannelOpen` 回调（仅在 `conceptId != 0` 的 `OUT(concept)` 上调用）。
+在 `builder` 上设置或清除（`NULL`）全局回退 `outChannelOpen` 回调（仅在 `conceptId != 0` 的 `OUT(concept)` 上调用；构建时全局 4 项 `OUT` 回调须全设或全为 `NULL`）。
 
 **前置条件**
 
@@ -1936,7 +2002,7 @@ OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetOutChannelOpen(OgmrAdapterBui
 OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetOutChannelPulse(OgmrAdapterBuilder builder, OgmrOutChannelPulseFn fn);
 ```
 
-在 `builder` 上设置或清除（`NULL`）必填 `outChannelPulse` 回调（处理 `PULSE` 且 `B_eff == +INFINITY` 的瞬时脉冲以及离散 `OUT(NONE)`）。
+在 `builder` 上设置或清除（`NULL`）全局回退 `outChannelPulse` 回调（处理 `PULSE` 且 `B_eff == +INFINITY` 的瞬时脉冲以及离散 `OUT(NONE)`；构建时全局 4 项 `OUT` 回调须全设或全为 `NULL`）。
 
 **前置条件**
 
@@ -1956,7 +2022,7 @@ OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetOutChannelPulse(OgmrAdapterBu
 OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetOutChannelStream(OgmrAdapterBuilder builder, OgmrOutChannelStreamFn fn);
 ```
 
-在 `builder` 上设置或清除（`NULL`）必填 `outChannelStream` 回调（处理 `CONTINUOUS`、有限带宽 `PULSE` 以及合并的连续 `OUT(NONE)`）。
+在 `builder` 上设置或清除（`NULL`）全局回退 `outChannelStream` 回调（处理 `CONTINUOUS`、有限带宽 `PULSE` 以及合并的连续 `OUT(NONE)`；构建时全局 4 项 `OUT` 回调须全设或全为 `NULL`）。
 
 **前置条件**
 
@@ -1976,7 +2042,7 @@ OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetOutChannelStream(OgmrAdapterB
 OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetOutChannelClose(OgmrAdapterBuilder builder, OgmrOutChannelCloseFn fn);
 ```
 
-在 `builder` 上设置或清除（`NULL`）必填 `outChannelClose` 回调（自然终止与取消时与 `outChannelOpen` 1:1 配对；`ogmrExecutionRelease` 跳过回调；`OUT(NONE)` 不调用）。
+在 `builder` 上设置或清除（`NULL`）全局回退 `outChannelClose` 回调（自然终止与取消时与 `outChannelOpen` 1:1 配对；`ogmrExecutionRelease` 跳过回调；`OUT(NONE)` 不调用；构建时全局 4 项 `OUT` 回调须全设或全为 `NULL`）。
 
 **前置条件**
 
@@ -1996,7 +2062,7 @@ OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetOutChannelClose(OgmrAdapterBu
 OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetMergeLoci(OgmrAdapterBuilder builder, OgmrMergeLociFn fn);
 ```
 
-在 `builder` 上设置或清除可选 N 元 `mergeLoci` 回调。每当 `mergeLoci` 为 `NULL`、返回 `OGMR_FALSE` 或未成功调用 `ogmrLocusSinkWrite` 时，核心采用确定性首现最大权重回退。
+在 `builder` 上设置或清除可选全局 N 元 `mergeLoci` 回调（无按 Locus `mergeLociForLocus` 覆盖适用时调用）。每当 `mergeLoci` 为 `NULL`、返回 `OGMR_FALSE` 或未成功调用 `ogmrLocusSinkWrite` 时，核心采用确定性首现最大权重回退。
 
 **前置条件**
 
@@ -2016,7 +2082,7 @@ OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetMergeLoci(OgmrAdapterBuilder 
 OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetDiagnostic(OgmrAdapterBuilder builder, OgmrDiagnosticFn fn);
 ```
 
-在 `builder` 上设置或清除（`NULL`）可选的运行时钳制与激活上限 `diagnostic` 回调。
+在 `builder` 上设置或清除（`NULL`）可选的运行时钳制、激活上限与未匹配 Locus `diagnostic` 回调。
 
 **前置条件**
 
@@ -2050,13 +2116,141 @@ OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetCancelResidual(OgmrAdapterBui
 | `OGMR_STATUS_INVALID_ARGUMENT` | `builder == NULL`。 |
 | `OGMR_STATUS_REENTRANT_CALL` | 同线程分配器回调重入该 `builder`。 |
 
+#### `ogmrAdapterBuilderSetStrictFlags`
+
+```c
+OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetStrictFlags(OgmrAdapterBuilder builder, uint32_t strictFlags);
+```
+
+在 `builder` 上设置 5 位 `OgmrAdapterStrictFlags` 掩码，控制静态图覆盖校验与运行时处理器分发允许的全局/通配回退范围（默认 `OGMR_ADAPTER_STRICT_NONE = 0`；`ogmrAdapterBuilderClear` 将其重置为 `0`）。拒绝任何超出 `OGMR_ADAPTER_STRICT_ALL`（`0x1F`）的未知位。
+
+**前置条件**
+
+- `builder` 必须非 `NULL`。
+- `(strictFlags & ~OGMR_ADAPTER_STRICT_ALL) == 0`。
+
+**返回状态码**
+
+| 状态码 | 触发条件 |
+|---|---|
+| `OGMR_STATUS_OK` | 覆盖限制标记更新成功。 |
+| `OGMR_STATUS_INVALID_ARGUMENT` | `builder == NULL`，或设置了未知位（`(strictFlags & ~OGMR_ADAPTER_STRICT_ALL) != 0`）。 |
+| `OGMR_STATUS_REENTRANT_CALL` | 同线程分配器回调重入该 `builder`。 |
+
+#### `ogmrAdapterBuilderSetUnhandledLocusPolicy`
+
+```c
+OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetUnhandledLocusPolicy(OgmrAdapterBuilder builder, OgmrUnhandledLocusPolicy policy);
+```
+
+在 `builder` 上设置到达 `OUT(concept)` 信道分类后的 `locusTag` 无匹配处理器时的运行时路由策略（默认 `OGMR_UNHANDLED_LOCUS_POLICY_REST`；`ogmrAdapterBuilderClear` 将其重置为 `REST`）。
+
+**前置条件**
+
+- `builder` 必须非 `NULL`。
+- `policy` 必须为 `OGMR_UNHANDLED_LOCUS_POLICY_REST`（`0`）或 `OGMR_UNHANDLED_LOCUS_POLICY_OUT_NONE`（`1`）。
+
+**返回状态码**
+
+| 状态码 | 触发条件 |
+|---|---|
+| `OGMR_STATUS_OK` | 未匹配 Locus 路由策略更新成功。 |
+| `OGMR_STATUS_INVALID_ARGUMENT` | `builder == NULL` 或未知 `policy` 枚举值。 |
+| `OGMR_STATUS_REENTRANT_CALL` | 同线程分配器回调重入该 `builder`。 |
+
+#### `ogmrAdapterBuilderSetClassifyLocus`
+
+```c
+OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetClassifyLocus(OgmrAdapterBuilder builder, OgmrClassifyLocusFn fn);
+```
+
+在 `builder` 上设置或清除（`NULL` 表示关闭分类，所有 Locus 均视为标签 `0`）可选无状态 `classifyLocus` 回调。为 `NULL` 时，按 Locus 特化（`locusTag != 0`）处理器与 `mergeLociForLocus` 覆盖不可达且不计入静态图覆盖。
+
+**前置条件**
+
+- `builder` 必须非 `NULL`（`fn` 可为 `NULL` 以关闭 Locus 分类）。
+
+**返回状态码**
+
+| 状态码 | 触发条件 |
+|---|---|
+| `OGMR_STATUS_OK` | 分类器回调更新成功。 |
+| `OGMR_STATUS_INVALID_ARGUMENT` | `builder == NULL`。 |
+| `OGMR_STATUS_REENTRANT_CALL` | 同线程分配器回调重入该 `builder`。 |
+
+#### `ogmrAdapterBuilderSetInHandler`
+
+```c
+OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetInHandler(OgmrAdapterBuilder builder, uint32_t locusTag, OgmrMeasureId measureId, const OgmrInHandler* handler);
+```
+
+在 `builder` 上注册、替换或移除（`handler == NULL`，幂等）键为 `(locusTag, measureId)` 的特化 `IN` 信道处理器包（`locusTag == 0` 匹配任意 Locus；`measureId` 须非零）。开启期优先级：`(L, m)`（`L != 0` 时）> `(0, m)` > 全局 `(0, 0)`（未设 `STRICT_IN` 时）。
+
+**前置条件**
+
+- `builder` 必须非 `NULL` 且 `measureId != OGMR_MEASURE_ID_NONE`。
+- 若 `handler != NULL`，`handler->step` 必须非 `NULL`（`handler->open` 与 `handler->close` 可选）；`handler == NULL` 移除 `(locusTag, measureId)` 的注册。
+
+**返回状态码**
+
+| 状态码 | 触发条件 |
+|---|---|
+| `OGMR_STATUS_OK` | 特化 IN 处理器注册、替换或移除成功。 |
+| `OGMR_STATUS_INVALID_ARGUMENT` | `builder == NULL`、`measureId == OGMR_MEASURE_ID_NONE`，或 `handler != NULL && handler->step == NULL`。 |
+| `OGMR_STATUS_REENTRANT_CALL` | 同线程分配器回调重入该 `builder`。 |
+| `OGMR_STATUS_OUT_OF_MEMORY` | 插入处理器条目时内存分配失败。 |
+
+#### `ogmrAdapterBuilderSetOutHandler`
+
+```c
+OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetOutHandler(OgmrAdapterBuilder builder, uint32_t locusTag, OgmrMeasureId measureId, OgmrConceptId conceptId, const OgmrOutHandler* handler);
+```
+
+在 `builder` 上注册、替换或移除（`handler == NULL`，幂等）键为 `(locusTag, measureId, conceptId)` 的特化 `OUT` 处理器包。当 `conceptId != 0`（`OUT(concept)`）时，`locusTag` 与 `measureId` 均可为 `0` 或非零，`handler != NULL` 要求全部 4 个回调（`open`、`pulse`、`stream`、`close`）非 `NULL`。当 `conceptId == 0`（`OUT(NONE)`）时，键 `(0, 0, 0)`、`(0, m, 0)`、`(L, m, 0)` 合法，拒绝 `(L != 0, 0, 0)` 以消除菱形歧义，且 `handler != NULL` 要求 `open == NULL && close == NULL && pulse != NULL && stream != NULL`。
+
+**前置条件**
+
+- `builder` 必须非 `NULL`。
+- 当 `conceptId == OGMR_CONCEPT_ID_NONE` 时，禁止 `(locusTag != 0 && measureId == OGMR_MEASURE_ID_NONE)`。
+- 若 `handler != NULL`：`conceptId != 0` 要求 `open`、`pulse`、`stream`、`close` 全部非 `NULL`；`conceptId == 0` 要求 `open` 与 `close` 为 `NULL` 且 `pulse` 与 `stream` 非 `NULL`。
+
+**返回状态码**
+
+| 状态码 | 触发条件 |
+|---|---|
+| `OGMR_STATUS_OK` | 特化 OUT 处理器注册、替换或移除成功。 |
+| `OGMR_STATUS_INVALID_ARGUMENT` | `builder == NULL`、非法 `OUT(NONE)` 键 `(locusTag != 0, 0, 0)`，或 `*handler` 回调空/非空组合非法。 |
+| `OGMR_STATUS_REENTRANT_CALL` | 同线程分配器回调重入该 `builder`。 |
+| `OGMR_STATUS_OUT_OF_MEMORY` | 插入处理器条目时内存分配失败。 |
+
+#### `ogmrAdapterBuilderSetMergeLociForLocus`
+
+```c
+OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderSetMergeLociForLocus(OgmrAdapterBuilder builder, uint32_t locusTag, OgmrMergeLociFn fn);
+```
+
+在 `builder` 上为非零 `locusTag` 注册、替换或移除（`fn == NULL`，幂等）按 Locus 的 `mergeLoci` 覆盖回调。当 `classifyLocus != NULL` 且全部 `entryCount >= 2` 条待合并输入分类为同一非零 `locusTag` 时优先调用（若该覆盖返回 `OGMR_FALSE` 或未成功调用 `ogmrLocusSinkWrite`，核心直接回退至确定性首现最大权重条目而不调用全局 `mergeLoci`）；否则回退至全局 `mergeLoci` 及确定性首现最大权重规则。
+
+**前置条件**
+
+- `builder` 必须非 `NULL` 且 `locusTag != 0`（`fn == NULL` 移除该 `locusTag` 的覆盖）。
+
+**返回状态码**
+
+| 状态码 | 触发条件 |
+|---|---|
+| `OGMR_STATUS_OK` | 按 Locus 的 mergeLoci 覆盖更新或移除成功。 |
+| `OGMR_STATUS_INVALID_ARGUMENT` | `builder == NULL` 或 `locusTag == 0`。 |
+| `OGMR_STATUS_REENTRANT_CALL` | 同线程分配器回调重入该 `builder`。 |
+| `OGMR_STATUS_OUT_OF_MEMORY` | 插入覆盖条目时内存分配失败。 |
+
 #### `ogmrAdapterBuilderClear`
 
 ```c
 OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderClear(OgmrAdapterBuilder builder);
 ```
 
-将 `builder` 上所有已配置回调（含可选 `cancelResidual`）清零为 `NULL` 并保留 `OgmrContext` 绑定；已构建的 `OgmrAdapter` 不受影响。
+清空 `builder` 上全部全局回调、特化 `IN`/`OUT` 处理器、`classifyLocus`、`mergeLociForLocus` 覆盖，并将 `strictFlags` 重置为 `OGMR_ADAPTER_STRICT_NONE`（`0`）、`unhandledLocusPolicy` 重置为 `OGMR_UNHANDLED_LOCUS_POLICY_REST`（`0`），同时保留 `OgmrContext` 绑定；已构建的 `OgmrAdapter` 不受影响。
 
 **前置条件**
 
@@ -2076,12 +2270,13 @@ OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderClear(OgmrAdapterBuilder builder
 OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderBuild(OgmrAdapterBuilder builder, OgmrAdapter* outAdapter);
 ```
 
-校验 `inChannelStep`、`outChannelOpen`、`outChannelPulse`、`outChannelStream` 与 `outChannelClose` 均已配置，并编译无状态不可变 `OgmrAdapter`。构建器保持配置不变。
+校验全局/特化处理器完整性并编译可跨执行实例与世界复用的无状态不可变 `OgmrAdapter`。全局 `IN` 回退须合法（`inChannelStep != NULL`）或完全未设置（`inChannelOpen == NULL && inChannelStep == NULL && inChannelClose == NULL` 且已通过 `ogmrAdapterBuilderSetInHandler` 注册至少一项特化处理器）；全局 `OUT` 回退须全部 4 项非 `NULL` 或全部 4 项为 `NULL`。部分配置的全局 `IN`/`OUT` 回调集及缺少任何 `IN` 处理器的配置均返回 `OGMR_STATUS_VALIDATION_FAILED`。构建器保持配置不变。
 
 **前置条件**
 
 - `builder` 与 `outAdapter` 必须非 `NULL`（入口处 `*outAdapter` 清零为 `NULL`）。
-- `inChannelStep`、`outChannelOpen`、`outChannelPulse`、`outChannelStream` 与 `outChannelClose` 均须非 `NULL`（`inChannelOpen`、`inChannelClose`、`mergeLoci`、`diagnostic` 与 `cancelResidual` 可选）。
+- 全局 `IN` 回调须满足 `inChannelStep != NULL`，或全部 3 项全局 `IN` 回调均为 `NULL` 且已注册至少一项特化 `IN` 处理器。
+- 全局 `OUT` 回调（`outChannelOpen`、`outChannelPulse`、`outChannelStream`、`outChannelClose`）须全为非 `NULL` 或全为 `NULL`。
 
 **返回状态码**
 
@@ -2089,7 +2284,7 @@ OGMR_API OgmrStatus OGMR_CALL ogmrAdapterBuilderBuild(OgmrAdapterBuilder builder
 |---|---|
 | `OGMR_STATUS_OK` | 无状态不可变 `OgmrAdapter` 编译成功并写入 `*outAdapter`。 |
 | `OGMR_STATUS_INVALID_ARGUMENT` | `builder == NULL` 或 `outAdapter == NULL`。 |
-| `OGMR_STATUS_VALIDATION_FAILED` | 至少一个必填回调（`inChannelStep`、`outChannelOpen`、`outChannelPulse`、`outChannelStream`、`outChannelClose`）为 `NULL`。 |
+| `OGMR_STATUS_VALIDATION_FAILED` | 部分配置全局 `IN` 回调（`inChannelStep == NULL` 但 `inChannelOpen` 或 `inChannelClose` 非 `NULL`）、部分配置全局 `OUT` 回调（仅设置 4 项中的 1 至 3 项），或既无全局 `inChannelStep` 也未注册任何特化 `IN` 处理器。 |
 | `OGMR_STATUS_REENTRANT_CALL` | 同线程分配器回调重入该 `builder`。 |
 | `OGMR_STATUS_OUT_OF_MEMORY` | 内存分配失败。 |
 
@@ -2116,6 +2311,27 @@ OGMR_API void OGMR_CALL ogmrAdapterAddRef(OgmrAdapter adapter);
 **前置条件**
 
 - `adapter` 可为 `NULL`。
+
+#### `ogmrAdapterValidateGraph`
+
+```c
+OGMR_API OgmrStatus OGMR_CALL ogmrAdapterValidateGraph(OgmrAdapter adapter, OgmrGraph graph, OgmrValidationError* outError);
+```
+
+纯只读、线程安全的前置校验函数，执行与 `ogmrExecutionCreate` 完全一致的静态覆盖检查：校验 `adapter` 与 `graph` 同属同一 `OgmrContext`、`ogmrGraphGetEntryCount(graph) >= 1`，并在经编译投影后的图上按 `adapter` 的 `strictFlags`、`classifyLocus` 与 `unhandledLocusPolicy` 检查每条自动 `IN` 入口、每个 `OUT(concept)` 节点以及全部五类静态 `OUT(NONE)` 发射源均已覆盖（当 `classifyLocus == NULL` 或启用 `OGMR_ADAPTER_STRICT_LOCUS_TOTAL` 时，`L != 0` 处理器不计入静态覆盖）。五类静态 `OUT(NONE)` 发射源包括：（1）binary64 1-ULP 向下投影后不完整的路由分流（无概念 `NONE` 或概念 `MATCH`/`REST` 权重和 `< 1.0`），（2）LIF 阈值存储或正漏出率（`threshold > 0.0` 或 `leak > 0.0`），（3）正权重边规范转换路由上的有损转换跳（含归属于边源节点 `nodeId` 的中间跳源测度），（4a）沿非 LIF 零延迟正权重边从任意有向非 LIF 零延迟环可达的非 LIF 节点（量子截断）及（4b）位于任意正权重无穷带宽有向环（含经 LIF 节点介导的环路）上的概念节点（重入阻断），（5）`unhandledLocusPolicy == OGMR_UNHANDLED_LOCUS_POLICY_OUT_NONE` 且通配 `(0, m, c)` 未覆盖的概念节点。`outError != NULL` 时在入口处清零，并在 `OGMR_STATUS_VALIDATION_FAILED` 时写入结构化错误详情。
+
+**前置条件**
+
+- `adapter` 与 `graph` 必须非 `NULL` 且同属同一 `OgmrContext`。
+- `outError` 可选（允许 `NULL`；非 `NULL` 时在入口处全零初始化为 `OGMR_VALIDATION_ERROR_NONE`）。
+
+**返回状态码**
+
+| 状态码 | 触发条件 |
+|---|---|
+| `OGMR_STATUS_OK` | `graph` 可执行（`entryCount >= 1`）且在 `adapter` 当前 `strictFlags`、`classifyLocus` 与 `unhandledLocusPolicy` 下被静态覆盖（非 `NULL` 时 `*outError` 已清零）。 |
+| `OGMR_STATUS_INVALID_ARGUMENT` | `adapter == NULL`、`graph == NULL` 或跨上下文 `adapter` / `graph`。 |
+| `OGMR_STATUS_VALIDATION_FAILED` | `graph` 不含自动 `IN` 入口（`OGMR_VALIDATION_ERROR_EMPTY_GRAPH`），或存在未静态覆盖的自动 `IN` 入口（`OGMR_VALIDATION_ERROR_UNHANDLED_IN_MEASURE`）、`OUT(concept)` 节点（`OGMR_VALIDATION_ERROR_UNHANDLED_OUT_CONCEPT`）或可发出 `OUT(NONE)` 的节点/有损转换跳（`OGMR_VALIDATION_ERROR_UNHANDLED_OUT_NONE`），非 `NULL` 时写入 `*outError`。 |
 
 #### `ogmrAdapterRelease`
 
@@ -2369,12 +2585,12 @@ OGMR_API OgmrStatus OGMR_CALL ogmrLocusSinkWrite(OgmrLocusSink sink, OgmrBytesVi
 OGMR_API OgmrStatus OGMR_CALL ogmrExecutionCreate(OgmrGraph graph, OgmrAdapter adapter, const OgmrExecutionDesc* desc, OgmrExecution* outExecution);
 ```
 
-绑定同上下文的可执行 `graph`（`ogmrGraphGetEntryCount(graph) >= 1`）与 `adapter` 并拷贝 `*desc`（含 `initialLocus` 字节），创建 `ACTIVE` 态 `OgmrExecution`。不触发任何适配器回调；自动 `IN` 信道于首次 `ogmrExecutionStep` 开启；传入 0 入口可复用子图时返回 `OGMR_STATUS_VALIDATION_FAILED`。
+绑定同上下文的可执行 `graph`（`ogmrGraphGetEntryCount(graph) >= 1`）与 `adapter` 并拷贝 `*desc`（含 `initialLocus` 字节），创建 `ACTIVE` 态 `OgmrExecution`。分配运行状态前执行与 `ogmrAdapterValidateGraph` 相同的静态覆盖校验，不触发任何适配器回调；自动 `IN` 信道于首次 `ogmrExecutionStep` 开启；传入 0 入口图或在 `adapter` 的 `strictFlags`/`classifyLocus`/`unhandledLocusPolicy` 下覆盖不足时返回 `OGMR_STATUS_VALIDATION_FAILED`。
 
 **前置条件**
 
 - `graph`、`adapter` 与 `outExecution` 必须非 `NULL`（入口处 `*outExecution` 清零为 `NULL`），且 `graph` 与 `adapter` 须同属一个 `OgmrContext`。
-- `graph` 必须至少包含一个自动 `IN` 入口（`ogmrGraphGetEntryCount(graph) >= 1`）；0 入口可复用子图返回 `OGMR_STATUS_VALIDATION_FAILED`。
+- `graph` 必须至少包含一个自动 `IN` 入口（`ogmrGraphGetEntryCount(graph) >= 1`）并通过 `ogmrAdapterValidateGraph(adapter, graph, ...)`。
 - `desc` 可为 `NULL`（默认空 `initialLocus`、`sourceTag = 0`、`OGMR_STEP_MODE_FIXED`）；若非 `NULL`，其 `initialLocus` 与 `stepMode` 须合法。
 
 **返回状态码**
@@ -2383,7 +2599,7 @@ OGMR_API OgmrStatus OGMR_CALL ogmrExecutionCreate(OgmrGraph graph, OgmrAdapter a
 |---|---|
 | `OGMR_STATUS_OK` | 活跃执行实例创建成功并写入 `*outExecution`。 |
 | `OGMR_STATUS_INVALID_ARGUMENT` | 空必填指针、跨上下文 `graph`/`adapter`、非法 `initialLocus` 或未知 `stepMode`。 |
-| `OGMR_STATUS_VALIDATION_FAILED` | `graph` 不含自动 `IN` 入口（`ogmrGraphGetEntryCount(graph) == 0`；合法可复用子图不可直接执行）。 |
+| `OGMR_STATUS_VALIDATION_FAILED` | `graph` 不含自动 `IN` 入口（`ogmrGraphGetEntryCount(graph) == 0`），或 `adapter` 在当前 `strictFlags`、`classifyLocus` 与 `unhandledLocusPolicy` 下未通过静态图覆盖校验（可通过 `ogmrAdapterValidateGraph` 查询详情）。 |
 | `OGMR_STATUS_OUT_OF_MEMORY` | 内存分配失败。 |
 
 #### `ogmrExecutionStep`
