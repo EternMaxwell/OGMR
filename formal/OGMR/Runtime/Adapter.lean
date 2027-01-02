@@ -247,6 +247,7 @@ inductive DiagnosticCode where
   | consumedClamped
   | matchGainClamped
   | activationLimitHit
+  | unhandledLocus
   deriving DecidableEq, Repr
 
 structure Diagnostic where

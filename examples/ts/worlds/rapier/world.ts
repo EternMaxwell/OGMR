@@ -11,7 +11,7 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { locusEffectiveRadius, type SpatialLocusData } from '../../kits/locus.ts';
 import { pointInSpatialLocus } from '../../kits/physical-shapes.ts';
-import { distribute, falloffWeight, type Hit } from '../../kits/spatial.ts';
+import { distribute, falloffWeight, makeSpatialFrame, type Hit } from '../../kits/spatial.ts';
 import { clamp } from '../../kits/util.ts';
 import { dist, dot, len, norm, sub, type Vec3 } from '../../kits/vec.ts';
 
@@ -35,7 +35,7 @@ const MAX_LIVE_BODIES = 120;
 const MAX_REACTION_LOG = 48;
 const KINETIC_J_PER_UNIT = 48;
 const DAMAGE_J_PER_UNIT = 40;
-const SPAWN_COST = 18;
+const SPAWN_COST = 8;
 
 export type RapierMaterial = 'wood' | 'stone' | 'metal' | 'ice' | 'explosive';
 
@@ -100,6 +100,8 @@ export interface Body {
   oiled: number;
   charge: number;
   acidCoat: number;
+  poison: number;
+  blood: number;
   burning: number;
   vulnerability: number;
   barrierHp: number;
@@ -146,6 +148,7 @@ export interface RapierBarrier {
   maxHp: number;
   measure: string;
   ownerId?: number;
+  locus?: SpatialLocusData;
   alive: boolean;
 }
 
@@ -155,6 +158,7 @@ export interface RapierBarrierSpec {
   hp: number;
   measure?: string;
   ownerId?: number;
+  locus?: SpatialLocusData;
 }
 
 export interface RapierTether {
@@ -233,6 +237,209 @@ function matFromMeasure(measure: string): RapierMaterial | null {
     default:
       return null;
   }
+}
+
+function raycast3DBarrier(
+  origin: Vec3,
+  dir: Vec3,
+  maxDist: number,
+  bar: { center: Vec3; radius: number; locus?: SpatialLocusData },
+): { t: number; point: Vec3; normal: Vec3 } | null {
+  const loc = bar.locus;
+  const shape = loc?.shape;
+
+  if (
+    !loc ||
+    !shape ||
+    shape.kind === 'point' ||
+    (shape.kind === 'polygon' && (Math.floor(shape.sides) < 3 || Math.floor(shape.sides) >= 16))
+  ) {
+    const center = loc ? loc.pos : bar.center;
+    const radius = shape?.kind === 'polygon' ? Math.max(0.2, shape.radius) : bar.radius;
+    const oc = sub(origin, center);
+    const b = dot(oc, dir);
+    const c = dot(oc, oc) - radius * radius;
+    const disc = b * b - c;
+    if (disc < 0) return null;
+    const t = -b - Math.sqrt(disc);
+    if (t < 0 || t > maxDist) return null;
+    const pt: Vec3 = [origin[0] + dir[0] * t, origin[1] + dir[1] * t, origin[2] + dir[2] * t];
+    return { t, point: pt, normal: norm(sub(pt, center), [0, 0, 1]) };
+  }
+
+  const { forward: f, side, normal: n } = makeSpatialFrame(loc.forward, loc.normal, 3);
+  const o = sub(origin, loc.pos);
+
+  if (shape.kind === 'wall') {
+    const hx = Math.max(0.05, shape.thickness * 0.5);
+    const hy = Math.max(0.1, shape.width * 0.5);
+    const hz = hy;
+    const lo = [dot(o, f), dot(o, side), dot(o, n)] as const;
+    const ld = [dot(dir, f), dot(dir, side), dot(dir, n)] as const;
+    const h = [hx, hy, hz] as const;
+    let tMin = -Infinity;
+    let tMax = maxDist;
+    let hitAxis = -1;
+    let hitSign = 0;
+    for (let axis = 0; axis < 3; axis++) {
+      const oa = lo[axis]!;
+      const da = ld[axis]!;
+      const ha = h[axis]!;
+      if (Math.abs(da) < 1e-12) {
+        if (oa < -ha || oa > ha) return null;
+      } else {
+        let t1 = (-ha - oa) / da;
+        let t2 = (ha - oa) / da;
+        let s1 = -1;
+        if (t1 > t2) {
+          const tmp = t1;
+          t1 = t2;
+          t2 = tmp;
+          s1 = 1;
+        }
+        if (t1 > tMin) {
+          tMin = t1;
+          hitAxis = axis;
+          hitSign = s1;
+        }
+        if (t2 < tMax) tMax = t2;
+        if (tMin > tMax) return null;
+      }
+    }
+    if (tMin < 0 || tMin > maxDist) return null;
+    const pt: Vec3 = [origin[0] + dir[0] * tMin, origin[1] + dir[1] * tMin, origin[2] + dir[2] * tMin];
+    let normal: Vec3;
+    if (hitAxis === 0) normal = [f[0] * hitSign, f[1] * hitSign, f[2] * hitSign];
+    else if (hitAxis === 1) normal = [side[0] * hitSign, side[1] * hitSign, side[2] * hitSign];
+    else if (hitAxis === 2) normal = [n[0] * hitSign, n[1] * hitSign, n[2] * hitSign];
+    else normal = norm([-dir[0], -dir[1], -dir[2]], [0, 0, 1]);
+    return { t: tMin, point: pt, normal };
+  }
+
+  if (shape.kind === 'polygon') {
+    const sides = Math.floor(shape.sides);
+    const R = Math.max(0.2, shape.radius);
+    const halfSlab = R * 0.5;
+    const apothem = R * Math.cos(Math.PI / sides);
+    const sector = (2 * Math.PI) / sides;
+    const halfSector = Math.PI / sides;
+    let tMin = -Infinity;
+    let tMax = maxDist;
+    let hitNormal: Vec3 | null = null;
+
+    const clipHalfSpace = (pNorm: Vec3, distLimit: number): boolean => {
+      const num = distLimit - dot(o, pNorm);
+      const den = dot(dir, pNorm);
+      if (Math.abs(den) < 1e-12) {
+        return num >= -1e-9;
+      }
+      const t = num / den;
+      if (den < 0) {
+        if (t > tMin) {
+          tMin = t;
+          hitNormal = pNorm;
+        }
+      } else {
+        if (t < tMax) tMax = t;
+      }
+      return tMin <= tMax;
+    };
+
+    if (!clipHalfSpace(n, halfSlab)) return null;
+    if (!clipHalfSpace([-n[0], -n[1], -n[2]], halfSlab)) return null;
+    for (let k = 0; k < sides; k++) {
+      const theta = k * sector + halfSector;
+      const c = Math.cos(theta);
+      const s = Math.sin(theta);
+      const en: Vec3 = [f[0] * c + side[0] * s, f[1] * c + side[1] * s, f[2] * c + side[2] * s];
+      if (!clipHalfSpace(en, apothem)) return null;
+    }
+    if (tMin < 0 || tMin > maxDist) return null;
+    const pt: Vec3 = [origin[0] + dir[0] * tMin, origin[1] + dir[1] * tMin, origin[2] + dir[2] * tMin];
+    return { t: tMin, point: pt, normal: hitNormal ?? norm([-dir[0], -dir[1], -dir[2]], [0, 0, 1]) };
+  }
+
+  if (shape.kind === 'cone') {
+    const R = Math.max(0.2, shape.range);
+    const halfAngle = clamp(shape.angle * 0.5, 0.02, Math.PI);
+    const cosA = Math.cos(halfAngle);
+    let best: { t: number; point: Vec3; normal: Vec3 } | null = null;
+
+    const b = dot(o, dir);
+    const c = dot(o, o) - R * R;
+    const disc = b * b - c;
+    if (disc >= 0) {
+      const t = -b - Math.sqrt(disc);
+      if (t >= 0 && t <= maxDist) {
+        const pt: Vec3 = [origin[0] + dir[0] * t, origin[1] + dir[1] * t, origin[2] + dir[2] * t];
+        const rel = sub(pt, loc.pos);
+        const rLen = len(rel);
+        if (rLen > 1e-9 && dot(rel, f) / rLen >= cosA - 1e-6) {
+          const outN = norm(rel, f);
+          if (dot(dir, outN) < 0) {
+            best = { t, point: pt, normal: outN };
+          }
+        }
+      }
+    }
+
+    if (halfAngle < Math.PI - 1e-3) {
+      const df = dot(dir, f);
+      const of = dot(o, f);
+      const cos2 = cosA * cosA;
+      const qa = df * df - cos2;
+      const qb = 2 * (df * of - dot(dir, o) * cos2);
+      const qc = of * of - dot(o, o) * cos2;
+      const tryConeT = (t: number) => {
+        if (t < 0 || t > maxDist || (best && t >= best.t)) return;
+        const pt: Vec3 = [origin[0] + dir[0] * t, origin[1] + dir[1] * t, origin[2] + dir[2] * t];
+        const rel = sub(pt, loc.pos);
+        const h = dot(rel, f);
+        const rLen = len(rel);
+        if (h <= 0.05 || rLen > R + 1e-6) return;
+        const outN = norm(
+          [rel[0] * cos2 - f[0] * h, rel[1] * cos2 - f[1] * h, rel[2] * cos2 - f[2] * h],
+          side,
+        );
+        if (dot(dir, outN) < 0) {
+          best = { t, point: pt, normal: outN };
+        }
+      };
+      if (Math.abs(qa) > 1e-12) {
+        const dCone = qb * qb - 4 * qa * qc;
+        if (dCone >= 0) {
+          const sq = Math.sqrt(dCone);
+          tryConeT((-qb - sq) / (2 * qa));
+          tryConeT((-qb + sq) / (2 * qa));
+        }
+      } else if (Math.abs(qb) > 1e-12) {
+        tryConeT(-qc / qb);
+      }
+    }
+    return best;
+  }
+
+  const rOut = Math.max(0.2, shape.outerRadius);
+  const rIn = clamp(shape.innerRadius, 0, rOut);
+  const d0 = len(o);
+  const b = dot(o, dir);
+  if (d0 >= rOut) {
+    const disc = b * b - (dot(o, o) - rOut * rOut);
+    if (disc < 0) return null;
+    const t = -b - Math.sqrt(disc);
+    if (t < 0 || t > maxDist) return null;
+    const pt: Vec3 = [origin[0] + dir[0] * t, origin[1] + dir[1] * t, origin[2] + dir[2] * t];
+    return { t, point: pt, normal: norm(sub(pt, loc.pos), [0, 0, 1]) };
+  }
+  if (d0 <= rIn && rIn > 0.05) {
+    const disc = b * b - (dot(o, o) - rIn * rIn);
+    if (disc < 0) return null;
+    const t = -b + Math.sqrt(disc);
+    if (t < 0 || t > maxDist) return null;
+    const pt: Vec3 = [origin[0] + dir[0] * t, origin[1] + dir[1] * t, origin[2] + dir[2] * t];
+    return { t, point: pt, normal: norm(sub(loc.pos, pt), [0, 0, 1]) };
+  }
+  return null;
 }
 
 export class RapierWorld {
@@ -412,6 +619,8 @@ export class RapierWorld {
       oiled: 0,
       charge: 0,
       acidCoat: 0,
+      poison: 0,
+      blood: 0,
       burning: 0,
       vulnerability: 0,
       barrierHp: 0,
@@ -502,6 +711,7 @@ export class RapierWorld {
       maxHp,
       measure: spec.measure ?? 'solid',
       ...(spec.ownerId !== undefined ? { ownerId: spec.ownerId } : {}),
+      ...(spec.locus ? { locus: { ...spec.locus, pos: [spec.center[0], spec.center[1], spec.center[2]] } } : {}),
       alive: true,
     };
     this.barriers.set(channelId, bar);
@@ -513,6 +723,7 @@ export class RapierWorld {
     const bar = this.barriers.get(channelId);
     if (!bar) return;
     bar.center = [center[0], center[1], center[2]];
+    if (bar.locus) bar.locus = { ...bar.locus, pos: [center[0], center[1], center[2]] };
     this.syncFieldAndBarrierState();
   }
 
@@ -560,6 +771,13 @@ export class RapierWorld {
     return d <= f.radius + pad ? d : -1;
   }
 
+  private barrierContains(bar: RapierBarrier, p: Vec3, pad: number): boolean {
+    if (bar.locus && bar.locus.shape && bar.locus.shape.kind !== 'point') {
+      return pointInSpatialLocus(p, bar.locus, 3, pad).inside;
+    }
+    return dist(bar.center, p) <= bar.radius + pad;
+  }
+
   private syncFieldAndBarrierState(): void {
     if (this.disposed) return;
     for (const bar of this.barriers.values()) {
@@ -568,6 +786,7 @@ export class RapierWorld {
         if (owner) {
           const op = this.pos(owner);
           bar.center = [op[0], op[1], op[2]];
+          if (bar.locus) bar.locus = { ...bar.locus, pos: [op[0], op[1], op[2]] };
         }
       }
     }
@@ -590,14 +809,14 @@ export class RapierWorld {
       let bHp = 0;
       for (const bar of this.barriers.values()) {
         if (!bar.alive || bar.hp <= 0) continue;
-        if (bar.ownerId === b.id || dist(bar.center, p) <= bar.radius + b.size) {
+        if (bar.ownerId === b.id || this.barrierContains(bar, p, b.size)) {
           bHp += bar.hp;
         }
       }
       b.anchored = anchored;
       b.cloaked = cloaked;
       b.barrierHp = bHp;
-      b.vulnerability = clamp(b.acidCoat * 0.015 + weakenSum * 0.5, 0, 3);
+      b.vulnerability = clamp((b.acidCoat + b.poison) * 0.015 + weakenSum * 0.5, 0, 3);
     }
   }
 
@@ -606,6 +825,24 @@ export class RapierWorld {
       this.brokenBarriers.push(channelId);
     }
     this.brokenBarriersTotal++;
+  }
+
+  damageBarrier(channelId: number, amount: number): { absorbed: number; broken: boolean } {
+    const bar = this.barriers.get(channelId);
+    if (!bar || !bar.alive || bar.hp <= 0 || !(amount > 0)) return { absorbed: 0, broken: false };
+    const dealt = Math.min(bar.hp, amount);
+    bar.hp -= dealt;
+    let broken = false;
+    if (bar.hp <= 1e-9) {
+      bar.hp = 0;
+      bar.alive = false;
+      this.barriers.delete(channelId);
+      this.pushBrokenBarrier(channelId);
+      this.logReaction(bar.center, 'DISPEL!', '#22d3ee');
+      broken = true;
+    }
+    this.syncFieldAndBarrierState();
+    return { absorbed: dealt, broken };
   }
 
   interceptBarriers(
@@ -621,7 +858,10 @@ export class RapierWorld {
 
     for (const [channelId, bar] of [...this.barriers.entries()]) {
       if (!bar.alive || bar.hp <= 0 || remaining <= 1e-12) continue;
-      const covers = (ownerId !== undefined && bar.ownerId === ownerId) || dist(bar.center, pos) <= bar.radius + 0.35;
+      const isDirectionalCone = bar.locus?.shape?.kind === 'cone';
+      const covers =
+        (!isDirectionalCone && ownerId !== undefined && bar.ownerId === ownerId) ||
+        this.barrierContains(bar, pos, 0.35);
       if (!covers) continue;
       const mult =
         (measure === 'heat' || measure === 'lava') && bar.measure === 'ice'
@@ -806,7 +1046,7 @@ export class RapierWorld {
         return { absorbed: 0, hits: [], reactions, brokenBarriers, destroyedIds };
       }
       const spent = Math.min(amount, 60);
-      const half = clamp(0.18 + spent * 0.002, 0.2, 0.35);
+      const half = clamp(0.16 + spent * 0.0025, 0.16, 0.35);
       const spawned = this.addBox(
         [center[0], center[1], Math.max(half + 0.05, center[2])],
         half,
@@ -817,26 +1057,43 @@ export class RapierWorld {
       return { absorbed: spent, hits: [spawned], reactions, brokenBarriers, destroyedIds };
     }
 
-    const targets = this.targetsIn(center, radius, opts);
-    if (targets.length === 0) {
-      if (
-        measure === 'damage' ||
-        measure === 'kinetic' ||
-        measure === 'heat' ||
-        measure === 'lava' ||
-        measure === 'electricity' ||
-        measure === 'acid' ||
-        (measure === 'cohesion' && sign < 0)
-      ) {
-        const inter = this.interceptBarriers(center, amount, measure);
-        return { absorbed: inter.intercepted, hits: [], reactions, brokenBarriers: inter.broken, destroyedIds };
+    const isOffensive =
+      measure === 'damage' ||
+      measure === 'pierce' ||
+      measure === 'slash' ||
+      measure === 'blunt' ||
+      measure === 'radiance' ||
+      measure === 'poison' ||
+      measure === 'kinetic' ||
+      measure === 'heat' ||
+      measure === 'lava' ||
+      measure === 'frost' ||
+      measure === 'electricity' ||
+      measure === 'acid' ||
+      (measure === 'cohesion' && sign < 0);
+
+    let absorbed = 0;
+    let remAmount = amount;
+    if (isOffensive) {
+      const inter = this.interceptBarriers(center, remAmount, measure, opts?.targetId);
+      if (inter.intercepted > 0) {
+        absorbed += inter.intercepted;
+        remAmount = inter.remaining;
+        for (const id of inter.broken) brokenBarriers.push(id);
       }
-      return { absorbed: 0, hits: [], reactions, brokenBarriers, destroyedIds };
+      if (remAmount <= 1e-9) {
+        this.syncFieldAndBarrierState();
+        return { absorbed: clamp(absorbed, 0, amount), hits: [], reactions, brokenBarriers, destroyedIds };
+      }
     }
 
-    const shares = distribute(amount, targets.map((t) => t.w));
+    const targets = this.targetsIn(center, radius, opts);
+    if (targets.length === 0) {
+      return { absorbed: clamp(absorbed, 0, amount), hits: [], reactions, brokenBarriers, destroyedIds };
+    }
+
+    const shares = distribute(remAmount, targets.map((t) => t.w));
     const hits: Body[] = [];
-    let absorbed = 0;
 
     switch (measure) {
       case 'kinetic': {
@@ -1113,12 +1370,23 @@ export class RapierWorld {
         targets.forEach(({ b }, i) => {
           const share = shares[i]!;
           if (!b.alive || share <= 0) return;
+          let used = 0;
+          if (measure === 'poison') {
+            const room = Math.max(0, 100 - b.poison);
+            const added = Math.min(room, share * 1.15);
+            b.poison += added;
+            used += (added / 1.15) * 0.4;
+          }
           if (measure === 'radiance' && b.cloaked) this.manualCloak.delete(b.id);
-          const jSpent = this.damage(b, share * DAMAGE_J_PER_UNIT, measure);
-          if (jSpent > 0) {
-            absorbed += jSpent / DAMAGE_J_PER_UNIT;
-            hits.push(b);
+          const rem = Math.max(0, share - used);
+          if (rem > 0 && b.alive) {
+            const jSpent = this.damage(b, rem * DAMAGE_J_PER_UNIT, measure);
+            used += jSpent / DAMAGE_J_PER_UNIT;
             if (!b.alive) destroyedIds.push(b.id);
+          }
+          if (used > 0) {
+            absorbed += Math.min(share, used);
+            hits.push(b);
           }
         });
         break;
@@ -1141,10 +1409,110 @@ export class RapierWorld {
   transmute(
     center: Vec3,
     radius: number,
-    targetMat: RapierMaterial,
+    targetMat: RapierMaterial | 'acid' | 'oil' | 'water' | 'lava' | 'poison' | 'blood' | 'slime',
     amount: number,
   ): { absorbed: number; hits: Body[] } {
     if (this.disposed || !(amount > 0)) return { absorbed: 0, hits: [] };
+    if (
+      targetMat === 'oil' ||
+      targetMat === 'acid' ||
+      targetMat === 'water' ||
+      targetMat === 'lava' ||
+      targetMat === 'poison' ||
+      targetMat === 'blood' ||
+      targetMat === 'slime'
+    ) {
+      const candidates = this.live().filter((b) => {
+        if (dist(center, this.pos(b)) > radius + b.size) return false;
+        switch (targetMat) {
+          case 'oil':
+            return b.oiled < 95;
+          case 'acid':
+            return b.acidCoat < 95;
+          case 'water':
+            return b.wet < 95 || b.burning > 2;
+          case 'lava':
+            return b.burning < 95 || b.temp < MAX_TEMP - 20;
+          case 'poison':
+            return b.poison < 95;
+          case 'blood':
+            return b.blood < 95;
+          case 'slime':
+            return b.imbued !== 'slime' || b.imbuePower < 95;
+        }
+      });
+      if (candidates.length === 0) return { absorbed: 0, hits: [] };
+      const cost = 18;
+      const n = Math.min(candidates.length, Math.max(1, Math.floor(amount / cost)));
+      let absorbed = 0;
+      const hits: Body[] = [];
+      for (let i = 0; i < n; i++) {
+        const b = candidates[i]!;
+        if (!b.alive) continue;
+        const spent = Math.min(cost, amount - absorbed);
+        if (spent <= 0) break;
+        if (targetMat === 'oil') {
+          b.oiled = clamp(b.oiled + 70, 0, 100);
+          b.wet = Math.max(0, b.wet - 50);
+          b.frost = Math.max(0, b.frost - 40);
+          if (b.temp >= 95 || b.burning > 5) {
+            b.burning = clamp(b.burning + 30 + b.oiled * 0.5, 0, 100);
+            b.temp = clamp(b.temp + 100, MIN_TEMP, MAX_TEMP);
+            b.oiled = 0;
+            this.reactionsCount++;
+            this.logReaction(this.pos(b), 'IGNITE!', '#f97316');
+          }
+        } else if (targetMat === 'acid') {
+          b.acidCoat = clamp(b.acidCoat + 70, 0, 100);
+          b.wet = Math.max(0, b.wet - 40);
+          this.syncFieldAndBarrierState();
+          this.damage(b, spent * DAMAGE_J_PER_UNIT * 0.65, 'acid');
+          this.reactionsCount++;
+          this.logReaction(this.pos(b), 'CORRODE!', '#a3e635');
+        } else if (targetMat === 'water') {
+          b.wet = clamp(b.wet + 70, 0, 100);
+          b.burning = Math.max(0, b.burning - 60);
+          b.temp = Math.min(b.temp, Math.max(AMBIENT_TEMP, b.temp - 80));
+        } else if (targetMat === 'lava') {
+          b.frost = 0;
+          b.wet = 0;
+          b.temp = clamp(b.temp + 220, MIN_TEMP, MAX_TEMP);
+          b.burning = clamp(b.burning + 60, 0, 100);
+          if (b.oiled > 5) {
+            b.burning = 100;
+            b.oiled = 0;
+            this.reactionsCount++;
+            this.logReaction(this.pos(b), 'IGNITE!', '#f97316');
+          }
+          if (b.mat === 'explosive' && b.temp >= 140) {
+            const posNow = this.pos(b);
+            const sz = b.size;
+            this.remove(b);
+            this.detonateAt(posNow, sz);
+          } else {
+            this.damage(b, spent * DAMAGE_J_PER_UNIT * 0.75, 'lava');
+          }
+        } else if (targetMat === 'poison') {
+          b.poison = clamp(b.poison + 70, 0, 100);
+          this.logReaction(this.pos(b), 'TOXIC!', '#22c55e');
+        } else if (targetMat === 'blood') {
+          b.blood = clamp(b.blood + 70, 0, 100);
+          b.burning = Math.max(0, b.burning - 40);
+          this.logReaction(this.pos(b), 'BLOOD!', '#dc2626');
+        } else {
+          b.imbued = 'slime';
+          b.imbuePower = clamp(b.imbuePower + 70, 0, 100);
+          if (!b.anchored) {
+            const v = this.vel(b);
+            b.rb.setLinvel({ x: v[0] * 0.5, y: v[1] * 0.5, z: v[2] * 0.5 }, true);
+          }
+        }
+        absorbed += spent;
+        hits.push(b);
+      }
+      this.syncFieldAndBarrierState();
+      return { absorbed: clamp(absorbed, 0, amount), hits };
+    }
     const candidates = this.live().filter(
       (b) => b.mat !== targetMat && dist(center, this.pos(b)) <= radius + b.size,
     );
@@ -1200,29 +1568,38 @@ export class RapierWorld {
     let rem = amount;
     let absorbed = 0;
     for (const [id, f] of [...this.fields.entries()]) {
-      if (rem < 5) break;
+      if (rem <= 1e-6) break;
+      if (f.locus?.tag === 'caster') continue;
       if (dist(center, f.center) <= radius + f.radius) {
-        this.fields.delete(id);
-        removedFields.push(id);
-        const spent = Math.min(rem, 15);
-        rem -= spent;
-        absorbed += spent;
+        const cost = Math.max(12, Math.abs(f.strength) * 18);
+        if (rem >= cost * 0.5) {
+          this.fields.delete(id);
+          removedFields.push(id);
+          const spent = Math.min(rem, cost);
+          rem -= spent;
+          absorbed += spent;
+        }
       }
     }
     for (const [id, bar] of [...this.barriers.entries()]) {
-      if (rem < 5) break;
+      if (rem <= 1e-6) break;
+      if (!bar.alive || bar.hp <= 0) continue;
+      if (bar.locus?.tag === 'caster') continue;
       if (dist(center, bar.center) <= radius + bar.radius) {
-        this.barriers.delete(id);
-        removedBarriers.push(id);
-        const spent = Math.min(rem, 15);
-        rem -= spent;
-        absorbed += spent;
+        const res = this.damageBarrier(id, rem);
+        if (res.absorbed > 0) {
+          rem -= res.absorbed;
+          absorbed += res.absorbed;
+          if (res.broken) removedBarriers.push(id);
+        }
       }
     }
     for (const [id, t] of [...this.tethers.entries()]) {
       if (rem < 5) break;
       const a = this.bodyById(t.aId);
-      if (a && dist(center, this.pos(a)) <= radius + a.size) {
+      const hitA = a !== undefined && dist(center, this.pos(a)) <= radius + a.size;
+      const hitAnchor = t.anchor !== undefined && dist(center, t.anchor) <= radius + 0.5;
+      if (hitA || hitAnchor) {
         this.tethers.delete(id);
         removedTethers.push(id);
         const spent = Math.min(rem, 12);
@@ -1233,7 +1610,7 @@ export class RapierWorld {
     for (const b of this.live()) {
       if (rem <= 0) break;
       if (dist(center, this.pos(b)) > radius + b.size) continue;
-      const dirt = b.burning + b.frost + b.oiled + b.charge + b.acidCoat + b.imbuePower;
+      const dirt = b.burning + b.frost + b.oiled + b.charge + b.acidCoat + b.poison + b.blood + b.imbuePower;
       if (dirt <= 0) continue;
       const ratio = clamp((rem * 3) / dirt, 0, 1);
       const cleared = dirt * ratio;
@@ -1242,6 +1619,8 @@ export class RapierWorld {
       b.oiled *= 1 - ratio;
       b.charge *= 1 - ratio;
       b.acidCoat *= 1 - ratio;
+      b.poison *= 1 - ratio;
+      b.blood *= 1 - ratio;
       b.imbuePower *= 1 - ratio;
       if (b.imbuePower < 1) b.imbued = null;
       const spent = Math.min(rem, cleared / 3);
@@ -1251,6 +1630,57 @@ export class RapierWorld {
     }
     this.syncFieldAndBarrierState();
     return { absorbed: clamp(absorbed, 0, amount), removedFields, removedBarriers, removedTethers, cleansedIds };
+  }
+
+  /** Imbues a single rigid body with `measure` and synchronizes its physical coating fields. */
+  imbueBody(b: Body, measure: string, share: number): number {
+    if (!b.alive || !(share > 0)) return 0;
+    const base = b.imbued === measure ? b.imbuePower : 0;
+    const room = Math.max(0, 100 - base);
+    const gain = Math.min(room, share * 2);
+    if (gain <= 0) return 0;
+    const used = gain / 2;
+    b.imbued = measure;
+    b.imbuePower = clamp(base + gain, 0, 100);
+    const coatGain = clamp(used * 1.15, 0, 55);
+    switch (measure) {
+      case 'oil':
+        b.oiled = clamp(b.oiled + coatGain, 0, 100);
+        break;
+      case 'water':
+      case 'liquid':
+        b.wet = clamp(b.wet + coatGain, 0, 100);
+        b.burning = Math.max(0, b.burning - coatGain * 0.5);
+        break;
+      case 'poison':
+        b.poison = clamp(b.poison + coatGain, 0, 100);
+        break;
+      case 'acid':
+        b.acidCoat = clamp(b.acidCoat + coatGain, 0, 100);
+        break;
+      case 'heat':
+      case 'lava':
+        b.burning = clamp(b.burning + coatGain, 0, 100);
+        b.temp = clamp(b.temp + coatGain * 1.2, MIN_TEMP, MAX_TEMP);
+        break;
+      case 'frost':
+      case 'ice':
+        b.frost = clamp(b.frost + coatGain, 0, 100);
+        b.temp = clamp(b.temp - coatGain * 0.8, MIN_TEMP, MAX_TEMP);
+        break;
+      case 'electricity':
+      case 'electric':
+        b.charge = clamp(b.charge + coatGain, 0, 100);
+        break;
+      case 'blood':
+        b.blood = clamp(b.blood + coatGain, 0, 100);
+        b.burning = Math.max(0, b.burning - coatGain * 0.4);
+        break;
+      default:
+        break;
+    }
+    this.syncFieldAndBarrierState();
+    return used;
   }
 
   imbue(
@@ -1266,13 +1696,9 @@ export class RapierWorld {
     let absorbed = 0;
     const hits: Body[] = [];
     for (const b of targets) {
-      const base = b.imbued === measure ? b.imbuePower : 0;
-      const room = Math.max(0, 100 - base);
-      const gain = Math.min(room, share * 2);
-      if (gain <= 0) continue;
-      b.imbued = measure;
-      b.imbuePower = clamp(base + gain, 0, 100);
-      absorbed += gain / 2;
+      const used = this.imbueBody(b, measure, share);
+      if (used <= 0) continue;
+      absorbed += used;
       hits.push(b);
     }
     return { absorbed: clamp(absorbed, 0, amount), hits };
@@ -1282,11 +1708,23 @@ export class RapierWorld {
     center: Vec3,
     radius: number,
     amount: number,
+    catalystMeasure?: string,
   ): { absorbed: number; reactions: string[]; hits: Body[]; destroyedIds: number[] } {
     const reactions: string[] = [];
     const hits: Body[] = [];
     const destroyedIds: number[] = [];
     if (this.disposed || !(amount > 0)) return { absorbed: 0, reactions, hits, destroyedIds };
+    const cat = catalystMeasure === 'electric' ? 'electricity' : catalystMeasure;
+    const isIgniteCat =
+      cat === undefined ||
+      cat === 'heat' ||
+      cat === 'lava' ||
+      cat === 'electricity' ||
+      cat === 'mana' ||
+      cat === 'radiance' ||
+      cat === 'oil' ||
+      cat === 'damage';
+
     let rem = amount;
     let absorbed = 0;
     for (const b of [...this.live()]) {
@@ -1294,15 +1732,22 @@ export class RapierWorld {
       const p = this.pos(b);
       if (dist(center, p) > radius + b.size) continue;
       let reacted = false;
-      if (b.oiled > 5 && (b.temp > 30 || b.burning > 0 || b.imbued === 'heat')) {
+      if (b.oiled > 5 && (isIgniteCat || b.temp > 30 || b.burning > 0 || b.imbued === 'heat' || b.imbued === 'lava')) {
         b.burning = clamp(b.burning + 35 + b.oiled * 0.6, 0, 100);
         b.temp = clamp(b.temp + 120, MIN_TEMP, MAX_TEMP);
         b.oiled = 0;
+        this.damage(b, Math.min(rem, 18) * DAMAGE_J_PER_UNIT, 'heat');
         this.reactionsCount++;
         reactions.push(`oil_ignition:${b.id}`);
+        this.logReaction(p, 'IGNITE!', '#f97316');
+        if (!b.alive) destroyedIds.push(b.id);
         reacted = true;
       }
-      if (b.alive && b.mat === 'explosive' && (b.temp > 50 || b.charge > 20 || b.burning > 0)) {
+      if (
+        b.alive &&
+        b.mat === 'explosive' &&
+        (b.temp > 50 || b.charge > 20 || b.burning > 0 || cat === 'heat' || cat === 'lava' || cat === 'electricity')
+      ) {
         const sz = b.size;
         this.remove(b);
         this.detonateAt(p, sz);
@@ -1310,15 +1755,80 @@ export class RapierWorld {
         reactions.push(`explosive_detonation:${b.id}`);
         reacted = true;
       }
-      if (b.alive && (b.charge > 15 || b.imbued === 'electricity') && (b.mat === 'metal' || b.wet > 5)) {
+      if (
+        b.alive &&
+        (((b.charge > 15 || b.imbued === 'electricity') && (b.mat === 'metal' || b.wet > 5 || cat === 'electricity' || cat === 'mana')) ||
+          (b.wet > 5 && cat === 'electricity'))
+      ) {
+        b.charge = clamp(b.charge + 30, 0, 100);
         this.conductElectricity(b, Math.min(rem, 25), reactions);
+        this.damage(b, Math.min(rem, 16) * DAMAGE_J_PER_UNIT, 'electricity');
+        if (!b.alive) destroyedIds.push(b.id);
+        reacted = true;
+      } else if (b.alive && b.wet > 5 && (cat === 'frost' || cat === 'ice' || b.frost > 15 || b.imbued === 'frost')) {
+        b.frost = clamp(b.frost + 35 + b.wet * 0.6, 0, 100);
+        b.temp = clamp(b.temp - 40, MIN_TEMP, MAX_TEMP);
+        b.wet = 0;
+        this.reactionsCount++;
+        reactions.push(`flash_freeze:${b.id}`);
+        this.logReaction(p, 'FREEZE!', '#67e8f9');
+        reacted = true;
+      } else if (b.alive && b.wet > 5 && (cat === 'heat' || cat === 'lava' || b.burning > 5)) {
+        b.wet = 0;
+        this.damage(b, Math.min(rem, 14) * DAMAGE_J_PER_UNIT, 'heat');
+        this.reactionsCount++;
+        reactions.push(`steam_scald:${b.id}`);
+        this.logReaction(p, 'STEAM!', '#cbd5e1');
+        if (!b.alive) destroyedIds.push(b.id);
         reacted = true;
       }
-      if (b.alive && b.mat === 'ice' && b.temp > -5) {
+      if (b.alive && b.acidCoat > 5) {
+        const surge = Math.min(rem, 8 + b.acidCoat * 0.6);
+        this.damage(b, surge * DAMAGE_J_PER_UNIT, 'acid');
+        b.acidCoat *= 0.5;
+        this.reactionsCount++;
+        reactions.push(`acid_surge:${b.id}`);
+        this.logReaction(p, 'CORRODE!', '#a3e635');
+        if (!b.alive) destroyedIds.push(b.id);
+        reacted = true;
+      }
+      if (b.alive && b.poison > 5) {
+        const surge = Math.min(rem, 8 + b.poison * 0.45);
+        this.damage(b, surge * DAMAGE_J_PER_UNIT, 'poison');
+        b.poison *= 0.5;
+        this.reactionsCount++;
+        reactions.push(`toxic_flare:${b.id}`);
+        this.logReaction(p, 'TOXIC!', '#22c55e');
+        if (!b.alive) destroyedIds.push(b.id);
+        reacted = true;
+      }
+      if (b.alive && b.blood > 5) {
+        const surge = Math.min(rem, 8 + b.blood * 0.4);
+        this.damage(b, surge * DAMAGE_J_PER_UNIT, 'damage');
+        b.blood *= 0.5;
+        this.reactionsCount++;
+        reactions.push(`blood_catalysis:${b.id}`);
+        this.logReaction(p, 'HEMO!', '#dc2626');
+        if (!b.alive) destroyedIds.push(b.id);
+        reacted = true;
+      }
+      if (b.alive && b.mat === 'ice' && (b.temp > -5 || cat === 'heat' || cat === 'lava')) {
         b.temp += 30;
         this.damage(b, 900, 'heat');
         this.reactionsCount++;
         reactions.push(`ice_melt:${b.id}`);
+        this.logReaction(p, 'MELT!', '#38bdf8');
+        if (!b.alive) destroyedIds.push(b.id);
+        reacted = true;
+      }
+      if (b.alive && !reacted && (b.burning > 8 || b.frost > 15 || b.charge > 15 || b.imbuePower > 10)) {
+        const primed = Math.max(b.burning, b.frost, b.charge, b.imbuePower);
+        this.damage(b, Math.min(rem, 8 + primed * 0.35) * DAMAGE_J_PER_UNIT, cat ?? b.imbued ?? 'damage');
+        b.imbuePower *= 0.5;
+        if (b.imbuePower < 1) b.imbued = null;
+        this.reactionsCount++;
+        reactions.push(`catalyze_flare:${b.id}`);
+        this.logReaction(p, 'CATALYZE!', '#f59e0b');
         if (!b.alive) destroyedIds.push(b.id);
         reacted = true;
       }
@@ -1329,6 +1839,7 @@ export class RapierWorld {
         hits.push(b);
       }
     }
+    this.syncFieldAndBarrierState();
     return { absorbed: clamp(absorbed, 0, amount), reactions, hits, destroyedIds };
   }
 
@@ -1384,24 +1895,145 @@ export class RapierWorld {
     const dir = norm(dirIn);
     let best: RapierRaycastHit | null = null;
 
-    // Test active 3D barriers first.
+    // Test active shaped 3D barriers first.
     for (const bar of this.barriers.values()) {
       if (!bar.alive || bar.hp <= 0) continue;
-      const oc = sub(origin, bar.center);
-      const b = dot(oc, dir);
-      const c = dot(oc, oc) - bar.radius * bar.radius;
-      const disc = b * b - c;
-      if (disc < 0) continue;
-      const t = -b - Math.sqrt(disc);
-      if (t >= 0 && t <= maxDist && (!best || t < best.t)) {
-        const pt: Vec3 = [origin[0] + dir[0] * t, origin[1] + dir[1] * t, origin[2] + dir[2] * t];
-        best = { kind: 'barrier', t, point: pt, normal: norm(sub(pt, bar.center), [0, 0, 1]), id: bar.channelId };
+      const limit = best ? best.t : maxDist;
+      const hit = raycast3DBarrier(origin, dir, limit, bar);
+      if (hit && (!best || hit.t < best.t)) {
+        best = { kind: 'barrier', t: hit.t, point: hit.point, normal: hit.normal, id: bar.channelId };
       }
     }
 
-    // Use Rapier's own raycast for rigid bodies and ground plane.
-    this.syncQueries();
+    // Use Rapier's broadphase raycast when synchronized; otherwise run exact analytic
+    // ray-vs-(OBB/sphere/ground) without triggering a zero-dt engine.step() WASM panic.
     const ignore = opts?.ignoreIds ?? [];
+    if (this.stale) {
+      this.syncQueries();
+      // Analytic ground plane cuboid [-60,60] x [-60,60] x [-1,0]
+      if (
+        origin[2] <= 0 &&
+        origin[2] >= -1 &&
+        Math.abs(origin[0]) <= 60 &&
+        Math.abs(origin[1]) <= 60
+      ) {
+        if (!best || 0 < best.t) {
+          best = { kind: 'ground', t: 0, point: [origin[0], origin[1], origin[2]], normal: [0, 0, 1] };
+        }
+      } else if (origin[2] > 0 && dir[2] < -1e-9) {
+        const t = -origin[2] / dir[2];
+        if (t >= 0 && t <= maxDist && (!best || t < best.t)) {
+          const gx = origin[0] + dir[0] * t;
+          const gy = origin[1] + dir[1] * t;
+          if (Math.abs(gx) <= 60 && Math.abs(gy) <= 60) {
+            best = { kind: 'ground', t, point: [gx, gy, 0], normal: [0, 0, 1] };
+          }
+        }
+      }
+      // Analytic live rigid bodies (exact rotated OBB for boxes, sphere for balls)
+      for (const body of this.live()) {
+        if (ignore.includes(body.id)) continue;
+        if (body.cloaked && !opts?.includeCloaked) continue;
+        const center = this.pos(body);
+        if (body.shape === 'ball') {
+          const oc = sub(origin, center);
+          const proj = dot(oc, dir);
+          const c = dot(oc, oc) - body.size * body.size;
+          const disc = proj * proj - c;
+          if (disc < 0) continue;
+          const sqrtD = Math.sqrt(disc);
+          let t = -proj - sqrtD;
+          if (t < 0 && -proj + sqrtD >= 0) t = 0;
+          if (t >= 0 && t <= maxDist && (!best || t < best.t)) {
+            const pt: Vec3 = [origin[0] + dir[0] * t, origin[1] + dir[1] * t, origin[2] + dir[2] * t];
+            best = { kind: 'body', t, point: pt, normal: norm(sub(pt, center), [0, 0, 1]), id: body.id };
+          }
+        } else {
+          const q = body.rb.rotation();
+          const rotInv = (v: Vec3): Vec3 => {
+            // Rotate v by conjugate quaternion (-q.x, -q.y, -q.z, q.w)
+            const qx = -q.x;
+            const qy = -q.y;
+            const qz = -q.z;
+            const qw = q.w;
+            const tx = 2 * (qy * v[2] - qz * v[1]);
+            const ty = 2 * (qz * v[0] - qx * v[2]);
+            const tz = 2 * (qx * v[1] - qy * v[0]);
+            return [
+              v[0] + qw * tx + (qy * tz - qz * ty),
+              v[1] + qw * ty + (qz * tx - qx * tz),
+              v[2] + qw * tz + (qx * ty - qy * tx),
+            ];
+          };
+          const rotFwd = (v: Vec3): Vec3 => {
+            const qx = q.x;
+            const qy = q.y;
+            const qz = q.z;
+            const qw = q.w;
+            const tx = 2 * (qy * v[2] - qz * v[1]);
+            const ty = 2 * (qz * v[0] - qx * v[2]);
+            const tz = 2 * (qx * v[1] - qy * v[0]);
+            return [
+              v[0] + qw * tx + (qy * tz - qz * ty),
+              v[1] + qw * ty + (qz * tx - qx * tz),
+              v[2] + qw * tz + (qx * ty - qy * tx),
+            ];
+          };
+          const lo = rotInv(sub(origin, center));
+          const ld = rotInv(dir);
+          const h = body.size;
+          let tMin = 0;
+          let tMax = maxDist;
+          let hitAxis = -1;
+          let hitSign = 0;
+          let miss = false;
+          for (let axis = 0; axis < 3; axis++) {
+            const o = lo[axis]!;
+            const d = ld[axis]!;
+            if (Math.abs(d) < 1e-12) {
+              if (o < -h || o > h) {
+                miss = true;
+                break;
+              }
+            } else {
+              let t1 = (-h - o) / d;
+              let t2 = (h - o) / d;
+              let s1 = -1;
+              if (t1 > t2) {
+                const tmp = t1;
+                t1 = t2;
+                t2 = tmp;
+                s1 = 1;
+              }
+              if (t1 > tMin) {
+                tMin = t1;
+                hitAxis = axis;
+                hitSign = s1;
+              }
+              if (t2 < tMax) tMax = t2;
+              if (tMin > tMax) {
+                miss = true;
+                break;
+              }
+            }
+          }
+          if (!miss && tMin >= 0 && tMin <= maxDist && (!best || tMin < best.t)) {
+            const localN: Vec3 =
+              hitAxis === 0
+                ? [hitSign, 0, 0]
+                : hitAxis === 1
+                  ? [0, hitSign, 0]
+                  : hitAxis === 2
+                    ? [0, 0, hitSign]
+                    : norm([-ld[0], -ld[1], -ld[2]], [0, 0, 1]);
+            const pt: Vec3 = [origin[0] + dir[0] * tMin, origin[1] + dir[1] * tMin, origin[2] + dir[2] * tMin];
+            best = { kind: 'body', t: tMin, point: pt, normal: norm(rotFwd(localN), [0, 0, 1]), id: body.id };
+          }
+        }
+      }
+      return best;
+    }
+
     const ray = new RAPIER.Ray(
       { x: origin[0], y: origin[1], z: origin[2] },
       { x: dir[0], y: dir[1], z: dir[2] },
@@ -1475,6 +2107,12 @@ export class RapierWorld {
         case 'acid':
           val = b.acidCoat;
           break;
+        case 'poison':
+          val = b.poison;
+          break;
+        case 'blood':
+          val = b.blood;
+          break;
         case 'kinetic': {
           const v = this.vel(b);
           val = 0.5 * b.rb.mass() * (v[0] ** 2 + v[1] ** 2 + v[2] ** 2);
@@ -1545,6 +2183,7 @@ export class RapierWorld {
     this.projectiles.delete(id);
     if (!this.disposed) {
       this.engine.removeRigidBody(p.rb);
+      this.stale = true;
     }
   }
 
@@ -1707,7 +2346,7 @@ export class RapierWorld {
       let blockedByBarrier = false;
       for (const bar of [...this.barriers.values()]) {
         if (!bar.alive || bar.hp <= 0) continue;
-        if (dist(to, bar.center) <= bar.radius + p.radius) {
+        if (this.barrierContains(bar, to, p.radius)) {
           const lv = p.rb.linvel();
           const speed = Math.hypot(lv.x, lv.y, lv.z);
           const impactDmg = Math.max(5, 0.5 * p.rb.mass() * speed * speed / DAMAGE_J_PER_UNIT);
@@ -1769,6 +2408,14 @@ export class RapierWorld {
         b.acidCoat *= Math.exp(-0.18 * dt);
         if (b.acidCoat < 0.2) b.acidCoat = 0;
       }
+      if (b.poison > 0) {
+        this.damage(b, b.poison * 7 * dt, 'poison');
+        if (!b.alive) continue;
+        b.poison *= Math.exp(-0.18 * dt);
+        if (b.poison < 0.2) b.poison = 0;
+      }
+      b.blood *= Math.exp(-0.08 * dt);
+      if (b.blood < 0.2) b.blood = 0;
       if (b.mat === 'ice' && b.temp > 2) {
         this.damage(b, (b.temp - 2) * 18 * dt, 'heat');
         if (!b.alive) continue;
@@ -1799,12 +2446,15 @@ export class RapierWorld {
     this.t += dt;
   }
 
-  /** Rapier scene queries see new or removed colliders only after a step. */
+  /**
+   * Propagate modified body transforms to Rapier colliders without invoking a
+   * zero-timestep `engine.step()` (which corrupts Rapier 0.21 WASM state when
+   * bodies are subsequently removed before the first positive-dt step).
+   * `this.stale` remains true until a positive-dt `step()` rebuilds the broadphase.
+   */
   syncQueries(): void {
     if (!this.stale || this.disposed) return;
-    this.engine.timestep = 0;
-    this.engine.step();
-    this.stale = false;
+    this.engine.propagateModifiedBodyPositionsToColliders();
   }
 
   addZone(regionOrLocus: SpatialLocusData | { center: Vec3; radius: number }, factor: number): number {

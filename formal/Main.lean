@@ -81,6 +81,7 @@ private def diagCodeNum : DiagnosticCode → Nat
   | .consumedClamped    => 3
   | .matchGainClamped   => 4
   | .activationLimitHit => 5
+  | .unhandledLocus     => 6
 
 private def ratExactStr (q : Rat) : String :=
   s!"{q.num}/{q.den}"
@@ -221,6 +222,7 @@ private def mkAdapter (nM nC : Nat) (inR : InRule) (outRs : List OutRule) :
     | .consumedClamped    => { w' with diag2 := w'.diag2 + 1 }
     | .matchGainClamped   => { w' with diag3 := w'.diag3 + 1 }
     | .activationLimitHit => { w' with diag4 := w'.diag4 + 1 }
+    | .unhandledLocus     => w'
   cancelResidual := fun w info =>
     { w with trace := w.trace ++ [s!"CR:{info.measureId.val}:{ratExactStr info.amount}"] }
 

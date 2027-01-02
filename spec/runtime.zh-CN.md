@@ -1,4 +1,4 @@
-# OGMR 运行时语义规范（v1.0）
+# OGMR 运行时语义规范（v1.1）
 
 > Tier 1 — 表面流图、边界信道、四阶段步进与参考场景
 
@@ -337,6 +337,7 @@ $$\text{inflow}(m) + \text{convIn}(m) = \text{absorbed}(m) + \text{unhandled}(m)
 | `OUT(concept)` `outChannelPulse` / `outChannelStream` 消耗量 | `NaN`、$\pm\infty$、$< 0$ 或 $> \text{budget}$ | 非有限或 $< 0 \to 0$；$> \text{budget} \to \text{budget}$ | `CONSUMED_CLAMPED` |
 | 单次输出回调（`outChannelPulse` / `outChannelStream`）内追加的增益 | 单次输出结算内出现负原始增益或 $\sum g_k > 1$ | 将负原始增益钳制为 `0`；将该次结算内总和 $> 1$ 的正增益按比例归一化，保持两两比值不变 | `MATCH_GAIN_CLAMPED` |
 | 同步级联与因果波激活次数 | 达到 `maxActivationsPerStep` 且仍有波任务未完成 | 剩余就绪令牌与 LIF 节点保留至下一步 | `ACTIVATION_LIMIT_HIT` |
+| 边界信道开启与 `OUT(NONE)` 分发（分类后的 `LocusTag`） | 分类后的运行时标签在当前覆盖限制标记下无匹配处理器 | 发出 `UNHANDLED_LOCUS`（`reported = locusTag`、`clamped = 0`），跳过 `open`/`close`，按 `UnhandledLocusPolicy` 路由 `OUT(concept)`（走 `REST` 或直走 `OUT(NONE)`），以零供给关闭 `IN`，并将未匹配 `OUT(NONE)` 直接记入 `dissipated` 账目 | `UNHANDLED_LOCUS` |
 
 ---
 
@@ -435,4 +436,4 @@ $$\text{inflow}(m) + \text{convIn}(m) = \text{absorbed}(m) + \text{unhandled}(m)
 
 ---
 
-*本文档由 `formal/SpecGen.lean`（`ogmr_spec_gen`，形式化套件 `v1.0.0`）从 Lean 4 形式化源码自动生成。*
+*本文档由 `formal/SpecGen.lean`（`ogmr_spec_gen`，形式化套件 `v1.1.0`）从 Lean 4 形式化源码自动生成。*

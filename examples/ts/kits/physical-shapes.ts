@@ -220,16 +220,54 @@ export function polygonVertices(loc: SpatialLocusData, dims: 2 | 3 = 2): Vec3[] 
     }
 
     case 'ring': {
-      const R = Math.max(0, shape.outerRadius);
+      const rIn = Math.max(0, shape.innerRadius);
+      const rOut = Math.max(0, shape.outerRadius);
+      if (rIn > rOut + EPS) return [];
+      if (rOut <= EPS) return [[loc.pos[0], loc.pos[1], loc.pos[2]]];
       const count = 24;
       const verts: Vec3[] = [];
       for (let k = 0; k < count; k++) {
         const theta = (2 * Math.PI * k) / count;
-        verts.push(add(loc.pos, add(scale(f, R * Math.cos(theta)), scale(side, R * Math.sin(theta)))));
+        verts.push(add(loc.pos, add(scale(f, rOut * Math.cos(theta)), scale(side, rOut * Math.sin(theta)))));
       }
       return verts;
     }
   }
+}
+
+/**
+ * Generate explicit outer (CCW) and inner (CW) perimeter loops for a `ring` locus in the locus's
+ * 2D or 3D tangent plane `(forward, side)` for hollow even-odd fills and 3D ring rendering.
+ */
+export function ringLoops(
+  loc: SpatialLocusData,
+  dims: 2 | 3 = 2,
+  segments = 24,
+): { outer: Vec3[]; inner: Vec3[] } {
+  const shape = loc.shape;
+  if (!shape || shape.kind !== 'ring') {
+    return { outer: polygonVertices(loc, dims), inner: [] };
+  }
+  const rIn = Math.max(0, shape.innerRadius);
+  const rOut = Math.max(0, shape.outerRadius);
+  if (rIn > rOut + EPS || rOut <= EPS) {
+    return { outer: [], inner: [] };
+  }
+  const { forward: f, side } = makeSpatialFrame(loc.forward, loc.normal, dims);
+  const count = Math.max(8, Math.floor(Number.isFinite(segments) ? segments : 24));
+  const outer: Vec3[] = [];
+  for (let k = 0; k < count; k++) {
+    const theta = (2 * Math.PI * k) / count;
+    outer.push(add(loc.pos, add(scale(f, rOut * Math.cos(theta)), scale(side, rOut * Math.sin(theta)))));
+  }
+  const inner: Vec3[] = [];
+  if (rIn > EPS && rIn < rOut - EPS) {
+    for (let k = count - 1; k >= 0; k--) {
+      const theta = (2 * Math.PI * k) / count;
+      inner.push(add(loc.pos, add(scale(f, rIn * Math.cos(theta)), scale(side, rIn * Math.sin(theta)))));
+    }
+  }
+  return { outer, inner };
 }
 
 function diskHalfExtents(radius: number, normal: Vec3, dims: 2 | 3): Vec3 {

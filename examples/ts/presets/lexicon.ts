@@ -460,6 +460,7 @@ const PHYSICAL_CONCEPT_SPECS: readonly ConceptSpec[] = [
       { name: "pierce", min: 0, max: 16, defaultValue: 0, doc: "Entity penetrations (floor(pierce))." },
       { name: "homing", min: 0, max: 25, defaultValue: 0, doc: "Angular steering rate toward target." },
       { name: "radius", min: 0.04, max: 4, defaultValue: 0.16, doc: "Collision swept radius." },
+      { name: "lifetime", min: 0.05, max: 10, defaultValue: 2.2, doc: "Maximum flight duration in seconds before REST expiry." },
     ],
     doc: "Ballistic carrier emitting MATCH on hit, FLOW along flight, and REST on expiry.",
   },
@@ -1449,6 +1450,7 @@ export interface ProjectileParamInput {
   pierce?: number;
   homing?: number;
   radius?: number;
+  lifetime?: number;
 }
 export function projectileParams(input?: ProjectileParamInput): Record<string, number> {
   return conceptParams("projectile", input as Readonly<Record<string, number | undefined>>);

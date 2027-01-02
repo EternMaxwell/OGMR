@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 
 import {
   AdapterBuilder,
+  AdapterStrictFlags,
   CloseReason,
   CONCEPT_ID_NONE,
   Context,
@@ -18,23 +19,28 @@ import {
   INSTANCE_ID_NONE,
   JsonErrorCode,
   LexiconBuilder,
+  LOCUS_TAG_ANY,
   MEASURE_ID_NONE,
   NODE_ID_NONE,
   OgmrError,
   Status,
   StepMode,
+  UnhandledLocusPolicy,
   ValidationErrorCode,
   VERSION,
 } from "@ogmr/node";
 import type {
+  Adapter,
   CancelResidualInfo,
   ChannelOpenContext,
+  ClassifyLocusFn,
   DiagnosticInfo,
   ExecutionHandle,
   InChannelCloseInfo,
   InChannelContext,
   InChannelOpenInfo,
   InChannelStepInfo,
+  InHandler,
   Lexicon,
   LocusSink,
   OutChannelCloseInfo,
@@ -42,6 +48,9 @@ import type {
   OutChannelOpenInfo,
   OutChannelPulseInfo,
   OutChannelStreamInfo,
+  OutConceptHandler,
+  OutHandler,
+  OutNoneHandler,
 } from "@ogmr/node";
 import { readVectorJson } from "./fixtures.ts";
 
@@ -61,11 +70,11 @@ function approxEqual(actual: number, expected: number, eps = 1e-9): void {
 /* ========================================================================= */
 
 describe("OGMR Node-API Binding: Version & Context", () => {
-  it("exposes VERSION 1.0.0 matching OGMR_VERSION", () => {
+  it("exposes VERSION 1.1.0 matching OGMR_VERSION", () => {
     assert.equal(VERSION.major, 1);
-    assert.equal(VERSION.minor, 0);
+    assert.equal(VERSION.minor, 1);
     assert.equal(VERSION.patch, 0);
-    assert.equal(VERSION.packed, (1 << 22) | (0 << 12) | 0);
+    assert.equal(VERSION.packed, (1 << 22) | (1 << 12) | 0);
   });
 
   it("supports Context creation, addRef/release, idempotent release, and using dispose", () => {
@@ -4682,6 +4691,1009 @@ describe("OGMR Node-API Binding: Ownership, Exception & Reentrancy Regressions",
       assert.equal(exec.getState(), ExecutionState.FINISHED);
       assert.equal(observedOutMeasure, manaId);
       approxEqual(consumedMana, 5.0);
+    }
+  });
+});
+
+/* ========================================================================= */
+/* 7. Adapter Specialization, Strict Flags & Locus Classification           */
+/* ========================================================================= */
+
+describe("OGMR Node-API Binding: Adapter Specialization & Locus Dispatch", () => {
+  const noopOutConcept = (): OutConceptHandler<unknown> => ({
+    open: () => {},
+    pulse: () => {},
+    stream: () => {},
+    close: () => {},
+  });
+
+  const noopOutNone = (): OutNoneHandler<unknown> => ({
+    pulse: () => {},
+    stream: () => {},
+  });
+
+  it("enforces all AdapterStrictFlags bits/presets, invalid argument rejections, and Adapter.validateGraph()", () => {
+    assert.equal(AdapterStrictFlags.NONE, 0);
+    assert.equal(AdapterStrictFlags.IN, 1);
+    assert.equal(AdapterStrictFlags.OUT_CONCEPT, 2);
+    assert.equal(AdapterStrictFlags.OUT_CONCEPT_EXACT, 4);
+    assert.equal(AdapterStrictFlags.OUT_NONE, 8);
+    assert.equal(AdapterStrictFlags.LOCUS_TOTAL, 16);
+    assert.equal(AdapterStrictFlags.DEFAULT, AdapterStrictFlags.IN | AdapterStrictFlags.OUT_CONCEPT);
+    assert.equal(AdapterStrictFlags.ALL, 31);
+    assert.equal(UnhandledLocusPolicy.REST, 0);
+    assert.equal(UnhandledLocusPolicy.OUT_NONE, 1);
+    assert.equal(DiagnosticCode.UNHANDLED_LOCUS, 6);
+    assert.equal(ValidationErrorCode.UNHANDLED_IN_MEASURE, 11);
+    assert.equal(ValidationErrorCode.UNHANDLED_OUT_CONCEPT, 12);
+    assert.equal(ValidationErrorCode.UNHANDLED_OUT_NONE, 13);
+
+    using ctx = new Context();
+    using lb = new LexiconBuilder(ctx);
+    const mana = lb.addMeasure("mana");
+    const heat = lb.addMeasure("heat");
+    lb.addConversion(mana, heat, 1.0, 0.0);
+    const bolt = lb.addConcept({ name: "bolt", allowedMeasures: [mana, heat] });
+    using lex = lb.build();
+
+    using gb = new GraphBuilder(lex);
+    const nIn = gb.addNode({ measureId: mana });
+    const nBolt = gb.addNode({ measureId: mana, conceptId: bolt });
+    gb.addChannel({ fromNodeId: nIn, toNodeId: nBolt, exitKind: ExitKind.NONE, weight: 1.0 });
+    using graph = gb.build();
+
+    // 0-entry reusable graph (cycle -> entryCount == 0)
+    using gbZero = new GraphBuilder(lex);
+    const z1 = gbZero.addNode({ measureId: mana, threshold: 10 });
+    const z2 = gbZero.addNode({ measureId: mana, threshold: 10 });
+    gbZero.addChannel({ fromNodeId: z1, toNodeId: z2, weight: 0.5 });
+    gbZero.addChannel({ fromNodeId: z2, toNodeId: z1, weight: 0.5 });
+    using reusableZeroEntry = gbZero.build();
+    assert.equal(reusableZeroEntry.getEntryCount(), 0);
+
+    // Invalid strictFlags bits, invalid policy, and forbidden handler keys/shapes
+    using ab = new AdapterBuilder<undefined>(ctx);
+    for (const badFlags of [0x20, 0x100, 0xffffffff]) {
+      assert.throws(
+        () => ab.setStrictFlags(badFlags),
+        (err: unknown) => err instanceof OgmrError && err.status === Status.INVALID_ARGUMENT,
+      );
+    }
+    for (const badPolicy of [2, 0x7fffffff, 0xffffffff]) {
+      assert.throws(
+        () => ab.setUnhandledLocusPolicy(badPolicy as UnhandledLocusPolicy),
+        (err: unknown) => err instanceof OgmrError && err.status === Status.INVALID_ARGUMENT,
+      );
+    }
+    // setInHandler requires non-zero measureId and non-null step
+    assert.throws(
+      () => ab.setInHandler(LOCUS_TAG_ANY, MEASURE_ID_NONE, { step: () => {} }),
+      (err: unknown) => err instanceof OgmrError && err.status === Status.INVALID_ARGUMENT,
+    );
+    assert.throws(
+      () => ab.setInHandler(LOCUS_TAG_ANY, mana, { step: null as unknown as InChannelStepInfo extends never ? never : () => void }),
+      (err: unknown) => err instanceof OgmrError && err.status === Status.INVALID_ARGUMENT,
+    );
+    // setOutHandler rejects (L != 0, 0, 0) diamond ambiguity
+    assert.throws(
+      () => ab.setOutHandler(1, MEASURE_ID_NONE, CONCEPT_ID_NONE, noopOutNone()),
+      (err: unknown) => err instanceof OgmrError && err.status === Status.INVALID_ARGUMENT,
+    );
+    assert.throws(
+      () => ab.setOutHandler(1, MEASURE_ID_NONE, CONCEPT_ID_NONE, null),
+      (err: unknown) => err instanceof OgmrError && err.status === Status.INVALID_ARGUMENT,
+    );
+    // setOutHandler rejects open/close on OUT(NONE) and missing open/close on OUT(concept)
+    assert.throws(
+      () => ab.setOutHandler(0, mana, CONCEPT_ID_NONE, noopOutConcept()),
+      (err: unknown) => err instanceof OgmrError && err.status === Status.INVALID_ARGUMENT,
+    );
+    assert.throws(
+      () => ab.setOutHandler(0, mana, bolt, noopOutNone()),
+      (err: unknown) => err instanceof OgmrError && err.status === Status.INVALID_ARGUMENT,
+    );
+    // setMergeLociForLocus rejects locusTag == 0
+    assert.throws(
+      () => ab.setMergeLociForLocus(LOCUS_TAG_ANY, () => false),
+      (err: unknown) => err instanceof OgmrError && err.status === Status.INVALID_ARGUMENT,
+    );
+    // Partial global IN (only open set, no step) rejected at build() even with specialized IN
+    ab.setInHandler(0, mana, { step: () => {} }).setInChannelOpen(() => {});
+    assert.throws(
+      () => ab.build(),
+      (err: unknown) => err instanceof OgmrError && err.status === Status.VALIDATION_FAILED,
+    );
+    ab.clear();
+
+    // Global fallback adapter passes validateGraph under STRICT_NONE, fails EMPTY_GRAPH on 0-entry
+    ab.setInChannelStep(() => {})
+      .setOutChannelOpen(() => {})
+      .setOutChannelPulse(() => {})
+      .setOutChannelStream(() => {})
+      .setOutChannelClose(() => {});
+    using adpNone = ab.build();
+    assert.equal(adpNone.validateGraph(graph), null);
+    const emptyErr = adpNone.validateGraph(reusableZeroEntry);
+    assert.ok(emptyErr !== null);
+    assert.equal(emptyErr.code, ValidationErrorCode.EMPTY_GRAPH);
+
+    // STRICT_IN rejects global-only IN
+    ab.setStrictFlags(AdapterStrictFlags.IN);
+    using adpStrictIn = ab.build();
+    const inErr = adpStrictIn.validateGraph(graph);
+    assert.ok(inErr !== null);
+    assert.equal(inErr.code, ValidationErrorCode.UNHANDLED_IN_MEASURE);
+    assert.equal(inErr.measureId, mana);
+    assert.throws(
+      () => new Execution(graph, adpStrictIn),
+      (err: unknown) =>
+        err instanceof OgmrError &&
+        err.status === Status.VALIDATION_FAILED &&
+        err.validationError?.code === ValidationErrorCode.UNHANDLED_IN_MEASURE &&
+        err.validationError.measureId === mana,
+    );
+
+    // STRICT_OUT_CONCEPT rejects global-only OUT, accepts (0, 0, bolt) wildcard
+    ab.setStrictFlags(AdapterStrictFlags.OUT_CONCEPT);
+    using adpStrictOut = ab.build();
+    const outErr = adpStrictOut.validateGraph(graph);
+    assert.ok(outErr !== null);
+    assert.equal(outErr.code, ValidationErrorCode.UNHANDLED_OUT_CONCEPT);
+    assert.equal(outErr.nodeId, nBolt);
+    assert.equal(outErr.measureId, mana);
+    assert.equal(outErr.conceptId, bolt);
+
+    ab.setOutHandler(0, MEASURE_ID_NONE, bolt, noopOutConcept());
+    using adpWildcard = ab.build();
+    assert.equal(adpWildcard.validateGraph(graph), null);
+
+    // STRICT_OUT_CONCEPT_EXACT rejects (0, 0, bolt) wildcard and requires (L, mana, bolt)
+    ab.setStrictFlags(AdapterStrictFlags.OUT_CONCEPT_EXACT);
+    using adpExactFail = ab.build();
+    const exactErr = adpExactFail.validateGraph(graph);
+    assert.ok(exactErr !== null);
+    assert.equal(exactErr.code, ValidationErrorCode.UNHANDLED_OUT_CONCEPT);
+    assert.equal(exactErr.conceptId, bolt);
+
+    ab.setOutHandler(0, mana, bolt, noopOutConcept());
+    using adpExactOk = ab.build();
+    assert.equal(adpExactOk.validateGraph(graph), null);
+
+    // STRICT_OUT_NONE rejects global OUT and (0, 0, 0) fallback; requires (L, mana, 0)
+    ab.setStrictFlags(AdapterStrictFlags.OUT_NONE)
+      .setOutHandler(0, MEASURE_ID_NONE, CONCEPT_ID_NONE, noopOutNone());
+    using adpStrictNoneFail = ab.build();
+    const noneErr = adpStrictNoneFail.validateGraph(graph);
+    assert.ok(noneErr !== null);
+    assert.equal(noneErr.code, ValidationErrorCode.UNHANDLED_OUT_NONE);
+    assert.equal(noneErr.measureId, mana);
+
+    ab.setOutHandler(0, mana, CONCEPT_ID_NONE, noopOutNone());
+    using adpStrictNoneOk = ab.build();
+    assert.equal(adpStrictNoneOk.validateGraph(graph), null);
+
+    // Tagged L != 0 handlers NEVER satisfy static coverage when classifyLocus == null or STRICT_LOCUS_TOTAL
+    ab.clear()
+      .setStrictFlags(AdapterStrictFlags.DEFAULT)
+      .setInHandler(1, mana, { step: () => {} })
+      .setOutHandler(1, mana, bolt, noopOutConcept())
+      .setOutHandler(0, mana, CONCEPT_ID_NONE, noopOutNone());
+    using adpTaggedNoClassifier = ab.build();
+    assert.equal(
+      adpTaggedNoClassifier.validateGraph(graph)?.code,
+      ValidationErrorCode.UNHANDLED_IN_MEASURE,
+    );
+
+    ab.setClassifyLocus(() => 1);
+    using adpTaggedWithClassifier = ab.build();
+    assert.equal(adpTaggedWithClassifier.validateGraph(graph), null);
+
+    ab.setStrictFlags(AdapterStrictFlags.DEFAULT | AdapterStrictFlags.LOCUS_TOTAL);
+    using adpLocusTotalFail = ab.build();
+    assert.equal(
+      adpLocusTotalFail.validateGraph(graph)?.code,
+      ValidationErrorCode.UNHANDLED_IN_MEASURE,
+    );
+
+    // Full STRICT_ALL passes when locus-wildcard (0, m, ...) handlers are registered
+    ab.setStrictFlags(AdapterStrictFlags.ALL)
+      .setInHandler(0, mana, { step: () => {} })
+      .setOutHandler(0, mana, bolt, noopOutConcept())
+      .setOutHandler(0, mana, CONCEPT_ID_NONE, noopOutNone());
+    using adpAllOk = ab.build();
+    assert.equal(adpAllOk.validateGraph(graph), null);
+
+    // Cross-Context graph and released Adapter throw INVALID_ARGUMENT on validateGraph()
+    using otherCtx = new Context();
+    using otherLb = new LexiconBuilder(otherCtx);
+    const otherMana = otherLb.addMeasure("mana");
+    using otherLex = otherLb.build();
+    using otherGb = new GraphBuilder(otherLex);
+    otherGb.addNode({ measureId: otherMana });
+    using otherGraph = otherGb.build();
+    assert.throws(
+      () => adpAllOk.validateGraph(otherGraph),
+      (err: unknown) => err instanceof OgmrError && err.status === Status.INVALID_ARGUMENT,
+    );
+
+    const releasedAdp = ab.build();
+    releasedAdp.release();
+    assert.throws(
+      () => releasedAdp.validateGraph(graph),
+      (err: unknown) => err instanceof OgmrError && err.status === Status.INVALID_ARGUMENT,
+    );
+  });
+
+  it("dispatches exact precedence ladders for IN, OUT(concept), and OUT(NONE) including specialized-IN-only adapters", () => {
+    using ctx = new Context();
+    using lb = new LexiconBuilder(ctx);
+    const mana = lb.addMeasure("mana");
+    const bolt = lb.addConcept({ name: "bolt", allowedMeasures: [mana] });
+    using lex = lb.build();
+
+    using gb = new GraphBuilder(lex);
+    const nIn = gb.addNode({ measureId: mana });
+    const nBolt = gb.addNode({ measureId: mana, conceptId: bolt });
+    gb.addChannel({ fromNodeId: nIn, toNodeId: nBolt, exitKind: ExitKind.NONE, weight: 1.0 });
+    using graph = gb.build();
+
+    interface TraceWorld {
+      tag: number;
+      hits: string[];
+    }
+
+    const runWith = (configure: (ab: AdapterBuilder<TraceWorld>) => void, tag: number): string[] => {
+      using ab = new AdapterBuilder<TraceWorld>(ctx);
+      ab.setClassifyLocus((w) => w.tag);
+      configure(ab);
+      using adapter = ab.build();
+      assert.equal(adapter.validateGraph(graph), null);
+      const world: TraceWorld = { tag, hits: [] };
+      using exec = new Execution(graph, adapter, { initialLocus: encodeJsonLocus({ tag }) });
+      while (exec.getState() === ExecutionState.ACTIVE) {
+        exec.step(1.0, world);
+      }
+      return world.hits;
+    };
+
+    const makeIn = (label: string, withOpenClose = false): InHandler<TraceWorld> => ({
+      open: withOpenClose ? (w) => { w.hits.push(`in-open:${label}`); } : undefined,
+      step: (w, _info, inCtx) => {
+        w.hits.push(`in-step:${label}`);
+        inCtx.supply(10);
+        inCtx.close();
+      },
+      close: withOpenClose ? (w) => { w.hits.push(`in-close:${label}`); } : undefined,
+    });
+
+    const makeConcept = (label: string): OutConceptHandler<TraceWorld> => ({
+      open: (w) => { w.hits.push(`out-open:${label}`); },
+      pulse: (w) => { w.hits.push(`out-pulse:${label}`); },
+      stream: (w) => { w.hits.push(`out-stream:${label}`); /* unconsumed -> spills to OUT(NONE) */ },
+      close: (w) => { w.hits.push(`out-close:${label}`); },
+    });
+
+    const makeNone = (label: string): OutNoneHandler<TraceWorld> => ({
+      pulse: (w) => { w.hits.push(`none-pulse:${label}`); },
+      stream: (w) => { w.hits.push(`none-stream:${label}`); },
+    });
+
+    // Specialized-IN-only (NO global IN or OUT set!) verifies full precedence:
+    // IN: (1, m) > (0, m)
+    // OUT(concept): (1, m, c) > (1, 0, c) > (0, m, c) > (0, 0, c)
+    // OUT(NONE): (1, m, 0) > (0, m, 0) > (0, 0, 0)
+    const hAll = runWith((ab) => {
+      ab.setInHandler(0, mana, makeIn("0,m"))
+        .setInHandler(1, mana, makeIn("1,m", true))
+        .setOutHandler(0, 0, bolt, makeConcept("0,0,c"))
+        .setOutHandler(0, mana, bolt, makeConcept("0,m,c"))
+        .setOutHandler(1, 0, bolt, makeConcept("1,0,c"))
+        .setOutHandler(1, mana, bolt, makeConcept("1,m,c"))
+        .setOutHandler(0, 0, 0, makeNone("0,0,0"))
+        .setOutHandler(0, mana, 0, makeNone("0,m,0"))
+        .setOutHandler(1, mana, 0, makeNone("1,m,0"));
+    }, 1);
+    assert.ok(hAll.includes("in-open:1,m"));
+    assert.ok(hAll.includes("in-step:1,m"));
+    assert.ok(hAll.includes("in-close:1,m"));
+    assert.ok(hAll.includes("out-open:1,m,c"));
+    assert.ok(hAll.includes("out-stream:1,m,c"));
+    assert.ok(hAll.includes("out-close:1,m,c"));
+    assert.ok(hAll.includes("none-stream:1,m,0"));
+
+    // Remove (1, m, c) -> falls to (1, 0, c); remove (1, m, 0) -> falls to (0, m, 0)
+    const hL0c = runWith((ab) => {
+      ab.setInHandler(0, mana, makeIn("0,m"))
+        .setOutHandler(0, 0, bolt, makeConcept("0,0,c"))
+        .setOutHandler(0, mana, bolt, makeConcept("0,m,c"))
+        .setOutHandler(1, 0, bolt, makeConcept("1,0,c"))
+        .setOutHandler(0, 0, 0, makeNone("0,0,0"))
+        .setOutHandler(0, mana, 0, makeNone("0,m,0"));
+    }, 1);
+    assert.ok(hL0c.includes("in-step:0,m"));
+    assert.ok(hL0c.includes("out-stream:1,0,c"));
+    assert.ok(hL0c.includes("none-stream:0,m,0"));
+
+    // Tag 2 with no tag-2 handlers -> (0, m, c) > (0, 0, c), and (0, 0, 0) for OUT(NONE)
+    const h0mc = runWith((ab) => {
+      ab.setInHandler(0, mana, makeIn("0,m"))
+        .setOutHandler(0, 0, bolt, makeConcept("0,0,c"))
+        .setOutHandler(0, mana, bolt, makeConcept("0,m,c"))
+        .setOutHandler(0, 0, 0, makeNone("0,0,0"));
+    }, 2);
+    assert.ok(h0mc.includes("out-stream:0,m,c"));
+    assert.ok(h0mc.includes("none-stream:0,0,0"));
+
+    // Global fallbacks under STRICT_NONE
+    const hGlobal = runWith((ab) => {
+      ab.setInChannelStep((w, _info, inCtx) => {
+        w.hits.push("in-step:global");
+        inCtx.supply(10);
+        inCtx.close();
+      })
+        .setOutChannelOpen((w) => { w.hits.push("out-open:global"); })
+        .setOutChannelPulse((w) => { w.hits.push("out-pulse:global"); })
+        .setOutChannelStream((w, info) => {
+          w.hits.push(info.conceptId === 0 ? "none-stream:global" : "out-stream:global");
+        })
+        .setOutChannelClose((w) => { w.hits.push("out-close:global"); });
+    }, 3);
+    assert.ok(hGlobal.includes("in-step:global"));
+    assert.ok(hGlobal.includes("out-stream:global"));
+    assert.ok(hGlobal.includes("none-stream:global"));
+  });
+
+  it("pins specialized handlers across setOutLocus and cancel(), reclassifies downstream, and preserves JS exceptions", () => {
+    using ctx = new Context();
+    using lb = new LexiconBuilder(ctx);
+    const mana = lb.addMeasure("mana");
+    const stageA = lb.addConcept({ name: "stage_a", allowedMeasures: [mana] });
+    const stageB = lb.addConcept({ name: "stage_b", allowedMeasures: [mana] });
+    using lex = lb.build();
+
+    using gb = new GraphBuilder(lex);
+    const nIn = gb.addNode({ measureId: mana });
+    const nA = gb.addNode({ measureId: mana, conceptId: stageA });
+    const nB = gb.addNode({ measureId: mana, conceptId: stageB });
+    gb.addChannel({ fromNodeId: nIn, toNodeId: nA, exitKind: ExitKind.NONE, weight: 1.0 });
+    gb.addChannel({ fromNodeId: nA, toNodeId: nB, exitKind: ExitKind.FLOW, weight: 0.5 });
+    using graph = gb.build();
+
+    const loc1 = encodeJsonLocus({ zone: 1 });
+    const loc2 = encodeJsonLocus({ zone: 2 });
+
+    interface PinWorld {
+      events: string[];
+      throwInClassify?: unknown;
+      badClassifyReturn?: unknown;
+      throwInSpec?: unknown;
+    }
+
+    const classify: ClassifyLocusFn<PinWorld> = (w, bytes) => {
+      if (w.throwInClassify !== undefined) {
+        const err = w.throwInClassify;
+        w.throwInClassify = undefined;
+        throw err;
+      }
+      if (w.badClassifyReturn !== undefined) {
+        const bad = w.badClassifyReturn;
+        w.badClassifyReturn = undefined;
+        return bad as number;
+      }
+      const parsed = decodeJsonLocus<{ zone: number }>(bytes);
+      return parsed?.zone ?? 0;
+    };
+
+    using ab = new AdapterBuilder<PinWorld>(ctx);
+    ab.setClassifyLocus(classify)
+      .setInHandler(1, mana, {
+        open: (w, _info, openCtx) => {
+          w.events.push("in1:open");
+          openCtx.setOutLocus(loc2); // Mutate outLocus -> IN handler MUST stay pinned to tag 1
+        },
+        step: (w, _info, inCtx) => {
+          w.events.push("in1:step");
+          if (w.throwInSpec !== undefined) {
+            const err = w.throwInSpec;
+            w.throwInSpec = undefined;
+            throw err;
+          }
+          inCtx.supply(20);
+        },
+        close: (w, info) => {
+          w.events.push(`in1:close:${info.reason}`);
+        },
+      })
+      .setInHandler(2, mana, {
+        open: (w) => { w.events.push("in2:open"); },
+        step: (w) => { w.events.push("in2:step"); },
+        close: (w) => { w.events.push("in2:close"); },
+      })
+      .setOutHandler(2, mana, stageA, {
+        open: (w, _info, openCtx) => {
+          w.events.push("A2:open");
+          openCtx.setOutLocus(loc1); // Downstream stageB MUST reclassify as tag 1!
+          openCtx.setBandwidth(5); // Keep channel alive for cancel()
+        },
+        pulse: (w) => { w.events.push("A2:pulse"); },
+        stream: (w, info, outCtx) => {
+          w.events.push(`A2:stream:${info.budget}`);
+          outCtx?.consume(info.budget);
+        },
+        close: (w, info) => {
+          w.events.push(`A2:close:${info.reason}`);
+        },
+      })
+      .setOutHandler(1, mana, stageB, {
+        open: (w) => { w.events.push("B1:open"); },
+        pulse: (w) => { w.events.push("B1:pulse"); },
+        stream: (w, info, outCtx) => {
+          w.events.push(`B1:stream:${info.budget}`);
+          outCtx?.consume(info.budget);
+        },
+        close: (w, info) => {
+          w.events.push(`B1:close:${info.reason}`);
+        },
+      })
+      .setOutHandler(0, mana, 0, { pulse: () => {}, stream: () => {} });
+
+    using adapter = ab.build();
+    assert.equal(adapter.validateGraph(graph), null);
+
+    // Verify pinning across setOutLocus + downstream reclassification + cancel()
+    {
+      const w: PinWorld = { events: [] };
+      using exec = new Execution(graph, adapter, { initialLocus: loc1 });
+      exec.step(1.0, w);
+      exec.step(1.0, w);
+      exec.cancel(w);
+      assert.equal(exec.getState(), ExecutionState.CANCELLED);
+      assert.ok(w.events.includes("in1:open"));
+      assert.ok(w.events.includes("in1:step"));
+      assert.ok(w.events.includes(`in1:close:${CloseReason.CANCELLED}`));
+      assert.ok(!w.events.some((e) => e.startsWith("in2:")));
+      assert.ok(w.events.includes("A2:open"));
+      assert.ok(w.events.includes(`A2:close:${CloseReason.CANCELLED}`));
+      assert.ok(w.events.includes("B1:open"));
+      assert.ok(w.events.includes(`B1:close:${CloseReason.CANCELLED}`));
+    }
+
+    // Verify JS exception identity preserved when classifyLocus throws a primitive sentinel
+    {
+      const sentinel = Symbol("classify-boom");
+      const w: PinWorld = { events: [], throwInClassify: sentinel };
+      using exec = new Execution(graph, adapter, { initialLocus: loc1 });
+      assert.throws(() => exec.step(1.0, w), (err: unknown) => err === sentinel);
+      assert.equal(w.events.length, 0); // Channel open suppressed when classifyLocus threw
+    }
+
+    // Verify invalid non-uint32 classifyLocus return throws TypeError
+    for (const badReturn of [-1, 1.5, Number.NaN, 0x1_0000_0000, "tag"]) {
+      const w: PinWorld = { events: [], badClassifyReturn: badReturn };
+      using exec = new Execution(graph, adapter, { initialLocus: loc1 });
+      assert.throws(() => exec.step(1.0, w), TypeError);
+    }
+
+    // Verify JS exception identity preserved from specialized handler + close teardown still runs
+    {
+      const boom = new Error("spec-in-step-boom");
+      const w: PinWorld = { events: [], throwInSpec: boom };
+      using exec = new Execution(graph, adapter, { initialLocus: loc1 });
+      assert.throws(() => exec.step(1.0, w), (err: unknown) => err === boom);
+      exec.cancel(w);
+      assert.ok(w.events.includes(`in1:close:${CloseReason.CANCELLED}`));
+    }
+  });
+
+  it("applies UnhandledLocusPolicy.REST vs OUT_NONE with DiagnosticCode.UNHANDLED_LOCUS and exact conservation", () => {
+    using ctx = new Context();
+    using lb = new LexiconBuilder(ctx);
+    const mana = lb.addMeasure("mana");
+    const cast = lb.addConcept({ name: "cast", allowedMeasures: [mana] });
+    const restTarget = lb.addConcept({ name: "rest_target", allowedMeasures: [mana] });
+    using lex = lb.build();
+
+    using gb = new GraphBuilder(lex);
+    const nIn = gb.addNode({ measureId: mana });
+    const nCast = gb.addNode({ measureId: mana, conceptId: cast });
+    const nRest = gb.addNode({ measureId: mana, conceptId: restTarget });
+    gb.addChannel({ fromNodeId: nIn, toNodeId: nCast, exitKind: ExitKind.NONE, weight: 1.0 });
+    gb.addChannel({ fromNodeId: nCast, toNodeId: nRest, exitKind: ExitKind.REST, weight: 1.0 });
+    using graph = gb.build();
+
+    const runPolicy = (policy: UnhandledLocusPolicy) => {
+      let restConsumed = 0;
+      let outNoneAmount = 0;
+      let castOpened = 0;
+      const diags: DiagnosticInfo[] = [];
+
+      using ab = new AdapterBuilder<undefined>(ctx);
+      ab.setStrictFlags(AdapterStrictFlags.DEFAULT)
+        .setUnhandledLocusPolicy(policy)
+        .setClassifyLocus(() => 99) // Unhandled tag for nCast (only tag 1 registered)
+        .setDiagnostic((_w, d) => { diags.push(d); })
+        .setInHandler(0, mana, {
+          step: (_w, _info, inCtx) => {
+            inCtx.supply(50);
+            inCtx.close();
+          },
+        })
+        .setOutHandler(1, mana, cast, {
+          open: () => { castOpened++; },
+          pulse: () => {},
+          stream: () => {},
+          close: () => {},
+        })
+        .setOutHandler(0, mana, restTarget, {
+          open: () => {},
+          pulse: (_w, info, outCtx) => {
+            restConsumed += info.budget;
+            outCtx?.consume(info.budget);
+          },
+          stream: (_w, info, outCtx) => {
+            restConsumed += info.budget;
+            outCtx?.consume(info.budget);
+          },
+          close: () => {},
+        })
+        .setOutHandler(0, mana, 0, {
+          pulse: (_w, info) => { outNoneAmount += info.budget; },
+          stream: (_w, info) => { outNoneAmount += info.budget; },
+        });
+
+      using adapter = ab.build();
+      assert.equal(adapter.validateGraph(graph), null);
+      using exec = new Execution(graph, adapter);
+      while (exec.getState() === ExecutionState.ACTIVE) {
+        exec.step(1.0);
+      }
+      return { restConsumed, outNoneAmount, castOpened, diags };
+    };
+
+    // REST policy: emits UNHANDLED_LOCUS (reported=99, clamped=0, channelId > 0n) and routes to REST target
+    const rRest = runPolicy(UnhandledLocusPolicy.REST);
+    assert.equal(rRest.castOpened, 0);
+    approxEqual(rRest.restConsumed, 50);
+    approxEqual(rRest.outNoneAmount, 0);
+    const dRest = rRest.diags.find((d) => d.code === DiagnosticCode.UNHANDLED_LOCUS);
+    assert.ok(dRest !== undefined);
+    assert.equal(dRest.reported, 99);
+    assert.equal(dRest.clamped, 0);
+    assert.ok(dRest.channelId > 0n);
+
+    // OUT_NONE policy: emits UNHANDLED_LOCUS and bypasses REST directly into OUT(NONE)
+    const rNone = runPolicy(UnhandledLocusPolicy.OUT_NONE);
+    assert.equal(rNone.castOpened, 0);
+    approxEqual(rNone.restConsumed, 0);
+    approxEqual(rNone.outNoneAmount, 50);
+    assert.ok(rNone.diags.some((d) => d.code === DiagnosticCode.UNHANDLED_LOCUS && d.reported === 99));
+  });
+
+  it("dispatches mergeLociForLocus on homogeneous non-zero tags and falls back to global mergeLoci on heterogeneous tags", () => {
+    using ctx = new Context();
+    using lb = new LexiconBuilder(ctx);
+    const mana = lb.addMeasure("mana");
+    const heat = lb.addMeasure("heat");
+    lb.addConversion(heat, mana, 1.0, 0.0);
+    const sink = lb.addConcept({ name: "sink", allowedMeasures: [mana] });
+    using lex = lb.build();
+
+    // Two distinct entry measures merging into one thresholded LIF node -> triggers N-ary mergeLoci
+    using gb = new GraphBuilder(lex);
+    const nMana = gb.addNode({ measureId: mana });
+    const nHeat = gb.addNode({ measureId: heat });
+    const nMerge = gb.addNode({ measureId: mana, threshold: 10 });
+    const nSink = gb.addNode({ measureId: mana, conceptId: sink });
+    gb.addChannel({ fromNodeId: nMana, toNodeId: nMerge, weight: 1.0 });
+    gb.addChannel({ fromNodeId: nHeat, toNodeId: nMerge, weight: 1.0 });
+    gb.addChannel({ fromNodeId: nMerge, toNodeId: nSink, weight: 1.0 });
+    using graph = gb.build();
+
+    const runMerge = (locusA: { tag: number; id: string }, locusB: { tag: number; id: string }) => {
+      let specMergeCalls = 0;
+      let globalMergeCalls = 0;
+      let mergedResult: unknown = undefined;
+
+      using ab = new AdapterBuilder<undefined>(ctx);
+      ab.setClassifyLocus((_w, bytes) => decodeJsonLocus<{ tag: number }>(bytes)?.tag ?? 0)
+        .setInHandler(0, mana, {
+          open: (_w, _info, openCtx) => { openCtx.setOutLocus(encodeJsonLocus(locusA)); },
+          step: (_w, _info, inCtx) => { inCtx.supply(6); inCtx.close(); },
+        })
+        .setInHandler(0, heat, {
+          open: (_w, _info, openCtx) => { openCtx.setOutLocus(encodeJsonLocus(locusB)); },
+          step: (_w, _info, inCtx) => { inCtx.supply(6); inCtx.close(); },
+        })
+        .setOutHandler(0, mana, sink, {
+          open: (_w, info) => { mergedResult = decodeJsonLocus(info.inLocus); },
+          pulse: (_w, info, outCtx) => { outCtx?.consume(info.budget); },
+          stream: (_w, info, outCtx) => { outCtx?.consume(info.budget); },
+          close: () => {},
+        })
+        .setOutHandler(0, 0, 0, { pulse: () => {}, stream: () => {} })
+        .setMergeLociForLocus(7, (_w, _entries, sinkToken) => {
+          specMergeCalls++;
+          sinkToken.write(encodeJsonLocus({ tag: 7, mergedBy: "spec-7" }));
+          return true;
+        })
+        .setMergeLoci((_w, _entries, sinkToken) => {
+          globalMergeCalls++;
+          sinkToken.write(encodeJsonLocus({ tag: 0, mergedBy: "global" }));
+          return true;
+        });
+
+      using adapter = ab.build();
+      using exec = new Execution(graph, adapter);
+      while (exec.getState() === ExecutionState.ACTIVE) {
+        exec.step(1.0);
+      }
+      return { specMergeCalls, globalMergeCalls, mergedResult };
+    };
+
+    // Homogeneous tag 7 -> invokes mergeLociForLocus(7)
+    const hom = runMerge({ tag: 7, id: "a" }, { tag: 7, id: "b" });
+    assert.equal(hom.specMergeCalls, 1);
+    assert.equal(hom.globalMergeCalls, 0);
+    assert.deepEqual(hom.mergedResult, { tag: 7, mergedBy: "spec-7" });
+
+    // Heterogeneous tags (7 vs 8) -> falls back to global mergeLoci
+    const het = runMerge({ tag: 7, id: "a" }, { tag: 8, id: "b" });
+    assert.equal(het.specMergeCalls, 0);
+    assert.equal(het.globalMergeCalls, 1);
+    assert.deepEqual(het.mergedResult, { tag: 0, mergedBy: "global" });
+  });
+
+  it("resets all specialization fields on AdapterBuilder.clear(), isolates Adapter snapshots, and collects specialized callback cycles under GC", async () => {
+    using ctx = new Context();
+    using lb = new LexiconBuilder(ctx);
+    const mana = lb.addMeasure("mana");
+    const bolt = lb.addConcept({ name: "bolt", allowedMeasures: [mana] });
+    using lex = lb.build();
+
+    using gb = new GraphBuilder(lex);
+    const nIn = gb.addNode({ measureId: mana });
+    const nBolt = gb.addNode({ measureId: mana, conceptId: bolt });
+    gb.addChannel({ fromNodeId: nIn, toNodeId: nBolt, weight: 1.0 });
+    using graph = gb.build();
+
+    // Snapshot isolation across builder mutation, clear(), and release()
+    let snapshotConsumed = 0;
+    const ab = new AdapterBuilder<undefined>(ctx);
+    ab.setStrictFlags(AdapterStrictFlags.ALL)
+      .setUnhandledLocusPolicy(UnhandledLocusPolicy.OUT_NONE)
+      .setClassifyLocus(() => 1)
+      .setInHandler(0, mana, {
+        step: (_w, _info, inCtx) => {
+          inCtx.supply(15);
+          inCtx.close();
+        },
+      })
+      .setOutHandler(0, mana, bolt, {
+        open: () => {},
+        pulse: (_w, info, outCtx) => {
+          snapshotConsumed += info.budget;
+          outCtx?.consume(info.budget);
+        },
+        stream: (_w, info, outCtx) => {
+          snapshotConsumed += info.budget;
+          outCtx?.consume(info.budget);
+        },
+        close: () => {},
+      })
+      .setOutHandler(0, mana, 0, { pulse: () => {}, stream: () => {} })
+      .setMergeLociForLocus(1, () => false);
+
+    using frozenAdapter = ab.build();
+
+    // Mutate and clear builder completely, verify reset to STRICT_NONE + REST + empty handlers
+    ab.clear();
+    assert.throws(
+      () => ab.build(),
+      (err: unknown) => err instanceof OgmrError && err.status === Status.VALIDATION_FAILED,
+    );
+    // After clear(), global callbacks alone pass validateGraph() (proving strictFlags reset to NONE)
+    ab.setInChannelStep((_w, _info, inCtx) => { inCtx.close(); })
+      .setOutChannelOpen(() => {})
+      .setOutChannelPulse(() => {})
+      .setOutChannelStream(() => {})
+      .setOutChannelClose(() => {});
+    using postClearAdapter = ab.build();
+    assert.equal(postClearAdapter.validateGraph(graph), null);
+    ab.release();
+
+    // Previously built adapter still runs its original snapshot cleanly after builder clear + release
+    using exec = new Execution(graph, frozenAdapter);
+    while (exec.getState() === ExecutionState.ACTIVE) {
+      exec.step(1.0);
+    }
+    approxEqual(snapshotConsumed, 15);
+
+    // GC cycle collection with self-capturing specialized handlers & classifyLocus
+    const gcFn = (globalThis as unknown as { gc?: () => void }).gc;
+    if (typeof gcFn === "function") {
+      const refs: WeakRef<Adapter<undefined>>[] = [];
+      const execRefs: WeakRef<Execution<undefined>>[] = [];
+      const makeCycle = (): void => {
+        let selfRef: Adapter<undefined> | null = null;
+        let execRef: Execution<undefined> | null = null;
+        using cycleAb = new AdapterBuilder<undefined>(ctx);
+        cycleAb
+          .setClassifyLocus(() => { void selfRef; void execRef; return 1; })
+          .setInHandler(0, mana, {
+            open: () => { void selfRef; void execRef; },
+            step: (_w, _info, inCtx) => {
+              void selfRef;
+              void execRef;
+              // Exercise GC while weak napi_ref specialized callbacks are active
+              gcFn();
+              inCtx.supply(1);
+              inCtx.close();
+            },
+            close: () => { void selfRef; void execRef; },
+          })
+          .setOutHandler(0, mana, bolt, {
+            open: () => { void selfRef; void execRef; },
+            pulse: () => { void selfRef; void execRef; },
+            stream: () => { void selfRef; void execRef; },
+            close: () => { void selfRef; void execRef; },
+          })
+          .setOutHandler(0, 0, 0, {
+            pulse: () => { void selfRef; void execRef; },
+            stream: () => { void selfRef; void execRef; },
+          })
+          .setMergeLociForLocus(1, () => { void selfRef; void execRef; return false; });
+        const built = cycleAb.build();
+        const cycleExec = new Execution(graph, built);
+        selfRef = built;
+        execRef = cycleExec;
+        cycleExec.step(1.0);
+        assert.equal(cycleExec.getState(), ExecutionState.FINISHED);
+        refs.push(new WeakRef(built));
+        execRefs.push(new WeakRef(cycleExec));
+      };
+
+      for (let i = 0; i < 8; i++) {
+        makeCycle();
+      }
+
+      for (let round = 0; round < 8; round++) {
+        await new Promise((r) => setTimeout(r, 5));
+        gcFn();
+      }
+      const survivors = refs.filter((r) => r.deref() !== undefined).length;
+      const execSurvivors = execRefs.filter((r) => r.deref() !== undefined).length;
+      assert.equal(survivors, 0, `expected 0 leaked specialized Adapters, found ${survivors}`);
+      assert.equal(execSurvivors, 0, `expected 0 leaked specialized Executions, found ${execSurvivors}`);
+    }
+  });
+
+  it("enforces P1-02 strict OUT(NONE) coverage for subthreshold LIF nodes and lossy intermediate conversion hops (A -> B -> C)", () => {
+    using ctx = new Context();
+    using lb = new LexiconBuilder(ctx);
+    const mA = lb.addMeasure("A");
+    const mB = lb.addMeasure("B");
+    const mC = lb.addMeasure("C");
+    // A -> B is lossless; B -> C has 25% conversion loss (rate=0.75, loss=0.25) -> emits OUT(NONE) in intermediate measure B
+    lb.addConversion(mA, mB, 1.0, 0.0);
+    lb.addConversion(mB, mC, 0.75, 0.25);
+    const sinkA = lb.addConcept({ name: "sink_a", allowedMeasures: [mA] });
+    const sinkC = lb.addConcept({ name: "sink_c", allowedMeasures: [mC] });
+    using lex = lb.build();
+
+    // Case 1: Subthreshold LIF node with full weight 1.0 still requires OUT(NONE) coverage on mA
+    {
+      using gbLif = new GraphBuilder(lex);
+      const nIn = gbLif.addNode({ measureId: mA });
+      const nLif = gbLif.addNode({ measureId: mA, threshold: 10, leak: 0 });
+      const nSink = gbLif.addNode({ measureId: mA, conceptId: sinkA });
+      gbLif.addChannel({ fromNodeId: nIn, toNodeId: nLif, weight: 1.0 });
+      gbLif.addChannel({ fromNodeId: nLif, toNodeId: nSink, weight: 1.0 });
+      // Full MATCH + REST exits on nSink so nSink itself needs no OUT(NONE) when fully routed
+      const nRestSink = gbLif.addNode({ measureId: mA, conceptId: sinkA });
+      gbLif.addChannel({ fromNodeId: nSink, toNodeId: nRestSink, exitKind: ExitKind.MATCH, weight: 1.0 });
+      gbLif.addChannel({ fromNodeId: nSink, toNodeId: nRestSink, exitKind: ExitKind.REST, weight: 1.0 });
+      using gLif = gbLif.build();
+
+      let outNoneDrained = 0;
+      const diags: DiagnosticInfo[] = [];
+
+      using ab = new AdapterBuilder<undefined>(ctx);
+      ab.setStrictFlags(AdapterStrictFlags.ALL)
+        .setDiagnostic((_w, d) => { diags.push(d); })
+        .setInHandler(0, mA, {
+          step: (_w, _info, inCtx) => {
+            // Supply subthreshold amount (5 < 10) -> held in LIF accumulator and drained on quiescence
+            inCtx.supply(5);
+            inCtx.close();
+          },
+        })
+        .setOutHandler(0, mA, sinkA, noopOutConcept());
+
+      using adpUncovered = ab.build();
+      const err = adpUncovered.validateGraph(gLif);
+      assert.ok(err !== null);
+      assert.equal(err.code, ValidationErrorCode.UNHANDLED_OUT_NONE);
+      assert.equal(err.measureId, mA);
+      assert.equal(err.nodeId, nLif);
+      assert.throws(
+        () => new Execution(gLif, adpUncovered),
+        (e: unknown) =>
+          e instanceof OgmrError &&
+          e.status === Status.VALIDATION_FAILED &&
+          e.validationError?.code === ValidationErrorCode.UNHANDLED_OUT_NONE &&
+          e.validationError.measureId === mA,
+      );
+
+      // Register OUT(NONE) for mA -> validates cleanly and drains with 0 UNHANDLED_LOCUS diagnostics
+      ab.setOutHandler(0, mA, 0, {
+        pulse: (_w, info) => { outNoneDrained += info.budget; },
+        stream: (_w, info) => { outNoneDrained += info.budget; },
+      });
+      using adpCovered = ab.build();
+      assert.equal(adpCovered.validateGraph(gLif), null);
+      using exec = new Execution(gLif, adpCovered);
+      while (exec.getState() === ExecutionState.ACTIVE) {
+        exec.step(1.0);
+      }
+      approxEqual(outNoneDrained, 5);
+      assert.equal(diags.filter((d) => d.code === DiagnosticCode.UNHANDLED_LOCUS).length, 0);
+    }
+
+    // Case 2: Multi-hop lossy conversion A -> B -> C requires OUT(NONE) for intermediate measure B
+    {
+      using gbConv = new GraphBuilder(lex);
+      const nIn = gbConv.addNode({ measureId: mA });
+      const nOut = gbConv.addNode({ measureId: mC, conceptId: sinkC });
+      gbConv.addChannel({ fromNodeId: nIn, toNodeId: nOut, weight: 1.0 });
+      using gConv = gbConv.build();
+
+      let consumedC = 0;
+      let dissipatedB = 0;
+      const diags: DiagnosticInfo[] = [];
+
+      using ab = new AdapterBuilder<undefined>(ctx);
+      ab.setStrictFlags(AdapterStrictFlags.ALL)
+        .setDiagnostic((_w, d) => { diags.push(d); })
+        .setInHandler(0, mA, {
+          step: (_w, _info, inCtx) => {
+            inCtx.supply(20);
+            inCtx.close();
+          },
+        })
+        .setOutHandler(0, mC, sinkC, {
+          open: () => {},
+          pulse: (_w, info, outCtx) => {
+            consumedC += info.budget;
+            outCtx?.consume(info.budget);
+          },
+          stream: (_w, info, outCtx) => {
+            consumedC += info.budget;
+            outCtx?.consume(info.budget);
+          },
+          close: () => {},
+        })
+        // Cover mA and mC OUT(NONE), intentionally omitting intermediate measure mB
+        .setOutHandler(0, mA, 0, noopOutNone())
+        .setOutHandler(0, mC, 0, noopOutNone());
+
+      using adpMissingB = ab.build();
+      const err = adpMissingB.validateGraph(gConv);
+      assert.ok(err !== null);
+      assert.equal(err.code, ValidationErrorCode.UNHANDLED_OUT_NONE);
+      assert.equal(err.measureId, mB);
+      assert.throws(
+        () => new Execution(gConv, adpMissingB),
+        (e: unknown) =>
+          e instanceof OgmrError &&
+          e.status === Status.VALIDATION_FAILED &&
+          e.validationError?.code === ValidationErrorCode.UNHANDLED_OUT_NONE &&
+          e.validationError.measureId === mB,
+      );
+
+      // Register OUT(NONE) for intermediate measure mB -> validates cleanly and executes with exact conservation
+      ab.setOutHandler(0, mB, 0, {
+        pulse: (_w, info) => { dissipatedB += info.budget; },
+        stream: (_w, info) => { dissipatedB += info.budget; },
+      });
+      using adpCovered = ab.build();
+      assert.equal(adpCovered.validateGraph(gConv), null);
+      using exec = new Execution(gConv, adpCovered);
+      while (exec.getState() === ExecutionState.ACTIVE) {
+        exec.step(1.0);
+      }
+      approxEqual(consumedC, 15);
+      approxEqual(dissipatedB, 5);
+      assert.equal(diags.filter((d) => d.code === DiagnosticCode.UNHANDLED_LOCUS).length, 0);
+    }
+  });
+
+  it("enforces P1-01 strict OUT(NONE) coverage for LIF-mediated cross-measure blocked re-entry cycle C(A) -> LIF(B) -> C(A)", () => {
+    using ctx = new Context();
+    using lb = new LexiconBuilder(ctx);
+    const mA = lb.addMeasure("A");
+    const mB = lb.addMeasure("B");
+    lb.addConversion(mA, mB, 1.0, 0.0);
+    lb.addConversion(mB, mA, 1.0, 0.0);
+    const cA = lb.addConcept({ name: "c_a", allowedMeasures: [mA] });
+    using lex = lb.build();
+
+    using gb = new GraphBuilder(lex);
+    const nIn = gb.addNode({ measureId: mA });
+    const nCA = gb.addNode({ measureId: mA, conceptId: cA });
+    const nLifB = gb.addNode({ measureId: mB, threshold: 1, leak: 0 });
+    gb.addChannel({ fromNodeId: nIn, toNodeId: nCA, weight: 1.0 });
+    gb.addChannel({ fromNodeId: nCA, toNodeId: nLifB, exitKind: ExitKind.REST, weight: 1.0 });
+    gb.addChannel({ fromNodeId: nCA, toNodeId: nLifB, exitKind: ExitKind.MATCH, weight: 1.0 });
+    gb.addChannel({ fromNodeId: nLifB, toNodeId: nCA, weight: 1.0 });
+    using graph = gb.build();
+
+    // Without OUT(NONE, A), both STRICT_ALL and STRICT_OUT_NONE must reject with UNHANDLED_OUT_NONE (measureId = mA)
+    for (const flags of [AdapterStrictFlags.ALL, AdapterStrictFlags.OUT_NONE]) {
+      using ab = new AdapterBuilder<undefined>(ctx);
+      ab.setStrictFlags(flags)
+        .setInHandler(0, mA, {
+          step: (_w, _info, inCtx) => {
+            inCtx.supply(1.0);
+            inCtx.close();
+          },
+        })
+        .setOutHandler(0, mA, cA, {
+          open: (_w, _info, openCtx) => { openCtx.close(); },
+          pulse: () => {},
+          stream: () => {},
+          close: () => {},
+        })
+        .setOutHandler(0, mB, 0, noopOutNone());
+
+      using adpUncovered = ab.build();
+      const err = adpUncovered.validateGraph(graph);
+      assert.ok(err !== null, `expected UNHANDLED_OUT_NONE under flags=${flags}`);
+      assert.equal(err.code, ValidationErrorCode.UNHANDLED_OUT_NONE);
+      assert.equal(err.measureId, mA);
+      assert.throws(
+        () => new Execution(graph, adpUncovered),
+        (e: unknown) =>
+          e instanceof OgmrError &&
+          e.status === Status.VALIDATION_FAILED &&
+          e.validationError?.code === ValidationErrorCode.UNHANDLED_OUT_NONE &&
+          e.validationError.measureId === mA,
+      );
+    }
+
+    // With OUT(NONE, A) registered, passes validation and delivers exact 1.0 to OUT(NONE, A) with 0 diagnostics
+    for (const stepMode of [StepMode.FIXED, StepMode.EXACT_SUBSTEP]) {
+      let outNoneA = 0;
+      const diags: DiagnosticInfo[] = [];
+
+      using ab = new AdapterBuilder<undefined>(ctx);
+      ab.setStrictFlags(AdapterStrictFlags.ALL)
+        .setDiagnostic((_w, d) => { diags.push(d); })
+        .setInHandler(0, mA, {
+          step: (_w, _info, inCtx) => {
+            inCtx.supply(1.0);
+            inCtx.close();
+          },
+        })
+        .setOutHandler(0, mA, cA, {
+          open: (_w, _info, openCtx) => { openCtx.close(); },
+          pulse: () => {},
+          stream: () => {},
+          close: () => {},
+        })
+        .setOutHandler(0, mB, 0, noopOutNone())
+        .setOutHandler(0, mA, 0, {
+          pulse: (_w, info) => { outNoneA += info.budget; },
+          stream: (_w, info) => { outNoneA += info.budget; },
+        });
+
+      using adpCovered = ab.build();
+      assert.equal(adpCovered.validateGraph(graph), null);
+      using exec = new Execution(graph, adpCovered, { stepMode });
+      while (exec.getState() === ExecutionState.ACTIVE) {
+        exec.step(1.0);
+      }
+      approxEqual(outNoneA, 1.0);
+      assert.equal(diags.length, 0);
     }
   });
 });

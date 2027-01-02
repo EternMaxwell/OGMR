@@ -92,6 +92,9 @@ import {
   hasContinuousJet,
   recordTrace,
 } from './trace.ts';
+import { createOccultAdapter } from '../worlds/occult/adapter.ts';
+import { createSocialAdapter } from '../worlds/social/adapter.ts';
+import { createSpatialAdapter } from '../worlds/spatial-adapter.ts';
 
 /* ========================================================================= */
 /* 1. Typed Dynamic Bridge to `viz/public/blueprint.js`                      */
@@ -2626,7 +2629,7 @@ async function main(): Promise<void> {
     // 9. MAJOR-03: Native raw declaration order, sequential dependency order, and cast jsonError
     runCheck('MAJOR-03:native-order-sequential-deps-and-cast-jsonError', () => {
       // 9a. Raw JSON declaration order: "A" (1 param) before "1" (3 params) vs reversed "1" before "A"
-      //     (`projectile` expects 6 params, so both [1] and [1,2,3] fail with distinct INVALID_PARAM_COUNT values)
+      //     (`projectile` expects 7 params, so both [1] and [1,2,3] fail with distinct INVALID_PARAM_COUNT values)
       const rawABefore1 =
         '{"format":"ogmr-graph/1.0.0","lexicon":"ogmr.physical.v1","subgraphs":{"A":{"nodes":[{"name":"a","measure":"mana","concept":"projectile","params":[1]}]},"1":{"nodes":[{"name":"one","measure":"mana","concept":"projectile","params":[1,2,3]}]}}}';
       const raw1BeforeA =
@@ -3021,7 +3024,7 @@ async function main(): Promise<void> {
             'UNRESOLVED_CONCEPT',
           );
 
-          // Cross-domain HTTP inspect (`social` on `rpg`) returns `ok: true`, `compatible: false`, clear warning
+          // Cross-domain HTTP inspect (`social` on `rpg`) returns `ok: true`, `compatible: false`, clear warning, and native adapterValidationError
           const socialDoc = resolveCatalogueEntry(
             new URLSearchParams({ id: 'social:harbour-whisper-chain' }),
           )!.graph();
@@ -3035,6 +3038,14 @@ async function main(): Promise<void> {
           assert.ok(
             typeof socialInspect.body.compatibilityWarning === 'string' &&
               socialInspect.body.compatibilityWarning.length > 0,
+          );
+          const socialAdapterErr = socialInspect.body.adapterValidationError as { name?: string } | null;
+          assert.ok(
+            socialAdapterErr !== null &&
+              (socialAdapterErr.name === 'UNHANDLED_IN_MEASURE' ||
+                socialAdapterErr.name === 'UNHANDLED_OUT_CONCEPT' ||
+                socialAdapterErr.name === 'UNHANDLED_OUT_NONE'),
+            `HTTP /api/graph/inspect must surface native adapterValidationError on cross-domain graph, got ${JSON.stringify(socialAdapterErr)}`,
           );
 
           // Cross-domain HTTP cast (`social` into `rpg` session) rejected with HTTP 400 (`ok: false`)
@@ -3068,6 +3079,64 @@ async function main(): Promise<void> {
         }
 
         return 'loopback /inspect & /cast verified raw duplicate keys, 1e400 overflow, declaration order, physical oil/imbue rejection, social->rpg compatibilityWarning + cast rejection (HTTP 400)';
+      });
+
+      // SPEC-01: Native adapter.validateGraph() pre-flight coverage via inspectGraphForWorld & HTTP /api/graph/inspect
+      await runCheckAsync('SPEC-01:adapter-validateGraph-studio-preflight', async () => {
+        using spatialAdp = createSpatialAdapter(ctx, registry.alchemy);
+        using socialAdp = createSocialAdapter(ctx, registry.social);
+        using occultAdp = createOccultAdapter(ctx, registry.occult);
+
+        const physDoc = resolveCatalogueEntry(new URLSearchParams({ id: 'noita:spark-bolt' }))!.graph();
+        const socDoc = resolveCatalogueEntry(
+          new URLSearchParams({ id: 'social:harbour-whisper-chain' }),
+        )!.graph();
+        const occDoc = resolveCatalogueEntry(
+          new URLSearchParams({ id: 'occult:bloodline-wither-curse' }),
+        )!.graph();
+
+        // Same-domain strict adapters pass pre-flight with adapterValidationError: null
+        const okPhys = inspectGraphForWorld(registry, 'rpg', physDoc, { adapter: spatialAdp });
+        const okSoc = inspectGraphForWorld(registry, 'social', socDoc, { adapter: socialAdp });
+        const okOcc = inspectGraphForWorld(registry, 'occult', occDoc, { adapter: occultAdp });
+        assert.equal(okPhys.ok && okPhys.compatible && okPhys.adapterValidationError === null, true);
+        assert.equal(okSoc.ok && okSoc.compatible && okSoc.adapterValidationError === null, true);
+        assert.equal(okOcc.ok && okOcc.compatible && okOcc.adapterValidationError === null, true);
+
+        // Cross-domain strict adapters natively catch missing handlers via validateGraph()
+        const strictNames = new Set([
+          'UNHANDLED_IN_MEASURE',
+          'UNHANDLED_OUT_CONCEPT',
+          'UNHANDLED_OUT_NONE',
+        ]);
+        const badSocOnRpg = inspectGraphForWorld(registry, 'rpg', socDoc, { adapter: spatialAdp });
+        const badPhysOnSoc = inspectGraphForWorld(registry, 'social', physDoc, { adapter: socialAdp });
+        const badPhysOnOcc = inspectGraphForWorld(registry, 'occult', physDoc, { adapter: occultAdp });
+
+        for (const [label, res] of [
+          ['soc@spatial', badSocOnRpg],
+          ['phys@social', badPhysOnSoc],
+          ['phys@occult', badPhysOnOcc],
+        ] as const) {
+          assert.equal(res.ok, true, `${label}: graph itself must remain valid under its declared lexicon`);
+          assert.equal(res.compatible, false, `${label}: must report compatible:false`);
+          assert.ok(
+            res.adapterValidationError && strictNames.has(res.adapterValidationError.name),
+            `${label}: expected strict UNHANDLED_* adapterValidationError, got ${JSON.stringify(res.adapterValidationError)}`,
+          );
+        }
+
+        // Live HTTP /api/graph/inspect positive control: same-domain graph returns adapterValidationError: null
+        const httpOk = await postRaw(
+          '/api/graph/inspect',
+          JSON.stringify({ world: 'rpg', graph: physDoc }),
+        );
+        assert.equal(httpOk.status, 200);
+        assert.equal(httpOk.body.ok, true);
+        assert.equal(httpOk.body.compatible, true);
+        assert.equal(httpOk.body.adapterValidationError, null);
+
+        return `direct & HTTP validateGraph pre-flight verified across all 3 strict domain adapters (soc@spatial=${badSocOnRpg.adapterValidationError?.name}, phys@social=${badPhysOnSoc.adapterValidationError?.name}, phys@occult=${badPhysOnOcc.adapterValidationError?.name})`;
       });
 
       // HTTP-01: Live `/api/lexicons`, `/api/catalogue`, `/api/graph/preset`, `/api/trace`, `/api/summary`

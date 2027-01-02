@@ -2,13 +2,17 @@ cmake_minimum_required(VERSION 3.20)
 if(POLICY CMP0184)
     cmake_policy(SET CMP0184 NEW) # Per-target MSVC runtime checks for ASan.
 endif()
-project(ogmr_native VERSION 1.0.0 LANGUAGES C CXX)
+project(ogmr_native VERSION 1.1.0 LANGUAGES C CXX)
 
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "OGMR requires a 64-bit target. Select a 64-bit toolchain or use -A x64 with Visual Studio.")
 endif()
 
 include(cmake/OGMROptions.cmake)
+option(OGMR_STRICT_ORACLE "Require the differential oracle in native tests" OFF)
+if(OGMR_STRICT_ORACLE)
+    set(OGMR_EFFECTIVE_ORACLE_MODE REQUIRED)
+endif()
 find_package(Threads REQUIRED)
 
 function(ogmr_enable_asan target)
@@ -63,6 +67,7 @@ function(ogmr_configure_target target language)
 endfunction()
 
 add_library(ogmr_core_objects OBJECT
+    src/adapter.cpp
     src/lexicon.cpp
     src/graph.cpp
     src/runtime.cpp
@@ -122,4 +127,5 @@ endif()
 include(cmake/OGMRVerification.cmake)
 if(OGMR_BUILD_TESTS)
     include(cmake/OGMRTests.cmake)
+    target_sources(ogmr_conformance_tests PRIVATE tests/test_adapter_specialization.cpp)
 endif()

@@ -18,7 +18,7 @@ import OGMR.Spec.Attr
      no external channel handle or external wake control surface.
   3. **Dynamic Callback-Scoped Per-Execution Non-Reentrancy (`withCallbackGuard`)**:
      Entering a callback frame (`inChannelOpen`, `inChannelStep`, `inChannelClose`, `outChannelOpen`, `outChannelPulse`, `outChannelStream`,
-     `outChannelClose`, `mergeLoci`, `diagnostic`, or `cancelResidual`) on Execution `A` pushes `A` onto
+     `outChannelClose`, `classifyLocus`, `mergeLoci`, `diagnostic`, or `cancelResidual`) on Execution `A` pushes `A` onto
      `activeCallbackRuns` and restores the prior stack on exit; inside the frame, `Step` and
      `Cancel` targeting `A` return `.reentrantCall` (and `Release` on `A` is a no-op), while any
      distinct concurrent Execution `B ≠ A` remains unblocked and isolated.
@@ -303,12 +303,12 @@ theorem api_releaseRun_preserves_contextInv {W Locus : Type}
     exact replaceRunEntry_other_unchanged runId (fun e => { e with released := true })
       (fun _ _ => rfl) ctx.runs otherId hne
 
-/-- `Execution.Create` and `Execution.Release` invoke zero `Adapter` callbacks (required or
-optional; see §3.3) and never modify host world state. Creation binds a validated stateless
-`Adapter` (omitting any required callback fails `AdapterBuilder.Build` with `VALIDATION_FAILED`)
-to a fresh execution ID; release (including sentinel `0` no-ops) leaves all other concurrent
-Executions untouched. Automatic `IN` channels open on the first `Step`; hosts that need
-`CANCELLED` close notifications or residual drains must call `Cancel` before `Release`. -/
+/-- `Execution.Create` and `Execution.Release` invoke zero `Adapter` callbacks (global or
+specialized; see §3.3) and never modify host world state. Creation binds a validated stateless
+`Adapter` (incomplete global callback sets or missing `IN` handlers fail `AdapterBuilder.Build`
+with `VALIDATION_FAILED`) to a fresh execution ID; release (including sentinel `0` no-ops) leaves
+all other concurrent Executions untouched. Automatic `IN` channels open on the first `Step`; hosts
+that need `CANCELLED` close notifications or residual drains must call `Cancel` before `Release`. -/
 @[ogmr_prop iface_multirun 10 "Zero-Callback Execution Creation and Release"]
 theorem api_createRun_and_releaseRun_zero_callbacks {nM nC nCV : Nat} {W Locus : Type}
     (ctx : MultiRunContext W Locus)
@@ -635,23 +635,24 @@ def openScopeClose {Locus : Type} (tok : OpenScopeToken Locus) :
   else .ok { tok with shouldClose := true }
 
 /-- Optional-token wrappers for `outChannelOpen`, where `OUT(NONE)` has no open token (`none`) and
-    rejects all three open actions with `INVALID_STATE`. -/
+    rejects all three open actions with `INVALID_ARGUMENT` (absent token), whereas an expired
+    token (`some tok` with `active = false`) returns `INVALID_STATE`. -/
 def openScopeSetBandwidthOpt {Locus : Type} (tokOpt : Option (OpenScopeToken Locus))
     (bw : Bandwidth Rat) : Except ApiStatus (OpenScopeToken Locus) :=
   match tokOpt with
-  | none => .error .invalidState
+  | none => .error .invalidArgument
   | some tok => openScopeSetBandwidth tok bw
 
 def openScopeSetOutLocusOpt {Locus : Type} (tokOpt : Option (OpenScopeToken Locus))
     (loc : Locus) : Except ApiStatus (OpenScopeToken Locus) :=
   match tokOpt with
-  | none => .error .invalidState
+  | none => .error .invalidArgument
   | some tok => openScopeSetOutLocus tok loc
 
 def openScopeCloseOpt {Locus : Type} (tokOpt : Option (OpenScopeToken Locus)) :
     Except ApiStatus (OpenScopeToken Locus) :=
   match tokOpt with
-  | none => .error .invalidState
+  | none => .error .invalidArgument
   | some tok => openScopeClose tok
 
 def inScopeSupply {Locus : Type} (tok : InScopeToken Locus) (amount : Rat) :
@@ -696,29 +697,30 @@ def outScopeClose {Locus : Type} (tok : OutScopeToken Locus) :
     | .outStream => .ok { tok with shouldClose := true }
 
 /-- Optional-token wrappers for `outChannelPulse` / `outChannelStream`, where read-only `OUT(NONE)`
-    (`conceptId = none`) receives `none` and rejects all four output actions with `INVALID_STATE`. -/
+    (`conceptId = none`) receives `none` and rejects all four output actions with `INVALID_ARGUMENT`
+    (absent token), whereas an expired token (`some tok` with `active = false`) returns `INVALID_STATE`. -/
 def outScopeConsumeOpt {Locus : Type} (tokOpt : Option (OutScopeToken Locus)) (consumed : Rat) :
     Except ApiStatus (OutScopeToken Locus) :=
   match tokOpt with
-  | none => .error .invalidState
+  | none => .error .invalidArgument
   | some tok => outScopeConsume tok consumed
 
 def outScopeAddMatchOpt {Locus : Type} (tokOpt : Option (OutScopeToken Locus))
     (hitLocus : Locus) (gain : Rat) : Except ApiStatus (OutScopeToken Locus) :=
   match tokOpt with
-  | none => .error .invalidState
+  | none => .error .invalidArgument
   | some tok => outScopeAddMatch tok hitLocus gain
 
 def outScopeSetOutLocusOpt {Locus : Type} (tokOpt : Option (OutScopeToken Locus)) (loc : Locus) :
     Except ApiStatus (OutScopeToken Locus) :=
   match tokOpt with
-  | none => .error .invalidState
+  | none => .error .invalidArgument
   | some tok => outScopeSetOutLocus tok loc
 
 def outScopeCloseOpt {Locus : Type} (tokOpt : Option (OutScopeToken Locus)) :
     Except ApiStatus (OutScopeToken Locus) :=
   match tokOpt with
-  | none => .error .invalidState
+  | none => .error .invalidArgument
   | some tok => outScopeClose tok
 
 def locusSinkWrite {Locus : Type} (tok : LocusSinkToken Locus) (loc : Locus) :
@@ -728,7 +730,7 @@ def locusSinkWrite {Locus : Type} (tok : LocusSinkToken Locus) (loc : Locus) :
 
 /-! ### 2.2 Unified Callback Frame Minting & Permission Matrix -/
 
-/-- All ten Adapter callback entry points, distinguishing `OUT(concept)` (`conceptId = some _`)
+/-- All eleven Adapter callback entry points, distinguishing `OUT(concept)` (`conceptId = some _`)
     from read-only `OUT(NONE)` (`conceptId = none`). -/
 inductive AdapterCallbackFrame where
   | inChannelOpen
@@ -738,6 +740,7 @@ inductive AdapterCallbackFrame where
   | outChannelStream (conceptId : Option Nat)
   | inChannelClose
   | outChannelClose
+  | classifyLocus
   | mergeLoci
   | onDiagnostic
   | cancelResidual
@@ -790,28 +793,31 @@ inductive ScopedActionCmd (Locus : Type) where
 
 /-- Mint the stack-frame-scoped handle (if any) for an `AdapterCallbackFrame`.
     Read-only `OUT(NONE)` deliveries (`conceptId = none`) and read-only callbacks
-    (`inChannelClose`, `outChannelClose`, `diagnostic`, `cancelResidual`) receive `none`. -/
+    (`inChannelClose`, `outChannelClose`, `classifyLocus`, `diagnostic`, `cancelResidual`)
+    receive `none`. -/
 def mintFrameHandle {Locus : Type} (ctxId sid : Nat) :
     AdapterCallbackFrame → Option (ScopedHandle Locus)
   | .inChannelOpen              => some (.openScope { contextId := ctxId, active := true, kind := .inChannelOpen, scopeId := sid })
   | .outChannelOpen (some _)    => some (.openScope { contextId := ctxId, active := true, kind := .outChannelOpen, scopeId := sid })
   | .outChannelOpen none        => none
   | .inChannelStep              => some (.inScope { contextId := ctxId, active := true, scopeId := sid })
-  | .outChannelPulse (some _)  => some (.outScope { contextId := ctxId, active := true, kind := .outPulse, scopeId := sid })
-  | .outChannelStream (some _) => some (.outScope { contextId := ctxId, active := true, kind := .outStream, scopeId := sid })
-  | .outChannelPulse none      => none
-  | .outChannelStream none     => none
-  | .mergeLoci           => some (.locusSink { contextId := ctxId, active := true, scopeId := sid })
+  | .outChannelPulse (some _)   => some (.outScope { contextId := ctxId, active := true, kind := .outPulse, scopeId := sid })
+  | .outChannelStream (some _)  => some (.outScope { contextId := ctxId, active := true, kind := .outStream, scopeId := sid })
+  | .outChannelPulse none       => none
+  | .outChannelStream none      => none
+  | .mergeLoci                  => some (.locusSink { contextId := ctxId, active := true, scopeId := sid })
   | .inChannelClose             => none
   | .outChannelClose            => none
-  | .onDiagnostic        => none
-  | .cancelResidual      => none
+  | .classifyLocus              => none
+  | .onDiagnostic               => none
+  | .cancelResidual             => none
 
-/-- Apply any of the eleven scoped actions to an optional `ScopedHandle`. Returns `.error .invalidState`
-    when no handle was minted (`none`), when the handle does not match the action, or when the
-    handle is inactive. -/
+/-- Apply any of the eleven scoped actions to an optional `ScopedHandle`. Returns
+    `.error .invalidArgument` when no handle was supplied (`none`), and `.error .invalidState`
+    when the supplied handle is inactive or does not match the action's role. -/
 def applyScopedAction {Locus : Type} :
     Option (ScopedHandle Locus) → ScopedActionCmd Locus → Except ApiStatus (ScopedHandle Locus)
+  | none,                  _                     => .error .invalidArgument
   | some (.openScope tok), .openSetBandwidth bw  => (openScopeSetBandwidth tok bw).map .openScope
   | some (.openScope tok), .openSetOutLocus loc  => (openScopeSetOutLocus tok loc).map .openScope
   | some (.openScope tok), .openClose            => (openScopeClose tok).map .openScope
@@ -823,7 +829,7 @@ def applyScopedAction {Locus : Type} :
   | some (.outScope tok),  .outSetOutLocus loc   => (outScopeSetOutLocus tok loc).map .outScope
   | some (.outScope tok),  .outClose             => (outScopeClose tok).map .outScope
   | some (.locusSink tok), .locusWrite loc       => (locusSinkWrite tok loc).map .locusSink
-  | _,                     _                     => .error .invalidState
+  | some _,                _                     => .error .invalidState
 
 /-! ### 2.3 Context-Checked Scoped Operations (Cross-Context & Scope-Liveness Guards) -/
 
@@ -912,12 +918,14 @@ def ctxLocusSinkWrite {W Locus : Type} (ctx : MultiRunContext W Locus)
   else if tok.scopeId ∉ ctx.activeScopeIds then .error .invalidState
   else locusSinkWrite tok loc
 
-/-- Context-checked unified dispatch across all four scoped handles and eleven actions. -/
+/-- Context-checked unified dispatch across all four scoped handles and eleven actions:
+    absent token (`none`) returns `INVALID_ARGUMENT`; expired token returns `INVALID_STATE`;
+    live foreign-Context token returns `INVALID_ARGUMENT`. -/
 def ctxApplyScopedAction {W Locus : Type} (ctx : MultiRunContext W Locus)
     (hOpt : Option (ScopedHandle Locus)) (cmd : ScopedActionCmd Locus) :
     Except ApiStatus (ScopedHandle Locus) :=
   match hOpt with
-  | none => .error .invalidState
+  | none => .error .invalidArgument
   | some h =>
     if !h.isActive then .error .invalidState
     else if h.contextId ≠ ctx.contextId then .error .invalidArgument
@@ -925,14 +933,14 @@ def ctxApplyScopedAction {W Locus : Type} (ctx : MultiRunContext W Locus)
     else applyScopedAction (some h) cmd
 
 /-- The four scoped callback tokens (`OpenScope`, `InScope`, `OutScope`, and `LocusSink`) enforce
-the 11-action permission matrix in §5.3 across all 10 `Adapter` callbacks (see §3.3):
+the 11-action permission matrix in §5.3 across all 11 `Adapter` callbacks (see §3.3):
 
 1. **Role-scoped minting and rejection**: each active callback mints only its designated token and
    rejects actions outside its permitted subset with `INVALID_STATE`. Read-only `OUT(NONE)`
-   deliveries (which never invoke `outChannelOpen`) and read-only notifications (`inChannelClose`,
-   `outChannelClose`, `diagnostic`, `cancelResidual`) mint no writable token; invoking any scoped
-   action with an absent token returns `INVALID_ARGUMENT`, whereas an expired token returns
-   `INVALID_STATE`.
+   deliveries (which never invoke `outChannelOpen`) and read-only callbacks (`inChannelClose`,
+   `outChannelClose`, `classifyLocus`, `diagnostic`, `cancelResidual`) mint no writable token;
+   invoking any scoped action with an absent token returns `INVALID_ARGUMENT`, whereas an expired
+   token returns `INVALID_STATE`.
 2. **Match-gain domain guard**: `OutScope.AddMatch` accepts finite `gain >= 0` and rejects
    negative or non-finite gains with `INVALID_ARGUMENT`.
 3. **Pulse close semantics**: inside `outChannelPulse` for `OUT(concept)`, `OutScope.Close` is a
@@ -940,7 +948,7 @@ the 11-action permission matrix in §5.3 across all 10 `Adapter` callbacks (see 
    requests `BY_WORLD` closure and unseals held measure. -/
 @[ogmr_unit interfaceFirewall 20 iface_scoped_tokens "Scoped Callback Token Permissions"]
 theorem scoped_callback_firewall_exact {Locus : Type} :
-    -- (1) Inactive tokens (`active = false`) and absent optional tokens (`none`) reject all 11 actions
+    -- (1) Inactive tokens (`active = false`) return `INVALID_STATE`; absent optional tokens (`none`) return `INVALID_ARGUMENT`
     (∀ (ot : OpenScopeToken Locus) (it : InScopeToken Locus)
        (ut : OutScopeToken Locus) (lt : LocusSinkToken Locus)
        (bw : Bandwidth Rat) (loc : Locus) (amt cons g : Rat) (cmd : ScopedActionCmd Locus),
@@ -948,9 +956,9 @@ theorem scoped_callback_firewall_exact {Locus : Type} :
       openScopeSetBandwidth ot bw = .error .invalidState ∧
       openScopeSetOutLocus ot loc = .error .invalidState ∧
       openScopeClose ot = .error .invalidState ∧
-      openScopeSetBandwidthOpt (none : Option (OpenScopeToken Locus)) bw = .error .invalidState ∧
-      openScopeSetOutLocusOpt (none : Option (OpenScopeToken Locus)) loc = .error .invalidState ∧
-      openScopeCloseOpt (none : Option (OpenScopeToken Locus)) = .error .invalidState ∧
+      openScopeSetBandwidthOpt (none : Option (OpenScopeToken Locus)) bw = .error .invalidArgument ∧
+      openScopeSetOutLocusOpt (none : Option (OpenScopeToken Locus)) loc = .error .invalidArgument ∧
+      openScopeCloseOpt (none : Option (OpenScopeToken Locus)) = .error .invalidArgument ∧
       inScopeSupply it amt = .error .invalidState ∧
       inScopeSetOutLocus it loc = .error .invalidState ∧
       inScopeClose it = .error .invalidState ∧
@@ -958,28 +966,30 @@ theorem scoped_callback_firewall_exact {Locus : Type} :
       outScopeAddMatch ut loc g = .error .invalidState ∧
       outScopeSetOutLocus ut loc = .error .invalidState ∧
       outScopeClose ut = .error .invalidState ∧
-      outScopeConsumeOpt (none : Option (OutScopeToken Locus)) cons = .error .invalidState ∧
-      outScopeAddMatchOpt (none : Option (OutScopeToken Locus)) loc g = .error .invalidState ∧
-      outScopeSetOutLocusOpt (none : Option (OutScopeToken Locus)) loc = .error .invalidState ∧
-      outScopeCloseOpt (none : Option (OutScopeToken Locus)) = .error .invalidState ∧
+      outScopeConsumeOpt (none : Option (OutScopeToken Locus)) cons = .error .invalidArgument ∧
+      outScopeAddMatchOpt (none : Option (OutScopeToken Locus)) loc g = .error .invalidArgument ∧
+      outScopeSetOutLocusOpt (none : Option (OutScopeToken Locus)) loc = .error .invalidArgument ∧
+      outScopeCloseOpt (none : Option (OutScopeToken Locus)) = .error .invalidArgument ∧
       locusSinkWrite lt loc = .error .invalidState ∧
-      applyScopedAction (none : Option (ScopedHandle Locus)) cmd = .error .invalidState) ∧
-    -- (2) Read-only `OUT(NONE)` (`conceptId = none`) and read-only callbacks mint `none` and reject all 11 actions
+      applyScopedAction (none : Option (ScopedHandle Locus)) cmd = .error .invalidArgument) ∧
+    -- (2) Read-only `OUT(NONE)` (`conceptId = none`) and read-only callbacks mint `none` and reject all 11 actions with `INVALID_ARGUMENT`
     (∀ (ctxId sid : Nat) (cmd : ScopedActionCmd Locus),
       mintFrameHandle (Locus := Locus) ctxId sid (.outChannelOpen none) = none ∧
       mintFrameHandle (Locus := Locus) ctxId sid (.outChannelPulse none) = none ∧
       mintFrameHandle (Locus := Locus) ctxId sid (.outChannelStream none) = none ∧
       mintFrameHandle (Locus := Locus) ctxId sid .inChannelClose = none ∧
       mintFrameHandle (Locus := Locus) ctxId sid .outChannelClose = none ∧
+      mintFrameHandle (Locus := Locus) ctxId sid .classifyLocus = none ∧
       mintFrameHandle (Locus := Locus) ctxId sid .onDiagnostic = none ∧
       mintFrameHandle (Locus := Locus) ctxId sid .cancelResidual = none ∧
-      applyScopedAction (mintFrameHandle (Locus := Locus) ctxId sid (.outChannelOpen none)) cmd = .error .invalidState ∧
-      applyScopedAction (mintFrameHandle (Locus := Locus) ctxId sid (.outChannelPulse none)) cmd = .error .invalidState ∧
-      applyScopedAction (mintFrameHandle (Locus := Locus) ctxId sid (.outChannelStream none)) cmd = .error .invalidState ∧
-      applyScopedAction (mintFrameHandle (Locus := Locus) ctxId sid .inChannelClose) cmd = .error .invalidState ∧
-      applyScopedAction (mintFrameHandle (Locus := Locus) ctxId sid .outChannelClose) cmd = .error .invalidState ∧
-      applyScopedAction (mintFrameHandle (Locus := Locus) ctxId sid .onDiagnostic) cmd = .error .invalidState ∧
-      applyScopedAction (mintFrameHandle (Locus := Locus) ctxId sid .cancelResidual) cmd = .error .invalidState) ∧
+      applyScopedAction (mintFrameHandle (Locus := Locus) ctxId sid (.outChannelOpen none)) cmd = .error .invalidArgument ∧
+      applyScopedAction (mintFrameHandle (Locus := Locus) ctxId sid (.outChannelPulse none)) cmd = .error .invalidArgument ∧
+      applyScopedAction (mintFrameHandle (Locus := Locus) ctxId sid (.outChannelStream none)) cmd = .error .invalidArgument ∧
+      applyScopedAction (mintFrameHandle (Locus := Locus) ctxId sid .inChannelClose) cmd = .error .invalidArgument ∧
+      applyScopedAction (mintFrameHandle (Locus := Locus) ctxId sid .outChannelClose) cmd = .error .invalidArgument ∧
+      applyScopedAction (mintFrameHandle (Locus := Locus) ctxId sid .classifyLocus) cmd = .error .invalidArgument ∧
+      applyScopedAction (mintFrameHandle (Locus := Locus) ctxId sid .onDiagnostic) cmd = .error .invalidArgument ∧
+      applyScopedAction (mintFrameHandle (Locus := Locus) ctxId sid .cancelResidual) cmd = .error .invalidArgument) ∧
     -- (3) Active `OpenScope` (`inChannelOpen` / `outChannelOpen (some c)`): permits 3 open actions, rejects all 8 others
     (∀ (ot : OpenScopeToken Locus) (ctxId sid c : Nat)
        (bw : Bandwidth Rat) (loc : Locus) (amt cons g : Rat),
@@ -1581,7 +1591,8 @@ theorem execCallbackProg_preserves_inv_and_monotone {W Locus : Type}
            rfl, rfl, hBody.2.2.2.2.1, hBody.2.2.2.2.2.1, hBody.2.2.2.2.2.2⟩
 
 /-- Dynamic callback-scoped execution wrapper modeling Core's per-Execution reentrancy call stack
-    for read-only callbacks (`inChannelClose`, `outChannelClose`, `diagnostic`, `cancelResidual`): pushes `activeRunId` onto
+    for read-only callbacks (`inChannelClose`, `outChannelClose`, `classifyLocus`, `diagnostic`,
+    `cancelResidual`): pushes `activeRunId` onto
     `activeCallbackRuns`, executes an arbitrarily nested structured `CallbackProg`, and restores
     `activeCallbackRuns` and `activeScopeIds` on exit while preserving every inner `nextScopeId`
     advancement. -/
@@ -1989,16 +2000,16 @@ theorem api_outChannelPulse_close_noop {W Locus : Type}
 
 /-- Explicit summary proving read-only `OUT(NONE)` (`conceptId = none`) never mints a writable
     `OpenScopeToken` or `OutScopeToken` (`none`) and rejects all scoped actions with
-    `INVALID_STATE`. -/
+    `INVALID_ARGUMENT` (absent token). -/
 theorem api_outNone_has_no_writable_token {W Locus : Type}
     (ctx : MultiRunContext W Locus) (runId : Nat) :
     (∀ (ctxId sid : Nat) (cmd : ScopedActionCmd Locus),
       mintFrameHandle (Locus := Locus) ctxId sid (.outChannelOpen none) = none ∧
       mintFrameHandle (Locus := Locus) ctxId sid (.outChannelPulse none) = none ∧
       mintFrameHandle (Locus := Locus) ctxId sid (.outChannelStream none) = none ∧
-      ctxApplyScopedAction ctx (mintFrameHandle (Locus := Locus) ctxId sid (.outChannelOpen none)) cmd = .error .invalidState ∧
-      ctxApplyScopedAction ctx (mintFrameHandle (Locus := Locus) ctxId sid (.outChannelPulse none)) cmd = .error .invalidState ∧
-      ctxApplyScopedAction ctx (mintFrameHandle (Locus := Locus) ctxId sid (.outChannelStream none)) cmd = .error .invalidState) ∧
+      ctxApplyScopedAction ctx (mintFrameHandle (Locus := Locus) ctxId sid (.outChannelOpen none)) cmd = .error .invalidArgument ∧
+      ctxApplyScopedAction ctx (mintFrameHandle (Locus := Locus) ctxId sid (.outChannelPulse none)) cmd = .error .invalidArgument ∧
+      ctxApplyScopedAction ctx (mintFrameHandle (Locus := Locus) ctxId sid (.outChannelStream none)) cmd = .error .invalidArgument) ∧
     (∀ onEnter body,
       let resO := dispatchOpenOutFrame ctx runId none onEnter body
       resO.2.1.bandwidth = .infinite ∧ resO.2.1.newOutLocus = none ∧
@@ -2199,9 +2210,10 @@ theorem api_guardedDispatch_reentrancy_and_scope_lifetime {W Locus : Type} [Deci
         resOO.2.1.bandwidth = .infinite ∧ resOO.2.1.newOutLocus = none ∧
         resOO.2.1.shouldClose = false ∧ resOO.2.2 = none) ∧
       (∀ tok : OpenScopeToken Locus, resOO.2.2 = some tok → tok.active = false) ∧
-      (∀ bw : Bandwidth Rat, openScopeSetBandwidthOpt resOO.2.2 bw = .error .invalidState) ∧
-      openScopeCloseOpt resOO.2.2 = .error .invalidState ∧
-      (∀ loc : Locus, openScopeSetOutLocusOpt resOO.2.2 loc = .error .invalidState) ∧
+      (let expectedErr := if conceptId.isNone then ApiStatus.invalidArgument else ApiStatus.invalidState
+       (∀ bw : Bandwidth Rat, openScopeSetBandwidthOpt resOO.2.2 bw = .error expectedErr) ∧
+       openScopeCloseOpt resOO.2.2 = .error expectedErr ∧
+       (∀ loc : Locus, openScopeSetOutLocusOpt resOO.2.2 loc = .error expectedErr)) ∧
       (∀ sid : Nat, ctx.nextScopeId ≤ sid → sid < resOO.1.nextScopeId →
         AllRetiredScopeOpsRejected resOO.1 sid ∧
         AllRetiredScopeOpsRejected ctxG sid ∧
@@ -2251,10 +2263,11 @@ theorem api_guardedDispatch_reentrancy_and_scope_lifetime {W Locus : Type} [Deci
         resOS.2.1.matchList = [] ∧ resOS.2.1.shouldClose = false ∧ resOS.2.2 = none) ∧
       (outKind = .outPulse → resOS.2.1.shouldClose = false) ∧
       (∀ tok : OutScopeToken Locus, resOS.2.2 = some tok → tok.active = false) ∧
-      (∀ cons : Rat, outScopeConsumeOpt resOS.2.2 cons = .error .invalidState) ∧
-      outScopeCloseOpt resOS.2.2 = .error .invalidState ∧
-      (∀ loc : Locus, outScopeSetOutLocusOpt resOS.2.2 loc = .error .invalidState ∧
-        ∀ g : Rat, outScopeAddMatchOpt resOS.2.2 loc g = .error .invalidState) ∧
+      (let expectedErr := if conceptId.isNone then ApiStatus.invalidArgument else ApiStatus.invalidState
+       (∀ cons : Rat, outScopeConsumeOpt resOS.2.2 cons = .error expectedErr) ∧
+       outScopeCloseOpt resOS.2.2 = .error expectedErr ∧
+       (∀ loc : Locus, outScopeSetOutLocusOpt resOS.2.2 loc = .error expectedErr ∧
+         ∀ g : Rat, outScopeAddMatchOpt resOS.2.2 loc g = .error expectedErr)) ∧
       (∀ sid : Nat, ctx.nextScopeId ≤ sid → sid < resOS.1.nextScopeId →
         AllRetiredScopeOpsRejected resOS.1 sid ∧
         AllRetiredScopeOpsRejected ctxG sid ∧
@@ -2325,17 +2338,15 @@ theorem api_guardedDispatch_reentrancy_and_scope_lifetime {W Locus : Type} [Deci
            some { tokOut with active := false }))
       body gBody w2 p2 f2
     refine ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1, h.2.2.2.2.2.1, h.2.2.2.2.2.2.1,
-            ?_, ?_, ?_, ?_, ?_, h.2.2.2.2.2.2.2⟩
+            ?_, ?_, ?_, h.2.2.2.2.2.2.2⟩
     · intro hNone; subst hNone
       simp [dispatchOpenOutFrame, dispatchFrameCore]
     · intro tok hEq
       cases conceptId <;> simp [dispatchOpenOutFrame, dispatchFrameCore] at hEq
       subst hEq; rfl
-    · intro bw
-      cases conceptId <;> simp [dispatchOpenOutFrame, dispatchFrameCore, openScopeSetBandwidthOpt, openScopeSetBandwidth]
-    · cases conceptId <;> simp [dispatchOpenOutFrame, dispatchFrameCore, openScopeCloseOpt, openScopeClose]
-    · intro loc
-      cases conceptId <;> simp [dispatchOpenOutFrame, dispatchFrameCore, openScopeSetOutLocusOpt, openScopeSetOutLocus]
+    · refine ⟨fun bw => by cases conceptId <;> simp [dispatchOpenOutFrame, dispatchFrameCore, openScopeSetBandwidthOpt, openScopeSetBandwidth],
+              by cases conceptId <;> simp [dispatchOpenOutFrame, dispatchFrameCore, openScopeCloseOpt, openScopeClose],
+              fun loc => by cases conceptId <;> simp [dispatchOpenOutFrame, dispatchFrameCore, openScopeSetOutLocusOpt, openScopeSetOutLocus]⟩
   · intro onEnter body gBody w2 p2 f2
     have h := dispatchFrameCore_scope_lifetime (Rep := InStepReply Locus) ctx hinv runA runB true
       { contextId := ctx.contextId, active := true, scopeId := ctx.nextScopeId }
@@ -2369,7 +2380,7 @@ theorem api_guardedDispatch_reentrancy_and_scope_lifetime {W Locus : Type} [Deci
            some { tokOut with active := false }))
       body gBody w2 p2 f2
     refine ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1, h.2.2.2.2.2.1, h.2.2.2.2.2.2.1,
-            ?_, ?_, ?_, ?_, ?_, ?_, h.2.2.2.2.2.2.2⟩
+            ?_, ?_, ?_, ?_, h.2.2.2.2.2.2.2⟩
     · intro hNone; subst hNone
       simp [dispatchOutStepFrame, dispatchFrameCore]
     · intro hPulse; subst hPulse
@@ -2377,12 +2388,10 @@ theorem api_guardedDispatch_reentrancy_and_scope_lifetime {W Locus : Type} [Deci
     · intro tok hEq
       cases conceptId <;> simp [dispatchOutStepFrame, dispatchFrameCore] at hEq
       subst hEq; rfl
-    · intro cons
-      cases conceptId <;> simp [dispatchOutStepFrame, dispatchFrameCore, outScopeConsumeOpt, outScopeConsume]
-    · cases conceptId <;> simp [dispatchOutStepFrame, dispatchFrameCore, outScopeCloseOpt, outScopeClose]
-    · intro loc
-      refine ⟨by cases conceptId <;> simp [dispatchOutStepFrame, dispatchFrameCore, outScopeSetOutLocusOpt, outScopeSetOutLocus],
-              fun g => by cases conceptId <;> simp [dispatchOutStepFrame, dispatchFrameCore, outScopeAddMatchOpt, outScopeAddMatch]⟩
+    · refine ⟨fun cons => by cases conceptId <;> simp [dispatchOutStepFrame, dispatchFrameCore, outScopeConsumeOpt, outScopeConsume],
+              by cases conceptId <;> simp [dispatchOutStepFrame, dispatchFrameCore, outScopeCloseOpt, outScopeClose],
+              fun loc => ⟨by cases conceptId <;> simp [dispatchOutStepFrame, dispatchFrameCore, outScopeSetOutLocusOpt, outScopeSetOutLocus],
+                          fun g => by cases conceptId <;> simp [dispatchOutStepFrame, dispatchFrameCore, outScopeAddMatchOpt, outScopeAddMatch]⟩⟩
   · intro onEnter body gBody w2 p2 f2
     have h := dispatchFrameCore_scope_lifetime ctx hinv runA runB true
       { contextId := ctx.contextId, active := true, scopeId := ctx.nextScopeId }

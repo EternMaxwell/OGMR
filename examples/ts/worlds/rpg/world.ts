@@ -13,6 +13,8 @@
  * - Strictly honest absorption accounting (zero fake absorption on overkill, full HP,
  *   saturated cells, or unsupported measures).
  */
+import type { SpatialLocusData } from '../../kits/locus.ts';
+import { pointInSpatialLocus } from '../../kits/physical-shapes.ts';
 import { clamp } from '../../kits/util.ts';
 
 export const TILE = 1; // metres per tile
@@ -75,9 +77,16 @@ export interface SpatialBarrier {
   element: string;
   entityId?: number;
   sourceId?: number;
+  sourceTag?: string;
+  runId?: number;
   team?: RpgTeam;
   x2?: number;
   y2?: number;
+  offsetX?: number;
+  offsetY?: number;
+  offsetX2?: number;
+  offsetY2?: number;
+  locus?: SpatialLocusData;
 }
 
 export interface RpgField {
@@ -86,10 +95,13 @@ export interface RpgField {
   x: number;
   y: number;
   radius: number;
+  innerRadius?: number;
   strength: number;
+  entityId?: number;
   sourceId?: number;
   team?: RpgTeam;
   teamFilter?: RpgTeam;
+  locus?: SpatialLocusData;
 }
 
 export interface ReactionCallout {
@@ -143,8 +155,15 @@ export interface RpgMeasureOpts {
   dirX?: number;
   dirY?: number;
   sourceEntityId?: number;
+  sourceTeam?: RpgTeam;
   falloff?: number;
   ignoreEntityId?: number;
+  locus?: SpatialLocusData;
+}
+
+export interface RpgCatalyzeOpts {
+  ignoreEntityId?: number;
+  locus?: SpatialLocusData;
 }
 
 export type StatField =
@@ -335,6 +354,126 @@ function pointToSegmentDist(
   if (lenSq < 1e-12) return Math.hypot(px - x1, py - y1);
   const t = clamp(((px - x1) * dx + (py - y1) * dy) / lenSq, 0, 1);
   return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+}
+
+function isFriendlyRpgTeam(srcTeam: RpgTeam | undefined, targetTeam: RpgTeam): boolean {
+  if (srcTeam === undefined) return true;
+  return srcTeam === 'enemy' ? targetTeam === 'enemy' : targetTeam === 'player' || targetTeam === 'ally';
+}
+
+function cloneLocus(loc: SpatialLocusData): SpatialLocusData {
+  return {
+    ...loc,
+    pos: [loc.pos[0], loc.pos[1], loc.pos[2]],
+    forward: [loc.forward[0], loc.forward[1], loc.forward[2]],
+    normal: [loc.normal[0], loc.normal[1], loc.normal[2]],
+    ...(loc.shape ? { shape: { ...loc.shape } } : {}),
+    ...(loc.pairPos ? { pairPos: [loc.pairPos[0], loc.pairPos[1], loc.pairPos[2]] } : {}),
+  };
+}
+
+function isNonDiskShape(loc: SpatialLocusData | undefined): boolean {
+  const s = loc?.shape;
+  if (!s || s.kind === 'point') return false;
+  if (s.kind === 'polygon') {
+    const sides = Math.floor(s.sides);
+    return sides >= 3 && sides < 16;
+  }
+  return true;
+}
+
+function pointInConeSector(
+  bar: SpatialBarrier,
+  x: number,
+  y: number,
+  radiusPad = 0,
+  angleTol = 0.08,
+): boolean {
+  const shape = bar.locus?.shape;
+  if (!bar.locus || shape?.kind !== 'cone') return false;
+  const dx = x - bar.x;
+  const dy = y - bar.y;
+  const d = Math.hypot(dx, dy);
+  if (d > shape.range / TILE + radiusPad + 1e-6) return false;
+  if (d <= 0.15) return false;
+  const fx = bar.locus.forward[0];
+  const fy = bar.locus.forward[1];
+  const fl = Math.hypot(fx, fy) || 1;
+  const cosTheta = clamp((dx * (fx / fl) + dy * (fy / fl)) / d, -1, 1);
+  const halfAngle = clamp(shape.angle * 0.5, 0, Math.PI);
+  return Math.acos(cosTheta) <= halfAngle + angleTol;
+}
+
+function pointInBarrierShape(bar: SpatialBarrier, x: number, y: number, pad = 0): boolean {
+  if (bar.x2 !== undefined && bar.y2 !== undefined) {
+    return pointToSegmentDist(x, y, bar.x, bar.y, bar.x2, bar.y2) <= Math.max(0.18, bar.radius) + pad;
+  }
+  if (bar.locus?.shape?.kind === 'cone') {
+    return pointInConeSector(bar, x, y, pad, pad > 0 ? 0.12 : 0.02);
+  }
+  if (isNonDiskShape(bar.locus) && bar.locus) {
+    return pointInSpatialLocus([x * TILE, y * TILE, 0], bar.locus, 2, pad * TILE).inside;
+  }
+  return Math.hypot(x - bar.x, y - bar.y) <= bar.radius + pad;
+}
+
+function barrierDist(bar: SpatialBarrier, x: number, y: number): number {
+  if (bar.x2 !== undefined && bar.y2 !== undefined) {
+    return pointToSegmentDist(x, y, bar.x, bar.y, bar.x2, bar.y2);
+  }
+  return Math.hypot(bar.x - x, bar.y - y);
+}
+
+function segmentsIntersect2D(
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  cx: number,
+  cy: number,
+  dx: number,
+  dy: number,
+): boolean {
+  const cross = (ux: number, uy: number, vx: number, vy: number, wx: number, wy: number) =>
+    (vx - ux) * (wy - uy) - (vy - uy) * (wx - ux);
+  const onSeg = (ux: number, uy: number, vx: number, vy: number, px: number, py: number) =>
+    px >= Math.min(ux, vx) - 1e-9 &&
+    px <= Math.max(ux, vx) + 1e-9 &&
+    py >= Math.min(uy, vy) - 1e-9 &&
+    py <= Math.max(uy, vy) + 1e-9;
+
+  const d1 = cross(cx, cy, dx, dy, ax, ay);
+  const d2 = cross(cx, cy, dx, dy, bx, by);
+  const d3 = cross(ax, ay, bx, by, cx, cy);
+  const d4 = cross(ax, ay, bx, by, dx, dy);
+
+  if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) {
+    return true;
+  }
+  if (Math.abs(d1) <= 1e-9 && onSeg(cx, cy, dx, dy, ax, ay)) return true;
+  if (Math.abs(d2) <= 1e-9 && onSeg(cx, cy, dx, dy, bx, by)) return true;
+  if (Math.abs(d3) <= 1e-9 && onSeg(ax, ay, bx, by, cx, cy)) return true;
+  if (Math.abs(d4) <= 1e-9 && onSeg(ax, ay, bx, by, dx, dy)) return true;
+  return false;
+}
+
+function segmentToSegmentDist(
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  cx: number,
+  cy: number,
+  dx: number,
+  dy: number,
+): number {
+  if (segmentsIntersect2D(ax, ay, bx, by, cx, cy, dx, dy)) return 0;
+  return Math.min(
+    pointToSegmentDist(ax, ay, cx, cy, dx, dy),
+    pointToSegmentDist(bx, by, cx, cy, dx, dy),
+    pointToSegmentDist(cx, cy, ax, ay, bx, by),
+    pointToSegmentDist(dx, dy, ax, ay, bx, by),
+  );
 }
 
 export class RpgWorld {
@@ -736,17 +875,99 @@ export class RpgWorld {
   /* Fields, Barriers & Tethers Registry                                     */
   /* ----------------------------------------------------------------------- */
 
+  private syncEntityBarrier(bar: SpatialBarrier, owner: RpgEntity): void {
+    if (
+      bar.x2 !== undefined &&
+      bar.y2 !== undefined &&
+      bar.offsetX !== undefined &&
+      bar.offsetY !== undefined &&
+      bar.offsetX2 !== undefined &&
+      bar.offsetY2 !== undefined
+    ) {
+      bar.x = owner.x + bar.offsetX;
+      bar.y = owner.y + bar.offsetY;
+      bar.x2 = owner.x + bar.offsetX2;
+      bar.y2 = owner.y + bar.offsetY2;
+      if (bar.locus) {
+        const cx = 0.5 * (bar.x + bar.x2);
+        const cy = 0.5 * (bar.y + bar.y2);
+        bar.locus = {
+          ...bar.locus,
+          pos: [cx * TILE, cy * TILE, bar.locus.pos[2]],
+        };
+      }
+      return;
+    }
+    bar.x = owner.x;
+    bar.y = owner.y;
+    if (bar.locus) {
+      bar.locus = {
+        ...bar.locus,
+        pos: [owner.x * TILE, owner.y * TILE, bar.locus.pos[2]],
+      };
+    }
+  }
+
+  private syncEntityField(f: RpgField, owner: RpgEntity): void {
+    f.x = owner.x;
+    f.y = owner.y;
+    if (f.locus) {
+      f.locus = {
+        ...f.locus,
+        pos: [owner.x * TILE, owner.y * TILE, f.locus.pos[2]],
+      };
+    }
+  }
+
+  private fieldContainsEntity(
+    f: RpgField,
+    e: RpgEntity,
+  ): { inside: boolean; dist: number; falloff: number } {
+    const dx = e.x - f.x;
+    const dy = e.y - f.y;
+    const d = Math.hypot(dx, dy);
+    if (isNonDiskShape(f.locus) && f.locus) {
+      const c = pointInSpatialLocus([e.x * TILE, e.y * TILE, 0], f.locus, 2, e.radius * TILE);
+      return {
+        inside: c.inside,
+        dist: c.dist / TILE,
+        falloff: clamp(c.falloff, 0.25, 1),
+      };
+    }
+    const innerR = f.innerRadius ?? 0;
+    const inside = d <= f.radius + e.radius && !(innerR > 1e-6 && d < innerR);
+    return {
+      inside,
+      dist: d,
+      falloff: clamp(1 - d / (f.radius + e.radius + 0.5), 0.25, 1),
+    };
+  }
+
   setField(id: number, spec: Omit<RpgField, 'id'>): void {
+    const owner = spec.entityId !== undefined ? this.getEntity(spec.entityId) : undefined;
+    const x = owner && owner.hp > 0 ? owner.x : spec.x;
+    const y = owner && owner.hp > 0 ? owner.y : spec.y;
+    const radius = Math.max(0.2, spec.radius);
+    const innerRadius = Math.max(0, Math.min(spec.innerRadius ?? 0, radius));
+    const locus = spec.locus
+      ? {
+          ...cloneLocus(spec.locus),
+          pos: [x * TILE, y * TILE, spec.locus.pos[2]] as [number, number, number],
+        }
+      : undefined;
     this.fields.set(id, {
       id,
       kind: spec.kind,
-      x: spec.x,
-      y: spec.y,
-      radius: Math.max(0.2, spec.radius),
+      x,
+      y,
+      radius,
+      ...(innerRadius > 0 ? { innerRadius } : {}),
       strength: Number.isFinite(spec.strength) ? spec.strength : 1,
+      ...(spec.entityId !== undefined ? { entityId: spec.entityId } : {}),
       ...(spec.sourceId !== undefined ? { sourceId: spec.sourceId } : {}),
       ...(spec.team !== undefined ? { team: spec.team } : {}),
       ...(spec.teamFilter !== undefined ? { teamFilter: spec.teamFilter } : {}),
+      ...(locus ? { locus } : {}),
     });
   }
 
@@ -766,12 +987,24 @@ export class RpgWorld {
     const maxHp = Math.max(hp, spec.maxHp ?? hp);
     const channelId = spec.channelId ?? id;
     const element = spec.element ?? 'arcane';
+    const isWall = spec.x2 !== undefined && spec.y2 !== undefined;
     let x = spec.x;
     let y = spec.y;
+    let offsetX = spec.offsetX;
+    let offsetY = spec.offsetY;
+    let offsetX2 = spec.offsetX2;
+    let offsetY2 = spec.offsetY2;
     const entity = spec.entityId !== undefined ? this.getEntity(spec.entityId) : undefined;
     if (entity && entity.hp > 0) {
-      x = entity.x;
-      y = entity.y;
+      if (isWall) {
+        offsetX = offsetX ?? x - entity.x;
+        offsetY = offsetY ?? y - entity.y;
+        offsetX2 = offsetX2 ?? spec.x2! - entity.x;
+        offsetY2 = offsetY2 ?? spec.y2! - entity.y;
+      } else {
+        x = entity.x;
+        y = entity.y;
+      }
       entity.barriers.set(id, {
         channelId,
         hp,
@@ -780,6 +1013,16 @@ export class RpgWorld {
         radius: Math.max(entity.radius + 0.25, spec.radius),
       });
     }
+    const locus = spec.locus
+      ? {
+          ...cloneLocus(spec.locus),
+          pos: [
+            (isWall ? 0.5 * (x + spec.x2!) : x) * TILE,
+            (isWall ? 0.5 * (y + spec.y2!) : y) * TILE,
+            spec.locus.pos[2],
+          ] as [number, number, number],
+        }
+      : undefined;
     this.barriers.set(id, {
       id,
       channelId,
@@ -791,6 +1034,8 @@ export class RpgWorld {
       element,
       ...(spec.entityId !== undefined ? { entityId: spec.entityId } : {}),
       ...(spec.sourceId !== undefined ? { sourceId: spec.sourceId } : {}),
+      ...(spec.sourceTag !== undefined ? { sourceTag: spec.sourceTag } : {}),
+      ...(spec.runId !== undefined ? { runId: spec.runId } : {}),
       ...(spec.team !== undefined
         ? { team: spec.team }
         : entity
@@ -798,6 +1043,11 @@ export class RpgWorld {
           : {}),
       ...(spec.x2 !== undefined ? { x2: spec.x2 } : {}),
       ...(spec.y2 !== undefined ? { y2: spec.y2 } : {}),
+      ...(offsetX !== undefined ? { offsetX } : {}),
+      ...(offsetY !== undefined ? { offsetY } : {}),
+      ...(offsetX2 !== undefined ? { offsetX2 } : {}),
+      ...(offsetY2 !== undefined ? { offsetY2 } : {}),
+      ...(locus ? { locus } : {}),
     });
   }
 
@@ -840,7 +1090,9 @@ export class RpgWorld {
     if (!exists) return;
     this.brokenBarriers.push(bar.channelId);
     this.barriersBrokenCount++;
-    this.recordReaction('barrier_break', bar.x, bar.y, bar.maxHp);
+    const bx = bar.x2 !== undefined ? 0.5 * (bar.x + bar.x2) : bar.x;
+    const by = bar.y2 !== undefined ? 0.5 * (bar.y + bar.y2) : bar.y;
+    this.recordReaction('barrier_break', bx, by, bar.maxHp);
 
     // Elemental backlash on barrier shatter
     const elem = normalizeMeasure(bar.element);
@@ -849,23 +1101,23 @@ export class RpgWorld {
       const owner = bar.entityId !== undefined ? this.getEntity(bar.entityId) : undefined;
       for (const other of this.alive()) {
         if (owner && other.team === owner.team) continue;
-        const d = Math.hypot(other.x - bar.x, other.y - bar.y);
+        const d = Math.hypot(other.x - bx, other.y - by);
         if (d > blastR + other.radius) continue;
         const fall = clamp(1 - d / (blastR + 0.5), 0.25, 1);
         const burst = Math.max(12, bar.maxHp * 0.35) * fall;
         if (elem === 'heat') {
           other.burning = clamp(other.burning + burst * 0.9, 0, 100);
-          this.applyDamageToEntity(other, burst * 0.55, { skipBarriers: false, sourceX: bar.x, sourceY: bar.y });
+          this.applyDamageToEntity(other, burst * 0.55, { skipBarriers: false, sourceX: bx, sourceY: by });
         } else if (elem === 'electric') {
           other.charged = clamp(other.charged + burst * 1.0, 0, 100);
           const wetBonus = other.wet > 10 || other.bleeding > 10 ? 1.8 : 1.0;
-          this.applyDamageToEntity(other, burst * 0.65 * wetBonus, { sourceX: bar.x, sourceY: bar.y });
+          this.applyDamageToEntity(other, burst * 0.65 * wetBonus, { sourceX: bx, sourceY: by });
         } else if (elem === 'frost') {
           other.frozen = clamp(other.frozen + burst * 1.2, 0, 100);
-          this.applyDamageToEntity(other, burst * 0.35, { sourceX: bar.x, sourceY: bar.y });
+          this.applyDamageToEntity(other, burst * 0.35, { sourceX: bx, sourceY: by });
         }
       }
-      this.recordReaction(`barrier_backlash_${elem}`, bar.x, bar.y, bar.maxHp);
+      this.recordReaction(`barrier_backlash_${elem}`, bx, by, bar.maxHp);
     }
   }
 
@@ -946,25 +1198,89 @@ export class RpgWorld {
     let absorbed = 0;
 
     if (!opts.skipBarriers) {
-      // 1. Entity-attached barriers absorb first
+      // 1. Entity-attached barriers absorb first (respecting cone sector & wall directionality!)
       for (const [bid] of [...e.barriers.entries()]) {
         if (remaining <= 1e-9) break;
+        const bar = this.barriers.get(bid);
+        if (bar && opts.sourceX !== undefined && opts.sourceY !== undefined) {
+          if (bar.locus?.shape?.kind === 'cone') {
+            const dx = opts.sourceX - e.x;
+            const dy = opts.sourceY - e.y;
+            const d = Math.hypot(dx, dy);
+            if (d > 0.05) {
+              const fx = bar.locus.forward[0];
+              const fy = bar.locus.forward[1];
+              const fl = Math.hypot(fx, fy) || 1;
+              const cosTheta = clamp((dx * (fx / fl) + dy * (fy / fl)) / d, -1, 1);
+              const halfAngle = clamp(bar.locus.shape.angle * 0.5, 0, Math.PI);
+              if (Math.acos(cosTheta) > halfAngle + 0.12) {
+                continue;
+              }
+            }
+          } else if (bar.x2 !== undefined && bar.y2 !== undefined) {
+            const wallR = Math.max(0.2, bar.radius);
+            const segDist = segmentToSegmentDist(
+              opts.sourceX,
+              opts.sourceY,
+              e.x,
+              e.y,
+              bar.x,
+              bar.y,
+              bar.x2,
+              bar.y2,
+            );
+            if (segDist > wallR + 0.25) {
+              continue;
+            }
+          }
+        }
         const res = this.damageBarrier(bid, remaining);
         absorbed += res.absorbed;
         remaining -= res.absorbed;
       }
 
-      // 2. Spatial dome barriers protecting this entity from outside attacks
+      // 2. Spatial dome & wall barriers protecting this entity from outside attacks
       if (remaining > 1e-9) {
         for (const bar of [...this.barriers.values()]) {
           if (remaining <= 1e-9) break;
-          if (bar.entityId !== undefined || bar.x2 !== undefined) continue;
-          const inside = Math.hypot(e.x - bar.x, e.y - bar.y) <= bar.radius;
+          if (bar.entityId !== undefined) continue;
+          if (bar.x2 !== undefined && bar.y2 !== undefined) {
+            const wallR = Math.max(0.2, bar.radius);
+            const friendlyProtected =
+              bar.team === undefined ||
+              bar.team === e.team ||
+              (bar.team === 'player' && e.team === 'ally') ||
+              (bar.team === 'ally' && e.team === 'player');
+            let shields = false;
+            if (opts.sourceX !== undefined && opts.sourceY !== undefined) {
+              const segDist = segmentToSegmentDist(
+                opts.sourceX,
+                opts.sourceY,
+                e.x,
+                e.y,
+                bar.x,
+                bar.y,
+                bar.x2,
+                bar.y2,
+              );
+              shields = segDist <= 1e-6 || (friendlyProtected && segDist <= wallR);
+            } else {
+              shields =
+                friendlyProtected &&
+                pointToSegmentDist(e.x, e.y, bar.x, bar.y, bar.x2, bar.y2) <= wallR + e.radius + 1.0;
+            }
+            if (!shields) continue;
+            const res = this.damageBarrier(bar.id, remaining);
+            absorbed += res.absorbed;
+            remaining -= res.absorbed;
+            continue;
+          }
+          const inside = pointInBarrierShape(bar, e.x, e.y, 0);
           if (!inside) continue;
           const sourceOutside =
             opts.sourceX === undefined ||
             opts.sourceY === undefined ||
-            Math.hypot(opts.sourceX - bar.x, opts.sourceY - bar.y) > bar.radius;
+            !pointInBarrierShape(bar, opts.sourceX, opts.sourceY, 0);
           if (!sourceOutside) continue;
           const res = this.damageBarrier(bar.id, remaining);
           absorbed += res.absorbed;
@@ -1026,7 +1342,37 @@ export class RpgWorld {
     this.recordReaction('lava_water_stone', cx, cy, 80);
   }
 
-  private igniteOilBurst(cx: number, cy: number, boost: number): number {
+  private allowReactionEntity(e: RpgEntity, opts?: RpgCatalyzeOpts): boolean {
+    if (opts?.ignoreEntityId !== undefined && e.id === opts.ignoreEntityId) return false;
+    if (opts?.locus?.shape?.kind === 'cone') {
+      const loc = opts.locus;
+      const dx = e.x * TILE - loc.pos[0];
+      const dy = e.y * TILE - loc.pos[1];
+      const fl = Math.hypot(loc.forward[0], loc.forward[1]) || 1;
+      const proj = (dx * loc.forward[0] + dy * loc.forward[1]) / fl;
+      if (proj <= 0.2) return false;
+      if (!pointInSpatialLocus([e.x * TILE, e.y * TILE, 0], loc, 2, e.radius * TILE).inside) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private allowReactionTile(tx: number, ty: number, opts?: RpgCatalyzeOpts): boolean {
+    if (opts?.locus?.shape?.kind === 'cone') {
+      const loc = opts.locus;
+      const px = (tx + 0.5) * TILE;
+      const py = (ty + 0.5) * TILE;
+      const dx = px - loc.pos[0];
+      const dy = py - loc.pos[1];
+      const fl = Math.hypot(loc.forward[0], loc.forward[1]) || 1;
+      if ((dx * loc.forward[0] + dy * loc.forward[1]) / fl <= 0.35) return false;
+      return pointInSpatialLocus([px, py, 0], loc, 2, TILE * 0.4).inside;
+    }
+    return true;
+  }
+
+  private igniteOilBurst(cx: number, cy: number, boost: number, opts?: RpgCatalyzeOpts): number {
     if (this.reactionDepth > 4) return 0;
     this.reactionDepth++;
     let count = 1;
@@ -1042,6 +1388,7 @@ export class RpgWorld {
       for (let ty = y0; ty <= y1; ty++) {
         for (let tx = x0; tx <= x1; tx++) {
           if (Math.hypot(tx + 0.5 - cx, ty + 0.5 - cy) > blastR) continue;
+          if (!this.allowReactionTile(tx, ty, opts)) continue;
           const k = tileKey(tx, ty);
           const surf = this.surfaces.get(k);
           if (surf?.kind === 'oil') {
@@ -1049,7 +1396,7 @@ export class RpgWorld {
             count++;
           } else if (surf?.kind === 'gunpowder') {
             this.surfaces.delete(k);
-            count += this.detonateGunpowder(tx + 0.5, ty + 0.5, boost);
+            count += this.detonateGunpowder(tx + 0.5, ty + 0.5, boost, opts);
           }
           const wall = this.walls.get(k);
           if (wall && wall.mat === 'wood') {
@@ -1069,6 +1416,7 @@ export class RpgWorld {
       }
 
       for (const e of this.alive()) {
+        if (!this.allowReactionEntity(e, opts)) continue;
         const d = Math.hypot(e.x - cx, e.y - cy);
         if (d > blastR + e.radius) continue;
         const fall = clamp(1 - d / (blastR + 0.6), 0.25, 1);
@@ -1079,7 +1427,7 @@ export class RpgWorld {
         this.applyDamageToEntity(e, 26 * fall * boost * oilBonus, { sourceX: cx, sourceY: cy });
         if (e.gunpowdered > 15) {
           e.gunpowdered = 0;
-          count += this.detonateGunpowder(e.x, e.y, boost);
+          count += this.detonateGunpowder(e.x, e.y, boost, opts);
         }
       }
     } finally {
@@ -1088,7 +1436,7 @@ export class RpgWorld {
     return count;
   }
 
-  private detonateGunpowder(cx: number, cy: number, boost: number): number {
+  private detonateGunpowder(cx: number, cy: number, boost: number, opts?: RpgCatalyzeOpts): number {
     if (this.reactionDepth > 4) return 0;
     this.reactionDepth++;
     let count = 1;
@@ -1104,6 +1452,7 @@ export class RpgWorld {
         for (let tx = x0; tx <= x1; tx++) {
           const d = Math.hypot(tx + 0.5 - cx, ty + 0.5 - cy);
           if (d > blastR) continue;
+          if (!this.allowReactionTile(tx, ty, opts)) continue;
           const k = tileKey(tx, ty);
           const wall = this.walls.get(k);
           if (wall && wall.hp > 0) {
@@ -1114,18 +1463,24 @@ export class RpgWorld {
           const surf = this.surfaces.get(k);
           if (surf?.kind === 'gunpowder') {
             this.surfaces.delete(k);
-            count += this.detonateGunpowder(tx + 0.5, ty + 0.5, boost * 0.9);
+            count += this.detonateGunpowder(tx + 0.5, ty + 0.5, boost * 0.9, opts);
           } else if (surf?.kind === 'oil') {
             this.surfaces.set(k, { kind: 'fire', amount: 85, ttl: SURFACE_DEFAULT_TTL.fire });
-            count += this.igniteOilBurst(tx + 0.5, ty + 0.5, boost * 0.8);
+            count += this.igniteOilBurst(tx + 0.5, ty + 0.5, boost * 0.8, opts);
           }
         }
       }
 
-      // Damage spatial barriers in blast
+      // Damage spatial barriers in blast (including caster-bound rim hits when owner is outside blast)
       for (const bar of [...this.barriers.values()]) {
-        if (bar.entityId !== undefined) continue;
-        const d = Math.hypot(bar.x - cx, bar.y - cy);
+        if (bar.entityId !== undefined) {
+          if (opts?.ignoreEntityId !== undefined && bar.entityId === opts.ignoreEntityId) continue;
+          const owner = this.getEntity(bar.entityId);
+          if (owner && Math.hypot(owner.x - cx, owner.y - cy) <= blastR + owner.radius) {
+            continue; // applyDamageToEntity below handles entity barriers directly
+          }
+        }
+        const d = barrierDist(bar, cx, cy);
         if (d <= blastR + bar.radius) {
           this.damageBarrier(bar.id, 45 * boost * clamp(1 - d / (blastR + bar.radius + 0.5), 0.2, 1));
         }
@@ -1133,6 +1488,7 @@ export class RpgWorld {
 
       // Blast entities
       for (const e of this.alive()) {
+        if (!this.allowReactionEntity(e, opts)) continue;
         const dx = e.x - cx;
         const dy = e.y - cy;
         const d = Math.hypot(dx, dy);
@@ -1161,6 +1517,7 @@ export class RpgWorld {
     shockAmount: number,
     boost: number,
     alreadyHit: Set<number>,
+    opts?: RpgCatalyzeOpts,
   ): number {
     if (this.reactionDepth > 3 || shockAmount < 4) return 0;
     this.reactionDepth++;
@@ -1176,6 +1533,7 @@ export class RpgWorld {
       let shockedAny = false;
       for (const e of this.alive()) {
         if (alreadyHit.has(e.id)) continue;
+        if (!this.allowReactionEntity(e, opts)) continue;
         const d = Math.hypot(e.x - cx, e.y - cy);
         if (d > chainR + e.radius) continue;
         const esurf = this.getSurface(e.x, e.y);
@@ -1193,7 +1551,7 @@ export class RpgWorld {
         e.charged = clamp(e.charged + shockAmount * 0.65, 0, 100);
         if (e.gunpowdered > 10) {
           e.gunpowdered = 0;
-          reactions += this.detonateGunpowder(e.x, e.y, boost);
+          reactions += this.detonateGunpowder(e.x, e.y, boost, opts);
         }
       }
       if (shockedAny) {
@@ -1224,6 +1582,7 @@ export class RpgWorld {
     boost: number,
     budget: number,
     catalystMeasure?: string,
+    opts?: RpgCatalyzeOpts,
   ): { absorbed: number; reactions: number; hitPos?: [number, number] } {
     const b = clamp(boost, 0.25, 3.0);
     const scanR = Math.max(0.5, radius);
@@ -1246,7 +1605,7 @@ export class RpgWorld {
     for (let ty = y0; ty <= y1; ty++) {
       for (let tx = x0; tx <= x1; tx++) {
         const d = Math.hypot(tx + 0.5 - x, ty + 0.5 - y);
-        if (d <= scanR) tiles.push({ tx, ty, d });
+        if (d <= scanR && this.allowReactionTile(tx, ty, opts)) tiles.push({ tx, ty, d });
       }
     }
     tiles.sort((a, bTile) => a.d - bTile.d);
@@ -1261,7 +1620,7 @@ export class RpgWorld {
 
       if (surf.kind === 'gunpowder') {
         this.surfaces.delete(k);
-        const n = this.detonateGunpowder(cx, cy, b);
+        const n = this.detonateGunpowder(cx, cy, b, opts);
         if (n > 0) {
           reactions += n;
           absorbed += Math.min(budget - absorbed, n * 22);
@@ -1269,7 +1628,7 @@ export class RpgWorld {
         }
       } else if (surf.kind === 'oil') {
         this.surfaces.set(k, { kind: 'fire', amount: 90, ttl: SURFACE_DEFAULT_TTL.fire });
-        const n = this.igniteOilBurst(cx, cy, b);
+        const n = this.igniteOilBurst(cx, cy, b, opts);
         if (n > 0) {
           reactions += n;
           absorbed += Math.min(budget - absorbed, n * 20);
@@ -1314,7 +1673,7 @@ export class RpgWorld {
         }
         if (!reacted && m === 'electric') {
           const shockPower = Number.isFinite(budget) ? Math.max(22, Math.min(45, budget - absorbed)) : 32;
-          const n = this.conductElectricChain(cx, cy, shockPower, b, shocked);
+          const n = this.conductElectricChain(cx, cy, shockPower, b, shocked, opts);
           if (n > 0) {
             reactions += n;
             absorbed += Math.min(budget - absorbed, n * 18);
@@ -1333,6 +1692,7 @@ export class RpgWorld {
         const wallUsed = this.damageWallsInRadius(cx, cy, 1.8, Math.min(45 * b, Math.max(16, budget - absorbed)), 1.35);
         let splashUsed = 0;
         for (const e of this.alive()) {
+          if (!this.allowReactionEntity(e, opts)) continue;
           if (Math.hypot(e.x - cx, e.y - cy) <= 1.8 + e.radius) {
             e.corroded = clamp(e.corroded + 22 * b, 0, 100);
             e.armor = Math.max(0, e.armor - 4 * b);
@@ -1351,6 +1711,7 @@ export class RpgWorld {
         this.surfaces.delete(k);
         let hitDmg = 0;
         for (const e of this.alive()) {
+          if (!this.allowReactionEntity(e, opts)) continue;
           if (Math.hypot(e.x - cx, e.y - cy) <= 2.2 + e.radius) {
             hitDmg += this.applyDamageToEntity(e, 20 * b, { ignoreArmor: true, sourceX: cx, sourceY: cy });
           }
@@ -1364,7 +1725,7 @@ export class RpgWorld {
 
     // 2. Scan ALL alive entities within radius for coating & elemental combo reactions
     const entitiesInRange = this.alive()
-      .filter((e) => Math.hypot(e.x - x, e.y - y) <= scanR + e.radius)
+      .filter((e) => this.allowReactionEntity(e, opts) && Math.hypot(e.x - x, e.y - y) <= scanR + e.radius)
       .sort((a, bEnt) => Math.hypot(a.x - x, a.y - y) - Math.hypot(bEnt.x - x, bEnt.y - y));
 
     for (const e of entitiesInRange) {
@@ -1373,7 +1734,7 @@ export class RpgWorld {
 
       if (e.gunpowdered > 8) {
         e.gunpowdered = 0;
-        const n = this.detonateGunpowder(e.x, e.y, b);
+        const n = this.detonateGunpowder(e.x, e.y, b, opts);
         if (n > 0) {
           reactions += n;
           absorbed += Math.min(budget - absorbed, n * 22);
@@ -1387,7 +1748,7 @@ export class RpgWorld {
         e.oiled > 8 &&
         (e.burning > 5 || m === 'heat' || m === 'lava' || m === 'fire' || m === undefined)
       ) {
-        const n = this.igniteOilBurst(e.x, e.y, b);
+        const n = this.igniteOilBurst(e.x, e.y, b, opts);
         if (n > 0) {
           reactions += n;
           absorbed += Math.min(budget - absorbed, n * 20);
@@ -1422,6 +1783,7 @@ export class RpgWorld {
           Math.max(22, e.charged * 0.8),
           b,
           shocked,
+          opts,
         );
         if (chainN > 0) {
           reactions += chainN;
@@ -1495,6 +1857,11 @@ export class RpgWorld {
     return f;
   }
 
+  casterHasteFactor(): number {
+    const c = this.caster;
+    return c && c.hp > 0 ? this.speedFactor(c) : 1;
+  }
+
   step(dt: number): void {
     if (!(dt > 0) || !Number.isFinite(dt)) return;
     const h = Math.min(dt, 0.1);
@@ -1515,15 +1882,22 @@ export class RpgWorld {
       this.reactionLog.length = write;
     }
 
-    // 2. Sync entity-attached spatial barriers
+    // 2. Sync entity-attached spatial barriers and fields
     for (const bar of [...this.barriers.values()]) {
       if (bar.entityId !== undefined) {
         const owner = this.getEntity(bar.entityId);
         if (!owner || owner.hp <= 0) {
           this.shatterBarrier(bar);
         } else {
-          bar.x = owner.x;
-          bar.y = owner.y;
+          this.syncEntityBarrier(bar, owner);
+        }
+      }
+    }
+    for (const f of this.fields.values()) {
+      if (f.entityId !== undefined) {
+        const owner = this.getEntity(f.entityId);
+        if (owner && owner.hp > 0) {
+          this.syncEntityField(f, owner);
         }
       }
     }
@@ -1537,6 +1911,9 @@ export class RpgWorld {
       e.anchored = 0;
       e.levitating = false;
       e.vulnerability = 1 + e.corroded * 0.012;
+      for (const hk of [...e.haste.keys()]) {
+        if (hk < 0) e.haste.delete(hk);
+      }
       fieldSpeedMult.set(e.id, 1);
       fieldDampExtra.set(e.id, 0);
     }
@@ -1545,14 +1922,16 @@ export class RpgWorld {
     for (const f of this.fields.values()) {
       for (const e of alive) {
         if (f.teamFilter && e.team !== f.teamFilter) continue;
+        const cont = this.fieldContainsEntity(f, e);
+        if (!cont.inside) continue;
         const dx = e.x - f.x;
         const dy = e.y - f.y;
-        const d = Math.hypot(dx, dy);
-        if (d > f.radius + e.radius) continue;
-        const fall = clamp(1 - d / (f.radius + e.radius + 0.5), 0.25, 1);
+        const d = cont.dist;
+        const fall = cont.falloff;
         const s = f.strength;
         switch (f.kind) {
           case 'attract': {
+            if (f.sourceId !== undefined && e.id === f.sourceId) break;
             if (d > 0.15) {
               const accel = 9.5 * Math.max(0.1, s) * fall;
               e.vx -= (dx / d) * accel * h;
@@ -1561,7 +1940,7 @@ export class RpgWorld {
             break;
           }
           case 'repel': {
-            if (f.sourceId !== undefined && e.id === f.sourceId && d < 0.5) {
+            if (f.sourceId !== undefined && e.id === f.sourceId) {
               break;
             }
             if (d <= 1e-4 && f.sourceId === undefined && e.team === 'player') {
@@ -1575,6 +1954,7 @@ export class RpgWorld {
             break;
           }
           case 'vortex': {
+            if (f.sourceId !== undefined && e.id === f.sourceId) break;
             const nx = d > 1e-5 ? dx / d : 1;
             const ny = d > 1e-5 ? dy / d : 0;
             // Tangential swirl + mild inward pull
@@ -1592,9 +1972,6 @@ export class RpgWorld {
             break;
           }
           case 'accelerate': {
-            if (f.sourceId !== undefined && e.id === f.sourceId && d < 0.5) {
-              break;
-            }
             const srcTeam =
               f.team ?? (f.sourceId !== undefined ? this.getEntity(f.sourceId)?.team : undefined);
             const friendlyCast = srcTeam === 'player' || srcTeam === 'ally';
@@ -1603,24 +1980,39 @@ export class RpgWorld {
               break;
             }
             const boost = 1 + clamp(s * 0.55, 0.1, 2.5);
-            fieldSpeedMult.set(e.id, (fieldSpeedMult.get(e.id) ?? 1) * boost);
+            e.haste.set(-f.id, boost);
+            const spd = Math.hypot(e.vx, e.vy);
+            if (spd > 0.15) {
+              const nextSpd = Math.min(24, spd * (1 + clamp(s * 0.7, 0.15, 2.2) * h));
+              const ratio = nextSpd / spd;
+              e.vx *= ratio;
+              e.vy *= ratio;
+            }
             break;
           }
           case 'damp': {
+            if (f.sourceId !== undefined && e.id === f.sourceId) break;
             const slow = 1 / (1 + Math.max(0.1, s) * 0.85);
             fieldSpeedMult.set(e.id, (fieldSpeedMult.get(e.id) ?? 1) * slow);
             fieldDampExtra.set(e.id, (fieldDampExtra.get(e.id) ?? 0) + Math.max(0.1, s) * 6);
             break;
           }
           case 'weaken': {
+            if (f.sourceId !== undefined && e.id === f.sourceId) break;
             e.vulnerability += Math.max(0.1, s) * 0.55 * fall;
             break;
           }
           case 'anchor': {
+            if (f.sourceId !== undefined && e.id === f.sourceId) break;
             e.anchored = clamp(e.anchored + Math.max(0.5, s) * fall, 0, 1);
             break;
           }
           case 'cloak': {
+            const srcTeam =
+              f.team ?? (f.sourceId !== undefined ? this.getEntity(f.sourceId)?.team : undefined);
+            if (srcTeam !== undefined && !isFriendlyRpgTeam(srcTeam, e.team)) {
+              break;
+            }
             e.cloaked = clamp(e.cloaked + Math.max(0.6, s) * fall, 0, 1);
             break;
           }
@@ -1927,6 +2319,24 @@ export class RpgWorld {
       }
     }
 
+    // Re-sync entity-attached barriers and fields after motion so live positions match exactly
+    for (const bar of this.barriers.values()) {
+      if (bar.entityId !== undefined) {
+        const owner = this.getEntity(bar.entityId);
+        if (owner && owner.hp > 0) {
+          this.syncEntityBarrier(bar, owner);
+        }
+      }
+    }
+    for (const f of this.fields.values()) {
+      if (f.entityId !== undefined) {
+        const owner = this.getEntity(f.entityId);
+        if (owner && owner.hp > 0) {
+          this.syncEntityField(f, owner);
+        }
+      }
+    }
+
     this.t += h;
   }
 
@@ -1942,25 +2352,54 @@ export class RpgWorld {
       this.applyMeasureAt(target.x, target.y, attacker.imbued.reagent, attacker.imbued.strength, {
         radius: 0.65,
         sourceEntityId: attacker.id,
+        sourceTeam: attacker.team,
       });
     }
   }
 
   private isBlockedForEntity(e: RpgEntity, nx: number, ny: number): boolean {
     if (this.isWall(nx, ny)) return true;
-    // Spatial wall barriers or dome barriers block hostile entry from outside
-    for (const bar of this.barriers.values()) {
-      if (bar.entityId !== undefined) continue;
+    // Spatial wall barriers and dome/shaped barriers (including caster-bound domes!) block hostile entry
+    for (const bar of [...this.barriers.values()]) {
+      if (bar.entityId !== undefined && bar.entityId === e.id) continue;
+      const barTeam =
+        bar.team ??
+        (bar.entityId !== undefined ? this.getEntity(bar.entityId)?.team : undefined) ??
+        (bar.sourceId !== undefined ? this.getEntity(bar.sourceId)?.team : undefined);
+      if (barTeam !== undefined && isFriendlyRpgTeam(barTeam, e.team)) continue;
+
       if (bar.x2 !== undefined && bar.y2 !== undefined) {
+        const wallR = Math.max(0.2, bar.radius);
         const dNow = pointToSegmentDist(e.x, e.y, bar.x, bar.y, bar.x2, bar.y2);
         const dNext = pointToSegmentDist(nx, ny, bar.x, bar.y, bar.x2, bar.y2);
-        if (dNext < e.radius + 0.2 && dNext < dNow) return true;
-      } else if (e.team === 'enemy') {
+        if (dNext < e.radius + wallR && dNext < dNow) {
+          this.damageBarrier(bar.id, Math.max(2, e.meleeDamage * 0.2));
+          return true;
+        }
+      } else if (bar.locus?.shape?.kind === 'cone') {
+        const inNow = pointInConeSector(bar, e.x, e.y, 0, 0.05);
+        const inNext = pointInConeSector(bar, nx, ny, e.radius * 0.5, 0.08);
         const dNow = Math.hypot(e.x - bar.x, e.y - bar.y);
         const dNext = Math.hypot(nx - bar.x, ny - bar.y);
-        if (dNow >= bar.radius && dNext < bar.radius + e.radius * 0.5) {
-          // Enemy banging against a dome damages the dome honestly!
-          this.damageBarrier(bar.id, e.meleeDamage * 0.2);
+        if (!inNow && inNext && dNext < dNow) {
+          this.damageBarrier(bar.id, Math.max(2, e.meleeDamage * 0.2));
+          return true;
+        }
+      } else if (isNonDiskShape(bar.locus)) {
+        const dNow = Math.hypot(e.x - bar.x, e.y - bar.y);
+        const dNext = Math.hypot(nx - bar.x, ny - bar.y);
+        const inNow = pointInBarrierShape(bar, e.x, e.y, -0.08);
+        const inNext = pointInBarrierShape(bar, nx, ny, e.radius * 0.5);
+        if (!inNow && inNext && dNext < dNow) {
+          this.damageBarrier(bar.id, Math.max(2, e.meleeDamage * 0.2));
+          return true;
+        }
+      } else {
+        const dNow = Math.hypot(e.x - bar.x, e.y - bar.y);
+        const dNext = Math.hypot(nx - bar.x, ny - bar.y);
+        if (dNow >= bar.radius - 0.1 && dNext < bar.radius + e.radius * 0.5 && dNext < dNow) {
+          // Hostile melee banging against a standalone or caster-bound dome damages the dome honestly!
+          this.damageBarrier(bar.id, Math.max(2, e.meleeDamage * 0.2));
           return true;
         }
       }
@@ -1977,7 +2416,7 @@ export class RpgWorld {
       else if (s.kind === 'acid') s.amount -= 3.5 * dt;
       else s.amount -= 0.8 * dt;
 
-      if (s.ttl <= 0 || s.amount <= 0.5) {
+      if (s.ttl <= 0 || s.amount <= 0.02) {
         this.surfaces.delete(k);
         continue;
       }
@@ -2068,33 +2507,51 @@ export class RpgWorld {
       return ws.map((w) => (budget * w) / sum);
     };
 
+    const srcTeam: RpgTeam | undefined =
+      opts.sourceTeam ??
+      (opts.sourceEntityId !== undefined ? this.getEntity(opts.sourceEntityId)?.team : undefined);
+    const rxOpts: RpgCatalyzeOpts | undefined =
+      opts.ignoreEntityId !== undefined || opts.locus !== undefined
+        ? {
+            ...(opts.ignoreEntityId !== undefined ? { ignoreEntityId: opts.ignoreEntityId } : {}),
+            ...(opts.locus !== undefined ? { locus: opts.locus } : {}),
+          }
+        : undefined;
+
     // 1. Direct Damage
     if (m === 'damage') {
-      let absorbed = 0;
-      const shares = distributeTo(candidates, amount);
-      candidates.forEach(({ e }, idx) => {
-        const s = shares[idx]!;
-        const used = this.applyDamageToEntity(e, s, { sourceX: x, sourceY: y });
-        if (used > 0) {
-          absorbed += used;
-          hitEntities.push(e.id);
-        }
-      });
+      let absorbed = this.interceptBarriersAt(x, y, radius, amount, opts, 1.0);
+      const remAfterBar = Math.max(0, amount - absorbed);
+      if (remAfterBar > 0 && candidates.length > 0) {
+        const shares = distributeTo(candidates, remAfterBar);
+        candidates.forEach(({ e }, idx) => {
+          const s = shares[idx]!;
+          const used = this.applyDamageToEntity(e, s, { sourceX: x, sourceY: y });
+          if (used > 0) {
+            absorbed += used;
+            hitEntities.push(e.id);
+          }
+        });
+      }
       const rem = Math.max(0, amount - absorbed);
       if (rem > 0) {
         absorbed += this.damageWallsInRadius(x, y, radius, rem, 1.0);
       }
       const rem2 = Math.max(0, amount - absorbed);
       if (rem2 > 0) {
-        absorbed += this.damageSpatialBarriersInRadius(x, y, radius, rem2);
+        absorbed += this.damageSpatialBarriersInRadius(x, y, radius, rem2, opts);
       }
       return { absorbed: Math.min(amount, absorbed), hitEntities, reactions };
     }
 
-    // 2. Cohesion (honest healing + wall repair + barrier reinforcement)
+    // 2. Cohesion (strictly friendly team healing + wall repair)
     if (m === 'cohesion') {
       let absorbed = 0;
-      const injured = candidates.filter(({ e }) => e.hp < e.maxHp || e.armor < e.maxArmor);
+      const injured = candidates.filter(({ e }) => {
+        if (!(e.hp < e.maxHp || e.armor < e.maxArmor)) return false;
+        if (srcTeam !== undefined && !isFriendlyRpgTeam(srcTeam, e.team)) return false;
+        return true;
+      });
       const shares = distributeTo(injured, amount);
       injured.forEach(({ e }, idx) => {
         const s = shares[idx]!;
@@ -2137,7 +2594,7 @@ export class RpgWorld {
       for (const bar of this.barriers.values()) {
         if (absorbed >= amount) break;
         if (bar.hp >= bar.maxHp) continue;
-        if (Math.hypot(bar.x - x, bar.y - y) <= radius + bar.radius) {
+        if (barrierDist(bar, x, y) <= radius + bar.radius) {
           const room = bar.maxHp - bar.hp;
           const addHp = Math.min(room, amount - absorbed);
           bar.hp += addHp;
@@ -2163,24 +2620,27 @@ export class RpgWorld {
       return { absorbed: Math.min(amount, absorbed), hitEntities, reactions };
     }
 
-    // 4. Kinetic (real velocity impulse + blunt wall impact)
+    // 4. Kinetic (barriers intercept first + real velocity impulse + blunt wall impact)
     if (m === 'kinetic') {
-      let absorbed = 0;
-      const shares = distributeTo(candidates, amount);
-      candidates.forEach(({ e }, idx) => {
-        const s = shares[idx]!;
-        const dx = opts.dirX !== undefined ? opts.dirX : e.x - x;
-        const dy = opts.dirY !== undefined ? opts.dirY : e.y - y;
-        const d = Math.hypot(dx, dy);
-        const nx = d > 1e-5 ? dx / d : 1;
-        const ny = d > 1e-5 ? dy / d : 0;
-        const dv = Math.sqrt((2 * s * 14) / Math.max(10, e.mass)) * (1 - e.anchored * 0.85);
-        e.vx += nx * dv;
-        e.vy += ny * dv;
-        const blunt = this.applyDamageToEntity(e, s * 0.2, { sourceX: x, sourceY: y });
-        absorbed += Math.max(s * (1 - e.anchored * 0.5), blunt);
-        hitEntities.push(e.id);
-      });
+      let absorbed = this.interceptBarriersAt(x, y, radius, amount, opts, 0.85);
+      const remAfterBar = Math.max(0, amount - absorbed);
+      if (remAfterBar > 0 && candidates.length > 0) {
+        const shares = distributeTo(candidates, remAfterBar);
+        candidates.forEach(({ e }, idx) => {
+          const s = shares[idx]!;
+          const dx = opts.dirX !== undefined ? opts.dirX : e.x - x;
+          const dy = opts.dirY !== undefined ? opts.dirY : e.y - y;
+          const d = Math.hypot(dx, dy);
+          const nx = d > 1e-5 ? dx / d : 1;
+          const ny = d > 1e-5 ? dy / d : 0;
+          const dv = Math.sqrt((2 * s * 14) / Math.max(10, e.mass)) * (1 - e.anchored * 0.85);
+          e.vx += nx * dv;
+          e.vy += ny * dv;
+          const blunt = this.applyDamageToEntity(e, s * 0.2, { sourceX: x, sourceY: y });
+          absorbed += Math.max(s * (1 - e.anchored * 0.5), blunt);
+          hitEntities.push(e.id);
+        });
+      }
       const rem = Math.max(0, amount - absorbed);
       if (rem > 0) {
         absorbed += this.damageWallsInRadius(x, y, radius, rem, 0.55);
@@ -2188,31 +2648,34 @@ export class RpgWorld {
       return { absorbed: Math.min(amount, absorbed), hitEntities, reactions };
     }
 
-    // 5. Heat
+    // 5. Heat (barriers intercept first + thermal burn + surface ignition)
     if (m === 'heat') {
-      let absorbed = 0;
-      const shares = distributeTo(candidates, amount * 0.75);
-      candidates.forEach(({ e }, idx) => {
-        const s = shares[idx]!;
-        const prevBurn = e.burning;
-        const prevFrost = e.frozen;
-        e.frozen = Math.max(0, e.frozen - s * 0.6);
-        e.burning = clamp(e.burning + s * 0.65, 0, 100);
-        const dmgUsed = this.applyDamageToEntity(e, s * 0.45, { sourceX: x, sourceY: y });
-        const statusUsed = (e.burning - prevBurn) + (prevFrost - e.frozen) * 0.5;
-        const used = Math.min(s, Math.max(dmgUsed, statusUsed));
-        if (used > 0) {
-          absorbed += used;
-          hitEntities.push(e.id);
-        }
-        if (e.oiled > 10) {
-          reactions += this.igniteOilBurst(e.x, e.y, 1.0);
-        }
-        if (e.gunpowdered > 10) {
-          e.gunpowdered = 0;
-          reactions += this.detonateGunpowder(e.x, e.y, 1.0);
-        }
-      });
+      let absorbed = this.interceptBarriersAt(x, y, radius, amount, opts, 0.9);
+      const remAfterBar = Math.max(0, amount - absorbed);
+      if (remAfterBar > 0 && candidates.length > 0) {
+        const shares = distributeTo(candidates, remAfterBar * 0.75);
+        candidates.forEach(({ e }, idx) => {
+          const s = shares[idx]!;
+          const prevBurn = e.burning;
+          const prevFrost = e.frozen;
+          e.frozen = Math.max(0, e.frozen - s * 0.6);
+          e.burning = clamp(e.burning + s * 0.65, 0, 100);
+          const dmgUsed = this.applyDamageToEntity(e, s * 0.45, { sourceX: x, sourceY: y });
+          const statusUsed = (e.burning - prevBurn) + (prevFrost - e.frozen) * 0.5;
+          const used = Math.min(s, Math.max(dmgUsed, statusUsed));
+          if (used > 0) {
+            absorbed += used;
+            hitEntities.push(e.id);
+          }
+          if (e.oiled > 10) {
+            reactions += this.igniteOilBurst(e.x, e.y, 1.0, rxOpts);
+          }
+          if (e.gunpowdered > 10) {
+            e.gunpowdered = 0;
+            reactions += this.detonateGunpowder(e.x, e.y, 1.0, rxOpts);
+          }
+        });
+      }
 
       // Surface & wall heat interactions (closest tiles first)
       const rem = Math.max(0, amount - absorbed);
@@ -2225,13 +2688,13 @@ export class RpgWorld {
         for (let ty = y0; ty <= y1; ty++) {
           for (let tx = x0; tx <= x1; tx++) {
             const d = Math.hypot(tx + 0.5 - x, ty + 0.5 - y);
-            if (d <= radius) tiles.push({ tx, ty, d });
+            if (d <= radius && this.allowReactionTile(tx, ty, rxOpts)) tiles.push({ tx, ty, d });
           }
         }
         tiles.sort((a, b) => a.d - b.d);
         let budget = rem;
         for (const { tx, ty } of tiles) {
-          if (budget <= 0.5) break;
+          if (budget <= 1e-4 || (absorbed > 0 && budget <= 0.25)) break;
           const k = tileKey(tx, ty);
           const wall = this.walls.get(k);
           if (wall && (wall.mat === 'ice' || wall.mat === 'wood')) {
@@ -2253,13 +2716,13 @@ export class RpgWorld {
           const surf = this.surfaces.get(k);
           if (surf?.kind === 'oil') {
             this.surfaces.set(k, { kind: 'fire', amount: 90, ttl: SURFACE_DEFAULT_TTL.fire });
-            reactions += this.igniteOilBurst(tx + 0.5, ty + 0.5, 1.0);
+            reactions += this.igniteOilBurst(tx + 0.5, ty + 0.5, 1.0, rxOpts);
             const cost = Math.min(budget, 20);
             budget -= cost;
             absorbed += cost;
           } else if (surf?.kind === 'gunpowder') {
             this.surfaces.delete(k);
-            reactions += this.detonateGunpowder(tx + 0.5, ty + 0.5, 1.0);
+            reactions += this.detonateGunpowder(tx + 0.5, ty + 0.5, 1.0, rxOpts);
             const cost = Math.min(budget, 20);
             budget -= cost;
             absorbed += cost;
@@ -2285,30 +2748,33 @@ export class RpgWorld {
       return { absorbed: Math.min(amount, absorbed), hitEntities, reactions };
     }
 
-    // 6. Frost
+    // 6. Frost (barriers intercept first + deep freeze)
     if (m === 'frost') {
-      let absorbed = 0;
-      const shares = distributeTo(candidates, amount * 0.8);
-      candidates.forEach(({ e }, idx) => {
-        const s = shares[idx]!;
-        const prevF = e.frozen;
-        const prevB = e.burning;
-        const wetBonus = e.wet > 10 ? 1.85 : 1.0;
-        e.burning = Math.max(0, e.burning - s * 0.7);
-        e.frozen = clamp(e.frozen + s * 0.75 * wetBonus, 0, 100);
-        const dmgUsed = this.applyDamageToEntity(e, s * 0.25, { sourceX: x, sourceY: y });
-        const used = Math.min(s, Math.max(dmgUsed, (e.frozen - prevF) + (prevB - e.burning) * 0.5));
-        if (used > 0) {
-          absorbed += used;
-          hitEntities.push(e.id);
-        }
-        if (e.wet > 10) {
-          e.wet = Math.max(0, e.wet - 35);
-          this.setSurface(e.x, e.y, 'ice', 75);
-          this.recordReaction('deep_freeze', e.x, e.y, s);
-          reactions++;
-        }
-      });
+      let absorbed = this.interceptBarriersAt(x, y, radius, amount, opts, 0.85);
+      const remAfterBar = Math.max(0, amount - absorbed);
+      if (remAfterBar > 0 && candidates.length > 0) {
+        const shares = distributeTo(candidates, remAfterBar * 0.8);
+        candidates.forEach(({ e }, idx) => {
+          const s = shares[idx]!;
+          const prevF = e.frozen;
+          const prevB = e.burning;
+          const wetBonus = e.wet > 10 ? 1.85 : 1.0;
+          e.burning = Math.max(0, e.burning - s * 0.7);
+          e.frozen = clamp(e.frozen + s * 0.75 * wetBonus, 0, 100);
+          const dmgUsed = this.applyDamageToEntity(e, s * 0.25, { sourceX: x, sourceY: y });
+          const used = Math.min(s, Math.max(dmgUsed, (e.frozen - prevF) + (prevB - e.burning) * 0.5));
+          if (used > 0) {
+            absorbed += used;
+            hitEntities.push(e.id);
+          }
+          if (e.wet > 10) {
+            e.wet = Math.max(0, e.wet - 35);
+            this.setSurface(e.x, e.y, 'ice', 75);
+            this.recordReaction('deep_freeze', e.x, e.y, s);
+            reactions++;
+          }
+        });
+      }
 
       const rem = Math.max(0, amount - absorbed);
       if (rem > 0) {
@@ -2326,7 +2792,7 @@ export class RpgWorld {
         tiles.sort((a, b) => a.d - b.d);
         let budget = rem;
         for (const { tx, ty } of tiles) {
-          if (budget <= 0.5) break;
+          if (budget <= 1e-4 || (absorbed > 0 && budget <= 0.25)) break;
           const k = tileKey(tx, ty);
           const surf = this.surfaces.get(k);
           if (surf?.kind === 'water') {
@@ -2354,64 +2820,70 @@ export class RpgWorld {
       return { absorbed: Math.min(amount, absorbed), hitEntities, reactions };
     }
 
-    // 7. Electric (2x vs wet/bloody + chain conduction + gunpowder spark)
+    // 7. Electric (barriers intercept first + 2x vs wet/bloody + chain conduction + gunpowder spark)
     if (m === 'electric') {
-      let absorbed = 0;
+      let absorbed = this.interceptBarriersAt(x, y, radius, amount, opts, 1.0);
+      const remAfterBar = Math.max(0, amount - absorbed);
       const shocked = new Set<number>();
-      const shares = distributeTo(candidates, amount);
-      candidates.forEach(({ e }, idx) => {
-        const s = shares[idx]!;
-        const surf = this.getSurface(e.x, e.y);
-        const wetMult =
-          e.wet > 8 || surf?.kind === 'water'
-            ? 2.0
-            : e.bleeding > 8 || surf?.kind === 'blood'
-              ? 1.5
-              : 1.0;
-        const dmgUsed = this.applyDamageToEntity(e, s * 0.75 * wetMult, { sourceX: x, sourceY: y }) / (0.75 * wetMult);
-        const prevC = e.charged;
-        e.charged = clamp(e.charged + s * 0.85, 0, 100);
-        const used = Math.min(s, Math.max(dmgUsed, e.charged - prevC));
-        if (used > 0) {
-          absorbed += used;
-          hitEntities.push(e.id);
-          shocked.add(e.id);
-        }
-        if (e.gunpowdered > 10) {
-          e.gunpowdered = 0;
-          reactions += this.detonateGunpowder(e.x, e.y, 1.0);
-        }
-      });
+      if (remAfterBar > 0 && candidates.length > 0) {
+        const shares = distributeTo(candidates, remAfterBar);
+        candidates.forEach(({ e }, idx) => {
+          const s = shares[idx]!;
+          const surf = this.getSurface(e.x, e.y);
+          const wetMult =
+            e.wet > 8 || surf?.kind === 'water'
+              ? 2.0
+              : e.bleeding > 8 || surf?.kind === 'blood'
+                ? 1.5
+                : 1.0;
+          const dmgUsed = this.applyDamageToEntity(e, s * 0.75 * wetMult, { sourceX: x, sourceY: y }) / (0.75 * wetMult);
+          const prevC = e.charged;
+          e.charged = clamp(e.charged + s * 0.85, 0, 100);
+          const used = Math.min(s, Math.max(dmgUsed, e.charged - prevC));
+          if (used > 0) {
+            absorbed += used;
+            hitEntities.push(e.id);
+            shocked.add(e.id);
+          }
+          if (e.gunpowdered > 10) {
+            e.gunpowdered = 0;
+            reactions += this.detonateGunpowder(e.x, e.y, 1.0, rxOpts);
+          }
+        });
+      }
 
-      // Chain across puddles / wet neighbors / metal walls
-      reactions += this.conductElectricChain(x, y, amount * 0.55, 1.0, shocked);
+      if (remAfterBar > 0) {
+        // Chain across puddles / wet neighbors / metal walls
+        reactions += this.conductElectricChain(x, y, remAfterBar * 0.55, 1.0, shocked, rxOpts);
 
-      // Ignite gunpowder tiles in radius
-      const x0 = Math.max(0, Math.floor(x - radius));
-      const x1 = Math.min(this.w - 1, Math.floor(x + radius));
-      const y0 = Math.max(0, Math.floor(y - radius));
-      const y1 = Math.min(this.h - 1, Math.floor(y + radius));
-      for (let ty = y0; ty <= y1; ty++) {
-        for (let tx = x0; tx <= x1; tx++) {
-          if (Math.hypot(tx + 0.5 - x, ty + 0.5 - y) > radius) continue;
-          const k = tileKey(tx, ty);
-          if (this.surfaces.get(k)?.kind === 'gunpowder') {
-            this.surfaces.delete(k);
-            reactions += this.detonateGunpowder(tx + 0.5, ty + 0.5, 1.0);
-            absorbed = Math.min(amount, absorbed + 18);
+        // Ignite gunpowder tiles in radius
+        const x0 = Math.max(0, Math.floor(x - radius));
+        const x1 = Math.min(this.w - 1, Math.floor(x + radius));
+        const y0 = Math.max(0, Math.floor(y - radius));
+        const y1 = Math.min(this.h - 1, Math.floor(y + radius));
+        for (let ty = y0; ty <= y1; ty++) {
+          for (let tx = x0; tx <= x1; tx++) {
+            if (Math.hypot(tx + 0.5 - x, ty + 0.5 - y) > radius) continue;
+            const k = tileKey(tx, ty);
+            if (this.surfaces.get(k)?.kind === 'gunpowder') {
+              this.surfaces.delete(k);
+              reactions += this.detonateGunpowder(tx + 0.5, ty + 0.5, 1.0, rxOpts);
+              absorbed = Math.min(amount, absorbed + 18);
+            }
           }
         }
       }
       return { absorbed: Math.min(amount, absorbed), hitEntities, reactions };
     }
 
-    // 8. Radiance (sears enemies, cleanses & heals allies/player)
+    // 8. Radiance (sears hostiles, cleanses & heals friendlies)
     if (m === 'radiance') {
       let absorbed = 0;
       const shares = distributeTo(candidates, amount);
       candidates.forEach(({ e }, idx) => {
         const s = shares[idx]!;
-        if (e.team === 'enemy') {
+        const isHostile = srcTeam !== undefined ? !isFriendlyRpgTeam(srcTeam, e.team) : e.team === 'enemy';
+        if (isHostile) {
           const bonus = e.poisoned > 8 || e.corroded > 8 ? 1.35 : 1.0;
           const used = this.applyDamageToEntity(e, s * 0.65 * bonus, { sourceX: x, sourceY: y }) / (0.65 * bonus);
           const prevB = e.burning;
@@ -2479,11 +2951,12 @@ export class RpgWorld {
         }
       }
       tiles.sort((a, b) => a.d - b.d);
+      const minWallCost = 4;
       let rem = amount;
       for (const tile of tiles) {
-        if (rem < costPerWall * 0.4) break;
+        if (rem < minWallCost) break;
         const spent = Math.min(rem, costPerWall);
-        const frac = clamp(spent / costPerWall, 0.4, 1);
+        const frac = clamp(spent / costPerWall, 0.12, 1);
         this.buildWall(tile.tx, tile.ty, wallMat, WALL_DEFAULTS[wallMat].hp * frac);
         absorbed += spent;
         rem -= spent;
@@ -2516,8 +2989,12 @@ export class RpgWorld {
     // 11. Liquid / powder / alchemical surface materials
     if (SURFACE_SET.has(m)) {
       const sk = m as SurfaceKind;
-      let absorbed = 0;
-      const entityBudget = candidates.length > 0 ? amount * 0.55 : 0;
+      let absorbed =
+        sk === 'acid' || sk === 'lava'
+          ? this.interceptBarriersAt(x, y, radius, amount, opts, 1.0)
+          : 0;
+      const remAfterBar = Math.max(0, amount - absorbed);
+      const entityBudget = candidates.length > 0 && remAfterBar > 0 ? remAfterBar * 0.55 : 0;
       const shares = distributeTo(candidates, entityBudget);
       candidates.forEach(({ e }, idx) => {
         const s = shares[idx]!;
@@ -2535,7 +3012,7 @@ export class RpgWorld {
             const prev = e.oiled;
             e.oiled = clamp(e.oiled + s * 1.1, 0, 100);
             used = Math.min(s, e.oiled - prev);
-            if (e.burning > 8) reactions += this.igniteOilBurst(e.x, e.y, 1.0);
+            if (e.burning > 8) reactions += this.igniteOilBurst(e.x, e.y, 1.0, rxOpts);
             break;
           }
           case 'lava': {
@@ -2567,7 +3044,7 @@ export class RpgWorld {
             used = Math.min(s, e.gunpowdered - prevG);
             if (e.burning > 8 || e.charged > 20) {
               e.gunpowdered = 0;
-              reactions += this.detonateGunpowder(e.x, e.y, 1.0);
+              reactions += this.detonateGunpowder(e.x, e.y, 1.0, rxOpts);
             }
             break;
           }
@@ -2616,7 +3093,7 @@ export class RpgWorld {
         tiles.sort((a, b) => a.d - b.d);
         let budget = rem;
         for (const t of tiles) {
-          if (budget <= 0.25) break;
+          if (budget <= 1e-4 || (absorbed > 0 && budget <= 0.25)) break;
           const share = Math.min(budget, Math.max(15, rem / Math.max(1, tiles.length) * 1.4));
           const added = this.setSurface(t.tx, t.ty, sk, share);
           if (added > 0) {
@@ -2661,18 +3138,92 @@ export class RpgWorld {
     return Math.min(budget, used);
   }
 
+  private shouldBarrierIntercept(
+    bar: SpatialBarrier,
+    x: number,
+    y: number,
+    radius: number,
+    opts: RpgMeasureOpts,
+  ): boolean {
+    const casterId = opts.sourceEntityId ?? opts.ignoreEntityId;
+    if (bar.entityId !== undefined) {
+      if (
+        (opts.sourceEntityId !== undefined && bar.entityId === opts.sourceEntityId) ||
+        (opts.ignoreEntityId !== undefined && bar.entityId === opts.ignoreEntityId)
+      ) {
+        return false;
+      }
+    }
+    if (
+      casterId !== undefined &&
+      bar.sourceId === casterId &&
+      (bar.sourceTag === 'projectile' || bar.sourceTag === 'boomerang' || bar.sourceTag === 'orbit')
+    ) {
+      return false;
+    }
+    if (bar.x2 !== undefined && bar.y2 !== undefined) {
+      const wallR = Math.max(0.2, bar.radius);
+      return pointToSegmentDist(x, y, bar.x, bar.y, bar.x2, bar.y2) <= wallR + Math.max(0.55, radius * 0.75);
+    }
+    if (bar.locus?.shape?.kind === 'cone') {
+      return pointInConeSector(bar, x, y, radius + 0.2, 0.12);
+    }
+    if (isNonDiskShape(bar.locus) && bar.locus) {
+      return pointInSpatialLocus([x * TILE, y * TILE, 0], bar.locus, 2, (radius + 0.2) * TILE).inside;
+    }
+    const d = Math.hypot(bar.x - x, bar.y - y);
+    if (bar.entityId !== undefined) {
+      // Allow rim & exterior hits on caster-bound domes when attack comes from outside
+      return d <= bar.radius + radius + 0.25;
+    }
+    return d >= bar.radius - 0.5 && d <= bar.radius + radius + 0.25;
+  }
+
+  private interceptBarriersAt(
+    x: number,
+    y: number,
+    radius: number,
+    budget: number,
+    opts: RpgMeasureOpts,
+    dmgScale = 1.0,
+  ): number {
+    if (!(budget > 0) || !(dmgScale > 0)) return 0;
+    let used = 0;
+    for (const bar of [...this.barriers.values()]) {
+      if (used >= budget) break;
+      if (!this.shouldBarrierIntercept(bar, x, y, radius, opts)) continue;
+      const res = this.damageBarrier(bar.id, (budget - used) * dmgScale);
+      used += Math.min(budget - used, res.absorbed / dmgScale);
+    }
+    return Math.min(budget, used);
+  }
+
   private damageSpatialBarriersInRadius(
     x: number,
     y: number,
     radius: number,
     budget: number,
+    opts: RpgMeasureOpts = {},
   ): number {
     if (!(budget > 0)) return 0;
     let used = 0;
     for (const bar of [...this.barriers.values()]) {
       if (used >= budget) break;
-      if (bar.entityId !== undefined) continue;
-      if (Math.hypot(bar.x - x, bar.y - y) <= radius + bar.radius) {
+      if (bar.entityId !== undefined) {
+        if (
+          (opts.sourceEntityId !== undefined && bar.entityId === opts.sourceEntityId) ||
+          (opts.ignoreEntityId !== undefined && bar.entityId === opts.ignoreEntityId)
+        ) {
+          continue;
+        }
+      }
+      const hit =
+        bar.locus?.shape?.kind === 'cone'
+          ? pointInConeSector(bar, x, y, radius + 0.2, 0.12)
+          : isNonDiskShape(bar.locus) && bar.locus
+            ? pointInSpatialLocus([x * TILE, y * TILE, 0], bar.locus, 2, radius * TILE).inside
+            : barrierDist(bar, x, y) <= radius + bar.radius;
+      if (hit) {
         const res = this.damageBarrier(bar.id, budget - used);
         used += res.absorbed;
       }
@@ -2689,6 +3240,33 @@ export class RpgWorld {
   ): { absorbed: number; converted: number } {
     const m = normalizeMeasure(targetMeasure);
     if (!(budget > 0) || !(radius > 0)) return { absorbed: 0, converted: 0 };
+    if (m === 'kinetic' || m === 'sand') {
+      // Ground-to-sand / kinetic pulverize: crumbles solid masonry walls into loose rubble
+      const costPerTile = 22;
+      let absorbed = 0;
+      let converted = 0;
+      const tiles: Array<{ tx: number; ty: number; d: number }> = [];
+      const x0 = Math.max(0, Math.floor(x - radius));
+      const x1 = Math.min(this.w - 1, Math.floor(x + radius));
+      const y0 = Math.max(0, Math.floor(y - radius));
+      const y1 = Math.min(this.h - 1, Math.floor(y + radius));
+      for (let ty = y0; ty <= y1; ty++) {
+        for (let tx = x0; tx <= x1; tx++) {
+          const d = Math.hypot(tx + 0.5 - x, ty + 0.5 - y);
+          if (d <= radius && this.walls.has(tileKey(tx, ty))) tiles.push({ tx, ty, d });
+        }
+      }
+      tiles.sort((a, b) => a.d - b.d);
+      for (const { tx, ty } of tiles) {
+        if (absorbed + costPerTile * 0.4 > budget) break;
+        const k = tileKey(tx, ty);
+        if (!this.walls.has(k)) continue;
+        this.walls.delete(k);
+        absorbed += Math.min(costPerTile, budget - absorbed);
+        converted++;
+      }
+      return { absorbed: Math.min(budget, absorbed), converted };
+    }
     const isWallTarget = WALL_SET.has(m);
     const isSurfaceTarget = SURFACE_SET.has(m);
     if (!isWallTarget && !isSurfaceTarget) return { absorbed: 0, converted: 0 };
@@ -2808,15 +3386,15 @@ export class RpgWorld {
       return srcTeam === 'enemy' ? team === 'enemy' : team === 'player' || team === 'ally';
     };
 
-    // 1. Dispel hostile fields and negative debuff fields (preserve friendly protective auras)
+    // 1. Dispel hostile/enemy fields (preserve all fields owned by the dispelling caster / friendly team)
     for (const [fid, f] of [...this.fields.entries()]) {
       if (rem <= 1e-6) break;
       if (Math.hypot(f.x - x, f.y - y) > radius + f.radius) continue;
       const fTeam = f.team ?? (f.sourceId !== undefined ? this.getEntity(f.sourceId)?.team : undefined);
-      const isProtectiveFriendly =
-        isFriendlyTeam(fTeam) &&
-        (f.kind === 'cloak' || f.kind === 'accelerate' || f.kind === 'levitate' || f.kind === 'repel');
-      if (isProtectiveFriendly) continue;
+      const isFriendlyOwned =
+        (opts.sourceId !== undefined && f.sourceId === opts.sourceId) ||
+        isFriendlyTeam(fTeam);
+      if (isFriendlyOwned) continue;
       const cost = Math.max(12, Math.abs(f.strength) * 18);
       if (rem >= cost * 0.5) {
         this.fields.delete(fid);
@@ -2830,7 +3408,7 @@ export class RpgWorld {
     // 2. Dispel hostile/neutral barriers (never shatter friendly caster/ally sanctuary barriers)
     for (const bar of [...this.barriers.values()]) {
       if (rem <= 1e-6) break;
-      if (Math.hypot(bar.x - x, bar.y - y) > radius + bar.radius) continue;
+      if (barrierDist(bar, x, y) > radius + bar.radius) continue;
       const barTeam =
         bar.team ??
         (bar.entityId !== undefined ? this.getEntity(bar.entityId)?.team : undefined) ??
@@ -3013,10 +3591,11 @@ export class RpgWorld {
     boost: number,
     amount: number,
     catalystMeasure?: string,
+    opts?: RpgCatalyzeOpts,
   ): { absorbed: number; reactions: number; hitPos?: [number, number] } {
     if (!(amount > 0) || !(radius > 0)) return { absorbed: 0, reactions: 0 };
     const b = clamp(boost, 0.4, 3.0);
-    const res = this.runReactionsInRadius(x, y, radius, b, amount, catalystMeasure);
+    const res = this.runReactionsInRadius(x, y, radius, b, amount, catalystMeasure, opts);
     let reactions = res.reactions;
     let absorbed = res.absorbed;
     let hitPos = res.hitPos;
@@ -3024,6 +3603,7 @@ export class RpgWorld {
     // Also amplify active status DoTs on primed entities in radius if budget remains
     for (const e of this.alive()) {
       if (absorbed >= amount) break;
+      if (!this.allowReactionEntity(e, opts)) continue;
       if (Math.hypot(e.x - x, e.y - y) > radius + e.radius) continue;
       const primed =
         e.burning + e.poisoned + e.corroded + e.bleeding + e.charged + e.frozen;
@@ -3062,6 +3642,16 @@ export class RpgWorld {
     const d = Math.hypot(tx - e.x, ty - e.y);
     e.x = tx;
     e.y = ty;
+    for (const f of this.fields.values()) {
+      if (f.entityId === e.id) {
+        this.syncEntityField(f, e);
+      }
+    }
+    for (const bar of this.barriers.values()) {
+      if (bar.entityId === e.id) {
+        this.syncEntityBarrier(bar, e);
+      }
+    }
     return { moved: d > 1e-4, dist: d, pos: [e.x, e.y] };
   }
 
@@ -3078,6 +3668,20 @@ export class RpgWorld {
     a.y = b.y;
     b.x = ax;
     b.y = ay;
+    for (const f of this.fields.values()) {
+      if (f.entityId === a.id) {
+        this.syncEntityField(f, a);
+      } else if (f.entityId === b.id) {
+        this.syncEntityField(f, b);
+      }
+    }
+    for (const bar of this.barriers.values()) {
+      if (bar.entityId === a.id) {
+        this.syncEntityBarrier(bar, a);
+      } else if (bar.entityId === b.id) {
+        this.syncEntityBarrier(bar, b);
+      }
+    }
     return { swapped: true, dist: d };
   }
 
@@ -3121,17 +3725,79 @@ export class RpgWorld {
         };
       }
 
-      // 2. Spatial barriers (entering from outside)
+      // 2. Spatial barriers (skip caster's own entity-bound or projectile-borne shield barriers; respect exact shapes)
       for (const bar of this.barriers.values()) {
         if (bar.entityId !== undefined && bar.entityId === ignoreEntityId) continue;
+        if (
+          ignoreEntityId !== undefined &&
+          bar.sourceId === ignoreEntityId &&
+          (bar.sourceTag === 'projectile' || bar.sourceTag === 'boomerang' || bar.sourceTag === 'orbit')
+        ) {
+          continue;
+        }
         if (bar.x2 !== undefined && bar.y2 !== undefined) {
-          if (pointToSegmentDist(px, py, bar.x, bar.y, bar.x2, bar.y2) <= 0.16) {
+          const wallR = Math.max(0.16, bar.radius);
+          const originDist = pointToSegmentDist(ox, oy, bar.x, bar.y, bar.x2, bar.y2);
+          const ptDist = pointToSegmentDist(px, py, bar.x, bar.y, bar.x2, bar.y2);
+          const hitsWall =
+            originDist > wallR
+              ? ptDist <= wallR
+              : (ignoreEntityId === undefined || bar.sourceId !== ignoreEntityId) && ptDist <= 0.16;
+          if (hitsWall) {
             return {
               kind: 'barrier',
               x: px,
               y: py,
               nx: -ux,
               ny: -uy,
+              dist,
+              barrierId: bar.id,
+            };
+          }
+        } else if (bar.locus?.shape?.kind === 'cone') {
+          const originOut = !pointInConeSector(bar, ox, oy, 0, 0.02);
+          if (originOut && Math.hypot(px - bar.x, py - bar.y) > 0.25 && pointInConeSector(bar, px, py, 0, 0.02)) {
+            const bdx = px - bar.x;
+            const bdy = py - bar.y;
+            const bl = Math.hypot(bdx, bdy) || 1;
+            return {
+              kind: 'barrier',
+              x: px,
+              y: py,
+              nx: bdx / bl,
+              ny: bdy / bl,
+              dist,
+              barrierId: bar.id,
+            };
+          }
+        } else if (bar.locus?.shape?.kind === 'ring') {
+          const originOut = Math.hypot(ox - bar.x, oy - bar.y) > bar.radius;
+          if (originOut && pointInBarrierShape(bar, px, py, 0)) {
+            const bdx = px - bar.x;
+            const bdy = py - bar.y;
+            const bl = Math.hypot(bdx, bdy) || 1;
+            return {
+              kind: 'barrier',
+              x: px,
+              y: py,
+              nx: bdx / bl,
+              ny: bdy / bl,
+              dist,
+              barrierId: bar.id,
+            };
+          }
+        } else if (isNonDiskShape(bar.locus)) {
+          const originOut = !pointInBarrierShape(bar, ox, oy, 0);
+          if (originOut && pointInBarrierShape(bar, px, py, 0)) {
+            const bdx = px - bar.x;
+            const bdy = py - bar.y;
+            const bl = Math.hypot(bdx, bdy) || 1;
+            return {
+              kind: 'barrier',
+              x: px,
+              y: py,
+              nx: bdx / bl,
+              ny: bdy / bl,
               dist,
               barrierId: bar.id,
             };

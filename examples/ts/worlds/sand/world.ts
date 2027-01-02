@@ -15,6 +15,8 @@
  * - All spatial coordinates `(x, y, radius)` on `SandWorld` methods are in cell units
  *   (`[0..w] x [0..h]`, where `1 cell = CELL = 0.25 m`).
  */
+import type { SpatialLocusData } from '../../kits/locus.ts';
+import { pointInSpatialLocus } from '../../kits/physical-shapes.ts';
 import { clamp, Rng } from '../../kits/util.ts';
 
 export const CELL = 0.25; // metres per cell
@@ -233,9 +235,11 @@ export interface SandField {
   x: number;
   y: number;
   radius: number;
+  innerRadius?: number;
   strength: number;
   dirX?: number;
   dirY?: number;
+  locus?: SpatialLocusData;
 }
 
 export interface SandBarrier {
@@ -249,6 +253,7 @@ export interface SandBarrier {
   element: string;
   x2?: number;
   y2?: number;
+  locus?: SpatialLocusData;
 }
 
 export interface SandTether {
@@ -377,6 +382,69 @@ function isGas(m: number): boolean {
 
 function isMovable(m: number): boolean {
   return isPowder(m) || isLiquid(m) || isGas(m);
+}
+
+function cloneLocus(loc: SpatialLocusData): SpatialLocusData {
+  return {
+    ...loc,
+    pos: [loc.pos[0], loc.pos[1], loc.pos[2]],
+    forward: [loc.forward[0], loc.forward[1], loc.forward[2]],
+    normal: [loc.normal[0], loc.normal[1], loc.normal[2]],
+    ...(loc.shape ? { shape: { ...loc.shape } } : {}),
+    ...(loc.pairPos ? { pairPos: [loc.pairPos[0], loc.pairPos[1], loc.pairPos[2]] } : {}),
+  };
+}
+
+function isNonDiskShape(loc: SpatialLocusData | undefined): boolean {
+  const s = loc?.shape;
+  if (!s || s.kind === 'point') return false;
+  if (s.kind === 'polygon') {
+    const sides = Math.floor(s.sides);
+    return sides >= 3 && sides < 16;
+  }
+  return true;
+}
+
+function pointInConeSectorSand(
+  bar: SandBarrier,
+  cx: number,
+  cy: number,
+  padCells = 0,
+  angleTol = 0.08,
+): boolean {
+  const shape = bar.locus?.shape;
+  if (!bar.locus || shape?.kind !== 'cone') return false;
+  const dx = cx - bar.x;
+  const dy = cy - bar.y;
+  const d = Math.hypot(dx, dy);
+  if (d > shape.range / CELL + padCells + 1e-6) return false;
+  if (d <= 0.6) return false;
+  const fx = bar.locus.forward[0];
+  const fy = bar.locus.forward[1];
+  const fl = Math.hypot(fx, fy) || 1;
+  const cosTheta = clamp((dx * (fx / fl) + dy * (fy / fl)) / d, -1, 1);
+  const halfAngle = clamp(shape.angle * 0.5, 0, Math.PI);
+  return Math.acos(cosTheta) <= halfAngle + angleTol;
+}
+
+function barrierDistSand(bar: SandBarrier, cx: number, cy: number): number {
+  if (bar.x2 !== undefined && bar.y2 !== undefined) {
+    return pointToSegmentDist(cx, cy, bar.x, bar.y, bar.x2, bar.y2);
+  }
+  return Math.hypot(bar.x - cx, bar.y - cy);
+}
+
+function pointInBarrierShapeSand(bar: SandBarrier, cx: number, cy: number, padCells = 0): boolean {
+  if (bar.x2 !== undefined && bar.y2 !== undefined) {
+    return pointToSegmentDist(cx, cy, bar.x, bar.y, bar.x2, bar.y2) <= Math.max(0.85, bar.radius) + padCells;
+  }
+  if (bar.locus?.shape?.kind === 'cone') {
+    return pointInConeSectorSand(bar, cx, cy, padCells, padCells > 0 ? 0.12 : 0.02);
+  }
+  if (isNonDiskShape(bar.locus) && bar.locus) {
+    return pointInSpatialLocus([cx * CELL, cy * CELL, 0], bar.locus, 2, padCells * CELL).inside;
+  }
+  return Math.hypot(cx - bar.x, cy - bar.y) <= bar.radius + padCells;
 }
 
 function pointToSegmentDist(
@@ -611,16 +679,35 @@ export class SandWorld {
   /* Fields, Barriers & Tethers Registry                                     */
   /* ----------------------------------------------------------------------- */
 
+  private fieldContainsPoint(f: SandField, cx: number, cy: number, padCells = 0.5): boolean {
+    if (isNonDiskShape(f.locus) && f.locus) {
+      return pointInSpatialLocus([cx * CELL, cy * CELL, 0], f.locus, 2, padCells * CELL).inside;
+    }
+    const d = Math.hypot(cx - f.x, cy - f.y);
+    const innerR = f.innerRadius ?? 0;
+    return d <= f.radius && !(innerR > 1e-6 && d < innerR);
+  }
+
   setField(id: number, spec: Omit<SandField, 'id'>): void {
+    const radius = Math.max(0.5, spec.radius);
+    const innerRadius = Math.max(0, Math.min(spec.innerRadius ?? 0, radius));
+    const locus = spec.locus
+      ? {
+          ...cloneLocus(spec.locus),
+          pos: [spec.x * CELL, spec.y * CELL, spec.locus.pos[2]] as [number, number, number],
+        }
+      : undefined;
     this.fields.set(id, {
       id,
       kind: spec.kind,
       x: spec.x,
       y: spec.y,
-      radius: Math.max(0.5, spec.radius),
+      radius,
+      ...(innerRadius > 0 ? { innerRadius } : {}),
       strength: Number.isFinite(spec.strength) ? spec.strength : 1,
       ...(spec.dirX !== undefined ? { dirX: spec.dirX } : {}),
       ...(spec.dirY !== undefined ? { dirY: spec.dirY } : {}),
+      ...(locus ? { locus } : {}),
     });
   }
 
@@ -638,6 +725,17 @@ export class SandWorld {
   ): void {
     const hp = Math.max(0.01, spec.hp);
     const maxHp = Math.max(hp, spec.maxHp ?? hp);
+    const isWall = spec.x2 !== undefined && spec.y2 !== undefined;
+    const locus = spec.locus
+      ? {
+          ...cloneLocus(spec.locus),
+          pos: [
+            (isWall ? 0.5 * (spec.x + spec.x2!) : spec.x) * CELL,
+            (isWall ? 0.5 * (spec.y + spec.y2!) : spec.y) * CELL,
+            spec.locus.pos[2],
+          ] as [number, number, number],
+        }
+      : undefined;
     this.barriers.set(id, {
       id,
       channelId: spec.channelId ?? id,
@@ -649,6 +747,7 @@ export class SandWorld {
       element: spec.element ?? 'arcane',
       ...(spec.x2 !== undefined ? { x2: spec.x2 } : {}),
       ...(spec.y2 !== undefined ? { y2: spec.y2 } : {}),
+      ...(locus ? { locus } : {}),
     });
   }
 
@@ -723,7 +822,7 @@ export class SandWorld {
       if (Math.hypot(x - z.x, y - z.y) <= z.r) f += z.value;
     }
     for (const fld of this.fields.values()) {
-      if (fld.kind === 'levitate' && Math.hypot(x - fld.x, y - fld.y) <= fld.radius) {
+      if (fld.kind === 'levitate' && this.fieldContainsPoint(fld, x, y, 0.5)) {
         f -= fld.strength;
       }
     }
@@ -732,7 +831,7 @@ export class SandWorld {
 
   private isCellAnchored(x: number, y: number): boolean {
     for (const fld of this.fields.values()) {
-      if (fld.kind === 'anchor' && Math.hypot(x + 0.5 - fld.x, y + 0.5 - fld.y) <= fld.radius) {
+      if (fld.kind === 'anchor' && this.fieldContainsPoint(fld, x + 0.5, y + 0.5, 0.5)) {
         return true;
       }
     }
@@ -742,7 +841,7 @@ export class SandWorld {
   private weakenFactorAt(x: number, y: number): number {
     let mult = 1;
     for (const fld of this.fields.values()) {
-      if (fld.kind === 'weaken' && Math.hypot(x + 0.5 - fld.x, y + 0.5 - fld.y) <= fld.radius) {
+      if (fld.kind === 'weaken' && this.fieldContainsPoint(fld, x + 0.5, y + 0.5, 0.5)) {
         mult += Math.max(0.1, fld.strength) * 0.65;
       }
     }
@@ -754,7 +853,15 @@ export class SandWorld {
     const cy = y + 0.5;
     for (const bar of this.barriers.values()) {
       if (bar.x2 !== undefined && bar.y2 !== undefined) {
-        if (pointToSegmentDist(cx, cy, bar.x, bar.y, bar.x2, bar.y2) <= 0.85) {
+        if (pointToSegmentDist(cx, cy, bar.x, bar.y, bar.x2, bar.y2) <= Math.max(0.85, bar.radius)) {
+          return bar;
+        }
+      } else if (bar.locus?.shape?.kind === 'cone') {
+        if (pointInConeSectorSand(bar, cx, cy, 0, 0.04)) {
+          return bar;
+        }
+      } else if (isNonDiskShape(bar.locus) && bar.locus) {
+        if (pointInBarrierShapeSand(bar, cx, cy, 0)) {
           return bar;
         }
       } else {
@@ -905,8 +1012,8 @@ export class SandWorld {
 
     // 1. Heat diffusion & electrical charge conduction
     const tempCool = Math.exp(-0.08 * h);
-    const chargeDecay = Math.exp(-1.2 * h);
-    const metalChargeDecay = Math.exp(-0.55 * h);
+    const chargeDecay = Math.exp(-1.1 * h);
+    const metalChargeDecay = Math.exp(-0.28 * h);
     const dtScale = Math.min(0.24, 3.2 * h);
     const chargeScale = Math.min(0.24, 11.0 * h);
 
@@ -943,15 +1050,18 @@ export class SandWorld {
             ? ti + tFlux * dtScale
             : AMBIENT_TEMP + (ti + tFlux * dtScale - AMBIENT_TEMP) * tempCool;
         if (m === LAVA) nextT = Math.max(nextT, ti + (900 - ti) * 0.25 * h);
-        if (ci > 20) nextT += ci * 0.4 * h;
+        if (ci > 16) {
+          const jouleRate = m === WATER || m === BLOOD || m === ACID ? 2.4 : 0.75;
+          nextT += ci * jouleRate * h;
+        }
         this.tempScratch[i] = clamp(nextT, -180, 2200);
         const cDecay = m === METAL ? metalChargeDecay : chargeDecay;
         let nextC = (ci + cFlux * chargeScale) * cDecay;
         // Metal acts as a low-resistance equipotential conductor bus across connected spans
         if (m === METAL && maxMetalC > 2) {
-          nextC = Math.max(nextC, maxMetalC * 0.985 * metalChargeDecay);
-        } else if (m === GUNPOWDER && maxMetalC > 14) {
-          nextC = Math.max(nextC, maxMetalC * 0.75);
+          nextC = Math.max(nextC, maxMetalC * 0.992 * metalChargeDecay);
+        } else if (m === GUNPOWDER && maxMetalC > 10) {
+          nextC = Math.max(nextC, maxMetalC * 0.88);
         }
         this.chargeScratch[i] = clamp(nextC, 0, 100);
       }
@@ -1273,10 +1383,10 @@ export class SandWorld {
       for (let y = y0; y <= y1 && spawnedThisStep < maxLiftPerStep; y++) {
         for (let x = x0; x <= x1 && spawnedThisStep < maxLiftPerStep; x++) {
           if (this.particles.length >= MAX_PARTICLES) return;
+          if (!this.fieldContainsPoint(f, x + 0.5, y + 0.5, 0.5)) continue;
           const dx = x + 0.5 - f.x;
           const dy = y + 0.5 - f.y;
           const d = Math.hypot(dx, dy);
-          if (d > f.radius) continue;
           const i = this.idx(x, y);
           const m = this.mat[i]!;
           if (!isMovable(m) || isGas(m)) continue;
@@ -1331,10 +1441,10 @@ export class SandWorld {
 
       // Apply fields to flying particles
       for (const f of this.fields.values()) {
+        if (!this.fieldContainsPoint(f, p.x, p.y, 0.5)) continue;
         const dx = p.x - f.x;
         const dy = p.y - f.y;
         const d = Math.hypot(dx, dy);
-        if (d > f.radius) continue;
         const fall = clamp(1 - d / (f.radius + 1), 0.2, 1);
         switch (f.kind) {
           case 'attract':
@@ -1495,6 +1605,32 @@ export class SandWorld {
     return { absorbed: Math.min(budget, maxCells * costPerCell), spawned: maxCells };
   }
 
+  private interceptBarriersAt(
+    x: number,
+    y: number,
+    radius: number,
+    budget: number,
+    dmgScale = 1.0,
+  ): number {
+    if (!(budget > 0) || !(dmgScale > 0)) return 0;
+    let used = 0;
+    for (const bar of [...this.barriers.values()]) {
+      if (used >= budget) break;
+      const hit =
+        bar.x2 !== undefined && bar.y2 !== undefined
+          ? pointToSegmentDist(x, y, bar.x, bar.y, bar.x2, bar.y2) <= Math.max(0.85, bar.radius) + radius
+          : bar.locus?.shape?.kind === 'cone'
+            ? pointInConeSectorSand(bar, x, y, radius + 0.5, 0.12)
+            : isNonDiskShape(bar.locus) && bar.locus
+              ? pointInSpatialLocus([x * CELL, y * CELL, 0], bar.locus, 2, (radius + 0.5) * CELL).inside
+              : Math.hypot(bar.x - x, bar.y - y) <= bar.radius + radius + 0.5;
+      if (!hit) continue;
+      const res = this.damageBarrier(bar.id, (budget - used) * dmgScale);
+      used += Math.min(budget - used, res.absorbed / dmgScale);
+    }
+    return Math.min(budget, used);
+  }
+
   applyMeasure(
     x: number,
     y: number,
@@ -1544,9 +1680,21 @@ export class SandWorld {
     // 1. Direct material deposition measures
     const matId = MEASURE_TO_MAT[m];
     if (matId !== undefined) {
-      const sp = this.spawnMaterial(x, y, r, matId, amount);
-      let absorbed = sp.absorbed;
-      let affected = sp.spawned;
+      let absorbed = 0;
+      let affected = 0;
+      if (matId === LAVA || matId === ACID) {
+        const barUsed = this.interceptBarriersAt(x, y, r, amount, 1.0);
+        if (barUsed > 0) {
+          absorbed += barUsed;
+          affected++;
+        }
+      }
+      const remForSpawn = Math.max(0, amount - absorbed);
+      if (remForSpawn > 0) {
+        const sp = this.spawnMaterial(x, y, r, matId, remForSpawn);
+        absorbed += sp.absorbed;
+        affected += sp.spawned;
+      }
       const rem = amount - absorbed;
 
       // Secondary contact effect when region is partially/fully occupied
@@ -1591,16 +1739,28 @@ export class SandWorld {
       return done(absorbed, affected);
     }
 
-    // 2. Heat & Radiance
+    // 2. Heat & Radiance (strictly non-EMPTY cells + barrier interception + reactive fuel priority)
     if (m === 'heat' || m === 'radiance') {
-      const cs = cellsInDisk((_mt, idx) => this.temp[idx]! < 2195);
-      if (cs.length === 0) return done(0, 0);
-      const wSum = cs.reduce((s, c) => s + c.w, 0) || 1;
-      const heatJ = m === 'heat' ? 1_200_000 : 750_000;
-      let absorbed = 0;
-      let affected = 0;
-      for (const c of cs) {
-        const share = (amount * c.w) / wSum;
+      let absorbed = this.interceptBarriersAt(x, y, r, amount, m === 'heat' ? 1.0 : 0.75);
+      let affected = absorbed > 0 ? 1 : 0;
+      const rem = Math.max(0, amount - absorbed);
+      if (rem <= 1e-6) return done(absorbed, affected);
+      const cs = cellsInDisk((mt, idx) => mt !== EMPTY && this.temp[idx]! < 2195);
+      if (cs.length === 0) return done(absorbed, affected);
+      const weighted = cs.map((c) => {
+        const mt = this.mat[c.i]!;
+        const prio =
+          mt === OIL || mt === GUNPOWDER || mt === WOOD || mt === ICE
+            ? 3.2
+            : mt === WATER || mt === POISON
+              ? 1.8
+              : 1.0;
+        return { c, w: c.w * prio };
+      });
+      const wSum = weighted.reduce((s, xw) => s + xw.w, 0) || 1;
+      const heatJ = m === 'heat' ? 2_400_000 : 1_500_000;
+      for (const { c, w } of weighted) {
+        const share = (rem * w) / wSum;
         const cap = Math.max(3000, CAPACITY[this.mat[c.i]!]!);
         const room = Math.max(0, 2200 - this.temp[c.i]!);
         const dT = Math.min(room, (share * heatJ) / cap);
@@ -1613,16 +1773,28 @@ export class SandWorld {
       return done(absorbed, affected);
     }
 
-    // 3. Frost
+    // 3. Frost (strictly non-EMPTY cells + barrier interception + liquid/thermal target priority)
     if (m === 'frost') {
-      const cs = cellsInDisk((_mt, idx) => this.temp[idx]! > -175);
-      if (cs.length === 0) return done(0, 0);
-      const wSum = cs.reduce((s, c) => s + c.w, 0) || 1;
-      const coolJ = 1_100_000;
-      let absorbed = 0;
-      let affected = 0;
-      for (const c of cs) {
-        const share = (amount * c.w) / wSum;
+      let absorbed = this.interceptBarriersAt(x, y, r, amount, 0.9);
+      let affected = absorbed > 0 ? 1 : 0;
+      const rem = Math.max(0, amount - absorbed);
+      if (rem <= 1e-6) return done(absorbed, affected);
+      const cs = cellsInDisk((mt, idx) => mt !== EMPTY && this.temp[idx]! > -175);
+      if (cs.length === 0) return done(absorbed, affected);
+      const weighted = cs.map((c) => {
+        const mt = this.mat[c.i]!;
+        const prio =
+          mt === WATER || mt === LAVA || mt === FIRE || mt === STEAM
+            ? 3.0
+            : mt === OIL || mt === ACID || mt === BLOOD || mt === SLIME
+              ? 1.8
+              : 1.0;
+        return { c, w: c.w * prio };
+      });
+      const wSum = weighted.reduce((s, xw) => s + xw.w, 0) || 1;
+      const coolJ = 3_200_000;
+      for (const { c, w } of weighted) {
+        const share = (rem * w) / wSum;
         const cap = Math.max(3000, CAPACITY[this.mat[c.i]!]!);
         const room = Math.max(0, this.temp[c.i]! - -180);
         const dT = Math.min(room, (share * coolJ) / cap);
@@ -1635,37 +1807,61 @@ export class SandWorld {
       return done(absorbed, affected);
     }
 
-    // 4. Electric
+    // 4. Electric (barrier interception + conductive priority & boosted gain on METAL/WATER/GUNPOWDER)
     if (m === 'electric') {
+      let absorbed = this.interceptBarriersAt(x, y, r, amount, 1.0);
+      let affected = absorbed > 0 ? 1 : 0;
+      const rem = Math.max(0, amount - absorbed);
+      if (rem <= 1e-6) return done(absorbed, affected);
       const cs = cellsInDisk((mt, idx) => mt !== EMPTY && this.charge[idx]! < 99);
-      if (cs.length === 0) return done(0, 0);
-      const wSum = cs.reduce((s, c) => s + c.w, 0) || 1;
-      let absorbed = 0;
-      let affected = 0;
-      for (const c of cs) {
-        const share = (amount * c.w) / wSum;
-        const cond = Math.max(0.15, ELEC_COND[this.mat[c.i]!]!);
+      if (cs.length === 0) return done(absorbed, affected);
+      const weighted = cs.map((c) => {
+        const mt = this.mat[c.i]!;
+        const prio =
+          mt === METAL || mt === GUNPOWDER
+            ? 3.2
+            : mt === WATER || mt === BLOOD || mt === ACID
+              ? 2.4
+              : 0.45;
+        return { c, w: c.w * prio };
+      });
+      const wSum = weighted.reduce((s, xw) => s + xw.w, 0) || 1;
+      for (const { c, w } of weighted) {
+        const share = (rem * w) / wSum;
+        const mt = this.mat[c.i]!;
+        const cond = Math.max(0.15, ELEC_COND[mt]!);
+        const chargeGain =
+          mt === METAL
+            ? 14.0
+            : mt === GUNPOWDER
+              ? 12.0
+              : mt === WATER || mt === BLOOD || mt === ACID
+                ? 12.5
+                : 1.5 + cond * 3.0;
         const room = Math.max(0, 100 - this.charge[c.i]!);
-        const addC = Math.min(room, share * (1.2 + cond * 2.5));
+        const addC = Math.min(room, share * chargeGain);
         if (addC > 0) {
           this.charge[c.i] = this.charge[c.i]! + addC;
-          this.temp[c.i] = clamp(this.temp[c.i]! + addC * 0.8, -180, 2200);
-          absorbed += Math.min(share, addC / (1.2 + cond * 2.5));
+          const heatFactor = mt === WATER || mt === BLOOD || mt === ACID ? 3.6 : 0.9;
+          this.temp[c.i] = clamp(this.temp[c.i]! + addC * heatFactor, -180, 2200);
+          absorbed += Math.min(share, addC / chargeGain);
           affected++;
         }
       }
       return done(absorbed, affected);
     }
 
-    // 5. Kinetic (launches movable cells into ballistic particles & cracks solids)
+    // 5. Kinetic (barrier interception + launches movable cells into ballistic particles & cracks solids)
     if (m === 'kinetic') {
+      let absorbed = this.interceptBarriersAt(x, y, r, amount, 1.0);
+      let affected = absorbed > 0 ? 1 : 0;
+      const rem = Math.max(0, amount - absorbed);
+      if (rem <= 1e-6) return done(absorbed, affected);
       const cs = cellsInDisk((mt) => mt !== EMPTY);
-      if (cs.length === 0) return done(0, 0);
+      if (cs.length === 0) return done(absorbed, affected);
       const wSum = cs.reduce((s, c) => s + c.w, 0) || 1;
-      let absorbed = 0;
-      let affected = 0;
       for (const c of cs) {
-        const share = (amount * c.w) / wSum;
+        const share = (rem * c.w) / wSum;
         const mt = this.mat[c.i]!;
         if (isSolid(mt)) {
           const weak = this.weakenFactorAt(c.cx, c.cy);
@@ -1703,13 +1899,14 @@ export class SandWorld {
 
     // 6. Damage (fractures solids & blasts barriers/cells)
     if (m === 'damage') {
-      let absorbed = 0;
-      let affected = 0;
-      const cs = cellsInDisk((mt) => isSolid(mt));
+      let absorbed = this.interceptBarriersAt(x, y, r, amount, 1.0);
+      let affected = absorbed > 0 ? 1 : 0;
+      const remSolids = Math.max(0, amount - absorbed);
+      const cs = remSolids > 0 ? cellsInDisk((mt) => isSolid(mt)) : [];
       if (cs.length > 0) {
         const wSum = cs.reduce((s, c) => s + c.w, 0) || 1;
         for (const c of cs) {
-          const share = (amount * c.w) / wSum;
+          const share = (remSolids * c.w) / wSum;
           const weak = this.weakenFactorAt(c.cx, c.cy);
           const dmg = Math.min(this.integ[c.i]!, share * 42 * weak);
           this.integ[c.i] = this.integ[c.i]! - dmg;
@@ -1726,13 +1923,10 @@ export class SandWorld {
       }
       const rem = amount - absorbed;
       if (rem > 0) {
-        for (const bar of [...this.barriers.values()]) {
-          if (absorbed >= amount) break;
-          if (Math.hypot(bar.x - x, bar.y - y) <= r + bar.radius) {
-            const res = this.damageBarrier(bar.id, amount - absorbed);
-            absorbed += res.absorbed;
-            if (res.absorbed > 0) affected++;
-          }
+        const extraBar = this.interceptBarriersAt(x, y, r, rem, 1.0);
+        if (extraBar > 0) {
+          absorbed += extraBar;
+          affected++;
         }
       }
       return done(absorbed, affected);
@@ -1828,7 +2022,9 @@ export class SandWorld {
     targetMaterial: number | string,
     budget: number,
   ): { absorbed: number; converted: number } {
-    const matId = resolveMaterialId(targetMaterial);
+    const isKineticPulverize =
+      typeof targetMaterial === 'string' && normalizeMeasure(targetMaterial.toLowerCase()) === 'kinetic';
+    const matId = isKineticPulverize ? SAND : resolveMaterialId(targetMaterial);
     if (matId === null || !(budget > 0) || !(radius > 0)) {
       return { absorbed: 0, converted: 0 };
     }
@@ -1845,7 +2041,9 @@ export class SandWorld {
         const d = Math.hypot(cx + 0.5 - x, cy + 0.5 - y);
         if (d > r) continue;
         const cur = this.mat[this.idx(cx, cy)]!;
-        if (cur !== EMPTY && cur !== matId) {
+        if (isKineticPulverize) {
+          if (isSolid(cur)) candidates.push({ cx, cy, d });
+        } else if (cur !== EMPTY && cur !== matId) {
           candidates.push({ cx, cy, d });
         }
       }
@@ -1856,6 +2054,10 @@ export class SandWorld {
     for (let k = 0; k < maxCount; k++) {
       const c = candidates[k]!;
       this.set(c.cx, c.cy, matId);
+    }
+    if (isKineticPulverize && maxCount > 0) {
+      this.crumbled += maxCount;
+      this.pushCallout(x, y, 'SAND!', '#f59e0b');
     }
     return { absorbed: Math.min(budget, maxCount * costPerCell), converted: maxCount };
   }
@@ -2010,7 +2212,7 @@ export class SandWorld {
     // 2. Dispel barriers
     for (const bar of [...this.barriers.values()]) {
       if (rem <= 1e-6) break;
-      if (Math.hypot(bar.x - x, bar.y - y) <= radius + bar.radius) {
+      if (barrierDistSand(bar, x, y) <= radius + bar.radius) {
         const res = this.damageBarrier(bar.id, rem);
         if (res.absorbed > 0) {
           rem -= res.absorbed;
@@ -2096,25 +2298,86 @@ export class SandWorld {
         return { kind: 'boundary', x: px, y: py, nx: nx || -ux, ny: ny || -uy, dist };
       }
 
-      const bar = this.barrierAtCell(cx, cy);
-      if (bar) {
-        const originOut =
-          bar.x2 !== undefined && bar.y2 !== undefined
-            ? pointToSegmentDist(ox, oy, bar.x, bar.y, bar.x2, bar.y2) > 1.0
-            : Math.hypot(ox - bar.x, oy - bar.y) > bar.radius;
-        if (originOut) {
-          const bdx = px - bar.x;
-          const bdy = py - bar.y;
-          const bl = Math.hypot(bdx, bdy) || 1;
-          return {
-            kind: 'barrier',
-            x: px,
-            y: py,
-            nx: bdx / bl,
-            ny: bdy / bl,
-            dist,
-            barrierId: bar.id,
-          };
+      // Check barriers with full shape awareness (`wall`, `cone`, `polygon`, `ring`, circle)
+      for (const bar of this.barriers.values()) {
+        if (bar.x2 !== undefined && bar.y2 !== undefined) {
+          const wallR = Math.max(0.85, bar.radius);
+          const originOut = pointToSegmentDist(ox, oy, bar.x, bar.y, bar.x2, bar.y2) > wallR;
+          if (originOut && pointToSegmentDist(px, py, bar.x, bar.y, bar.x2, bar.y2) <= wallR) {
+            return {
+              kind: 'barrier',
+              x: px,
+              y: py,
+              nx: -ux,
+              ny: -uy,
+              dist,
+              barrierId: bar.id,
+            };
+          }
+        } else if (bar.locus?.shape?.kind === 'cone') {
+          const originOut = !pointInConeSectorSand(bar, ox, oy, 0, 0.02);
+          if (originOut && Math.hypot(px - bar.x, py - bar.y) > 0.8 && pointInConeSectorSand(bar, px, py, 0, 0.02)) {
+            const bdx = px - bar.x;
+            const bdy = py - bar.y;
+            const bl = Math.hypot(bdx, bdy) || 1;
+            return {
+              kind: 'barrier',
+              x: px,
+              y: py,
+              nx: bdx / bl,
+              ny: bdy / bl,
+              dist,
+              barrierId: bar.id,
+            };
+          }
+        } else if (bar.locus?.shape?.kind === 'ring') {
+          const originOut = Math.hypot(ox - bar.x, oy - bar.y) > bar.radius;
+          if (originOut && pointInBarrierShapeSand(bar, px, py, 0)) {
+            const bdx = px - bar.x;
+            const bdy = py - bar.y;
+            const bl = Math.hypot(bdx, bdy) || 1;
+            return {
+              kind: 'barrier',
+              x: px,
+              y: py,
+              nx: bdx / bl,
+              ny: bdy / bl,
+              dist,
+              barrierId: bar.id,
+            };
+          }
+        } else if (isNonDiskShape(bar.locus)) {
+          const originOut = !pointInBarrierShapeSand(bar, ox, oy, 0);
+          if (originOut && pointInBarrierShapeSand(bar, px, py, 0)) {
+            const bdx = px - bar.x;
+            const bdy = py - bar.y;
+            const bl = Math.hypot(bdx, bdy) || 1;
+            return {
+              kind: 'barrier',
+              x: px,
+              y: py,
+              nx: bdx / bl,
+              ny: bdy / bl,
+              dist,
+              barrierId: bar.id,
+            };
+          }
+        } else {
+          const originOut = Math.hypot(ox - bar.x, oy - bar.y) > bar.radius;
+          if (originOut && Math.hypot(px - bar.x, py - bar.y) <= bar.radius) {
+            const bdx = px - bar.x;
+            const bdy = py - bar.y;
+            const bl = Math.hypot(bdx, bdy) || 1;
+            return {
+              kind: 'barrier',
+              x: px,
+              y: py,
+              nx: bdx / bl,
+              ny: bdy / bl,
+              dist,
+              barrierId: bar.id,
+            };
+          }
         }
       }
 

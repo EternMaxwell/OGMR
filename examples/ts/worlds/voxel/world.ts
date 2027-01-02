@@ -9,7 +9,7 @@
  */
 import type { SpatialLocusData } from '../../kits/locus.ts';
 import { pointInSpatialLocus, spatialLocusBounds } from '../../kits/physical-shapes.ts';
-import { distribute, falloffWeight } from '../../kits/spatial.ts';
+import { distribute, falloffWeight, makeSpatialFrame } from '../../kits/spatial.ts';
 import { clamp } from '../../kits/util.ts';
 import { dist, dot, len, norm, sub, type Vec3 } from '../../kits/vec.ts';
 
@@ -25,6 +25,8 @@ export const OIL = 8;
 export const ACID = 9;
 export const GUNPOWDER = 10;
 export const SLIME = 11;
+export const BLOOD = 12;
+export const POISON = 13;
 
 export const BLOCK_NAMES: Record<number, string> = {
   [AIR]: 'air',
@@ -39,6 +41,8 @@ export const BLOCK_NAMES: Record<number, string> = {
   [ACID]: 'acid',
   [GUNPOWDER]: 'gunpowder',
   [SLIME]: 'slime',
+  [BLOOD]: 'blood',
+  [POISON]: 'poison',
 };
 
 /** Breakage (J) a solid block absorbs before breaking into AIR. Fluids do not break. */
@@ -70,7 +74,14 @@ const ACID_MAX_POTENCY = 3600;
 const MAX_REACTION_LOG = 48;
 
 export function isFluidBlock(code: number): boolean {
-  return code === WATER || code === LAVA || code === OIL || code === ACID;
+  return (
+    code === WATER ||
+    code === LAVA ||
+    code === OIL ||
+    code === ACID ||
+    code === BLOOD ||
+    code === POISON
+  );
 }
 
 export function blockCodeFromName(name: string): number | null {
@@ -104,9 +115,262 @@ export function blockCodeFromName(name: string): number | null {
       return GUNPOWDER;
     case 'slime':
       return SLIME;
+    case 'blood':
+      return BLOOD;
+    case 'poison':
+      return POISON;
     default:
       return null;
   }
+}
+
+function heatBlockPriority(code: number): number {
+  switch (code) {
+    case GUNPOWDER:
+      return 12.0;
+    case OIL:
+      return 10.0;
+    case ICE:
+      return 8.0;
+    case WOOD:
+      return 6.0;
+    case SLIME:
+      return 3.0;
+    case WATER:
+    case BLOOD:
+    case POISON:
+      return 2.5;
+    case STONE:
+    case METAL:
+    case DIRT:
+      return 0.15;
+    default:
+      return 0.5;
+  }
+}
+
+function frostBlockPriority(code: number): number {
+  switch (code) {
+    case WATER:
+      return 12.0;
+    case LAVA:
+      return 10.0;
+    case OIL:
+    case ACID:
+    case BLOOD:
+    case POISON:
+      return 3.0;
+    case STONE:
+    case METAL:
+    case DIRT:
+      return 0.15;
+    default:
+      return 0.5;
+  }
+}
+
+function raycast3DBarrier(
+  origin: Vec3,
+  dir: Vec3,
+  maxDist: number,
+  bar: { center: Vec3; radius: number; locus?: SpatialLocusData },
+): { t: number; point: Vec3; normal: Vec3 } | null {
+  const loc = bar.locus;
+  const shape = loc?.shape;
+
+  if (
+    !loc ||
+    !shape ||
+    shape.kind === 'point' ||
+    (shape.kind === 'polygon' && (Math.floor(shape.sides) < 3 || Math.floor(shape.sides) >= 16))
+  ) {
+    const center = loc ? loc.pos : bar.center;
+    const radius = shape?.kind === 'polygon' ? Math.max(0.2, shape.radius) : bar.radius;
+    const oc = sub(origin, center);
+    const b = dot(oc, dir);
+    const c = dot(oc, oc) - radius * radius;
+    const disc = b * b - c;
+    if (disc < 0) return null;
+    const t = -b - Math.sqrt(disc);
+    if (t < 0 || t > maxDist) return null;
+    const pt: Vec3 = [origin[0] + dir[0] * t, origin[1] + dir[1] * t, origin[2] + dir[2] * t];
+    return { t, point: pt, normal: norm(sub(pt, center), [0, 0, 1]) };
+  }
+
+  const { forward: f, side, normal: n } = makeSpatialFrame(loc.forward, loc.normal, 3);
+  const o = sub(origin, loc.pos);
+
+  if (shape.kind === 'wall') {
+    const hx = Math.max(0.05, shape.thickness * 0.5);
+    const hy = Math.max(0.1, shape.width * 0.5);
+    const hz = hy;
+    const lo = [dot(o, f), dot(o, side), dot(o, n)] as const;
+    const ld = [dot(dir, f), dot(dir, side), dot(dir, n)] as const;
+    const h = [hx, hy, hz] as const;
+    let tMin = -Infinity;
+    let tMax = maxDist;
+    let hitAxis = -1;
+    let hitSign = 0;
+    for (let axis = 0; axis < 3; axis++) {
+      const oa = lo[axis]!;
+      const da = ld[axis]!;
+      const ha = h[axis]!;
+      if (Math.abs(da) < 1e-12) {
+        if (oa < -ha || oa > ha) return null;
+      } else {
+        let t1 = (-ha - oa) / da;
+        let t2 = (ha - oa) / da;
+        let s1 = -1;
+        if (t1 > t2) {
+          const tmp = t1;
+          t1 = t2;
+          t2 = tmp;
+          s1 = 1;
+        }
+        if (t1 > tMin) {
+          tMin = t1;
+          hitAxis = axis;
+          hitSign = s1;
+        }
+        if (t2 < tMax) tMax = t2;
+        if (tMin > tMax) return null;
+      }
+    }
+    if (tMin < 0 || tMin > maxDist) return null;
+    const pt: Vec3 = [origin[0] + dir[0] * tMin, origin[1] + dir[1] * tMin, origin[2] + dir[2] * tMin];
+    let normal: Vec3;
+    if (hitAxis === 0) normal = [f[0] * hitSign, f[1] * hitSign, f[2] * hitSign];
+    else if (hitAxis === 1) normal = [side[0] * hitSign, side[1] * hitSign, side[2] * hitSign];
+    else if (hitAxis === 2) normal = [n[0] * hitSign, n[1] * hitSign, n[2] * hitSign];
+    else normal = norm([-dir[0], -dir[1], -dir[2]], [0, 0, 1]);
+    return { t: tMin, point: pt, normal };
+  }
+
+  if (shape.kind === 'polygon') {
+    const sides = Math.floor(shape.sides);
+    const R = Math.max(0.2, shape.radius);
+    const halfSlab = R * 0.5;
+    const apothem = R * Math.cos(Math.PI / sides);
+    const sector = (2 * Math.PI) / sides;
+    const halfSector = Math.PI / sides;
+    let tMin = -Infinity;
+    let tMax = maxDist;
+    let hitNormal: Vec3 | null = null;
+
+    const clipHalfSpace = (pNorm: Vec3, distLimit: number): boolean => {
+      const num = distLimit - dot(o, pNorm);
+      const den = dot(dir, pNorm);
+      if (Math.abs(den) < 1e-12) {
+        return num >= -1e-9;
+      }
+      const t = num / den;
+      if (den < 0) {
+        if (t > tMin) {
+          tMin = t;
+          hitNormal = pNorm;
+        }
+      } else {
+        if (t < tMax) tMax = t;
+      }
+      return tMin <= tMax;
+    };
+
+    if (!clipHalfSpace(n, halfSlab)) return null;
+    if (!clipHalfSpace([-n[0], -n[1], -n[2]], halfSlab)) return null;
+    for (let k = 0; k < sides; k++) {
+      const theta = k * sector + halfSector;
+      const c = Math.cos(theta);
+      const s = Math.sin(theta);
+      const en: Vec3 = [f[0] * c + side[0] * s, f[1] * c + side[1] * s, f[2] * c + side[2] * s];
+      if (!clipHalfSpace(en, apothem)) return null;
+    }
+    if (tMin < 0 || tMin > maxDist) return null;
+    const pt: Vec3 = [origin[0] + dir[0] * tMin, origin[1] + dir[1] * tMin, origin[2] + dir[2] * tMin];
+    return { t: tMin, point: pt, normal: hitNormal ?? norm([-dir[0], -dir[1], -dir[2]], [0, 0, 1]) };
+  }
+
+  if (shape.kind === 'cone') {
+    const R = Math.max(0.2, shape.range);
+    const halfAngle = clamp(shape.angle * 0.5, 0.02, Math.PI);
+    const cosA = Math.cos(halfAngle);
+    let best: { t: number; point: Vec3; normal: Vec3 } | null = null;
+
+    const b = dot(o, dir);
+    const c = dot(o, o) - R * R;
+    const disc = b * b - c;
+    if (disc >= 0) {
+      const t = -b - Math.sqrt(disc);
+      if (t >= 0 && t <= maxDist) {
+        const pt: Vec3 = [origin[0] + dir[0] * t, origin[1] + dir[1] * t, origin[2] + dir[2] * t];
+        const rel = sub(pt, loc.pos);
+        const rLen = len(rel);
+        if (rLen > 1e-9 && dot(rel, f) / rLen >= cosA - 1e-6) {
+          const outN = norm(rel, f);
+          if (dot(dir, outN) < 0) {
+            best = { t, point: pt, normal: outN };
+          }
+        }
+      }
+    }
+
+    if (halfAngle < Math.PI - 1e-3) {
+      const df = dot(dir, f);
+      const of = dot(o, f);
+      const cos2 = cosA * cosA;
+      const qa = df * df - cos2;
+      const qb = 2 * (df * of - dot(dir, o) * cos2);
+      const qc = of * of - dot(o, o) * cos2;
+      const tryConeT = (t: number) => {
+        if (t < 0 || t > maxDist || (best && t >= best.t)) return;
+        const pt: Vec3 = [origin[0] + dir[0] * t, origin[1] + dir[1] * t, origin[2] + dir[2] * t];
+        const rel = sub(pt, loc.pos);
+        const h = dot(rel, f);
+        const rLen = len(rel);
+        if (h <= 0.05 || rLen > R + 1e-6) return;
+        const outN = norm(
+          [rel[0] * cos2 - f[0] * h, rel[1] * cos2 - f[1] * h, rel[2] * cos2 - f[2] * h],
+          side,
+        );
+        if (dot(dir, outN) < 0) {
+          best = { t, point: pt, normal: outN };
+        }
+      };
+      if (Math.abs(qa) > 1e-12) {
+        const dCone = qb * qb - 4 * qa * qc;
+        if (dCone >= 0) {
+          const sq = Math.sqrt(dCone);
+          tryConeT((-qb - sq) / (2 * qa));
+          tryConeT((-qb + sq) / (2 * qa));
+        }
+      } else if (Math.abs(qb) > 1e-12) {
+        tryConeT(-qc / qb);
+      }
+    }
+    return best;
+  }
+
+  // Ring barrier
+  const rOut = Math.max(0.2, shape.outerRadius);
+  const rIn = clamp(shape.innerRadius, 0, rOut);
+  const d0 = len(o);
+  const b = dot(o, dir);
+  if (d0 >= rOut) {
+    const disc = b * b - (dot(o, o) - rOut * rOut);
+    if (disc < 0) return null;
+    const t = -b - Math.sqrt(disc);
+    if (t < 0 || t > maxDist) return null;
+    const pt: Vec3 = [origin[0] + dir[0] * t, origin[1] + dir[1] * t, origin[2] + dir[2] * t];
+    return { t, point: pt, normal: norm(sub(pt, loc.pos), [0, 0, 1]) };
+  }
+  if (d0 <= rIn && rIn > 0.05) {
+    const disc = b * b - (dot(o, o) - rIn * rIn);
+    if (disc < 0) return null;
+    const t = -b + Math.sqrt(disc);
+    if (t < 0 || t > maxDist) return null;
+    const pt: Vec3 = [origin[0] + dir[0] * t, origin[1] + dir[1] * t, origin[2] + dir[2] * t];
+    return { t, point: pt, normal: norm(sub(loc.pos, pt), [0, 0, 1]) };
+  }
+  return null;
 }
 
 export type VoxelFieldKind =
@@ -134,6 +398,8 @@ export interface Mob {
   oiled: number;
   charge: number;
   poison: number;
+  acidCoat: number;
+  blood: number;
   vulnerability: number;
   barrierHp: number;
   anchored: boolean;
@@ -182,6 +448,7 @@ export interface VoxelBarrier {
   maxHp: number;
   measure: string;
   ownerId?: number;
+  locus?: SpatialLocusData;
   alive: boolean;
 }
 
@@ -191,6 +458,7 @@ export interface VoxelBarrierSpec {
   hp: number;
   measure?: string;
   ownerId?: number;
+  locus?: SpatialLocusData;
 }
 
 export interface VoxelTether {
@@ -220,6 +488,7 @@ export interface VoxelApplyOptions {
   falloff?: number;
   targetMobId?: number;
   sign?: number;
+  isStream?: boolean;
 }
 
 export interface VoxelApplyResult {
@@ -282,6 +551,8 @@ export class VoxelWorld {
   private stepTick = 0;
   private readonly manualAnchor = new Set<number>();
   private readonly manualCloak = new Set<number>();
+  private readonly placementCredit = new Map<number, number>();
+  private readonly transmuteCredit = new Map<number, number>();
 
   constructor(nx: number, ny: number, nz: number, stage = true) {
     this.nx = nx;
@@ -308,6 +579,8 @@ export class VoxelWorld {
     this.heat.fill(0);
     this.mobs.length = 0;
     this.reactionLog.length = 0;
+    this.placementCredit.clear();
+    this.transmuteCredit.clear();
     this.nextId = 1;
 
     // 1. Solid bedrock/stone ground foundation (z = 0..1)
@@ -441,6 +714,8 @@ export class VoxelWorld {
       oiled: 0,
       charge: 0,
       poison: 0,
+      acidCoat: 0,
+      blood: 0,
       vulnerability: 0,
       barrierHp: 0,
       anchored: false,
@@ -505,6 +780,7 @@ export class VoxelWorld {
       maxHp,
       measure: spec.measure ?? 'solid',
       ...(spec.ownerId !== undefined ? { ownerId: spec.ownerId } : {}),
+      ...(spec.locus ? { locus: { ...spec.locus, pos: [spec.center[0], spec.center[1], spec.center[2]] } } : {}),
       alive: true,
     };
     this.barriers.set(channelId, bar);
@@ -516,6 +792,7 @@ export class VoxelWorld {
     const bar = this.barriers.get(channelId);
     if (!bar) return;
     bar.center = [center[0], center[1], center[2]];
+    if (bar.locus) bar.locus = { ...bar.locus, pos: [center[0], center[1], center[2]] };
     this.syncFieldAndBarrierState();
   }
 
@@ -562,11 +839,21 @@ export class VoxelWorld {
     return d <= f.radius + pad ? d : -1;
   }
 
+  private barrierContains(bar: VoxelBarrier, p: Vec3, pad: number): boolean {
+    if (bar.locus && bar.locus.shape && bar.locus.shape.kind !== 'point') {
+      return pointInSpatialLocus(p, bar.locus, 3, pad).inside;
+    }
+    return dist(bar.center, p) <= bar.radius + pad;
+  }
+
   private syncFieldAndBarrierState(): void {
     for (const bar of this.barriers.values()) {
       if (bar.ownerId !== undefined) {
         const owner = this.mobById(bar.ownerId);
-        if (owner) bar.center = [owner.pos[0], owner.pos[1], owner.pos[2]];
+        if (owner) {
+          bar.center = [owner.pos[0], owner.pos[1], owner.pos[2]];
+          if (bar.locus) bar.locus = { ...bar.locus, pos: [owner.pos[0], owner.pos[1], owner.pos[2]] };
+        }
       }
     }
     for (const m of this.mobs) {
@@ -589,14 +876,14 @@ export class VoxelWorld {
       let bHp = 0;
       for (const bar of this.barriers.values()) {
         if (!bar.alive || bar.hp <= 0) continue;
-        if (bar.ownerId === m.id || dist(bar.center, m.pos) <= bar.radius + 0.4) {
+        if (bar.ownerId === m.id || this.barrierContains(bar, m.pos, 0.4)) {
           bHp += bar.hp;
         }
       }
       m.anchored = anchored;
       m.cloaked = cloaked;
       m.barrierHp = bHp;
-      m.vulnerability = clamp(m.poison * 0.012 + weakenSum * 0.5, 0, 3);
+      m.vulnerability = clamp((m.poison + m.acidCoat) * 0.012 + weakenSum * 0.5, 0, 3);
     }
   }
 
@@ -605,6 +892,24 @@ export class VoxelWorld {
       this.brokenBarriers.push(channelId);
     }
     this.brokenBarriersTotal++;
+  }
+
+  damageBarrier(channelId: number, amount: number): { absorbed: number; broken: boolean } {
+    const bar = this.barriers.get(channelId);
+    if (!bar || !bar.alive || bar.hp <= 0 || !(amount > 0)) return { absorbed: 0, broken: false };
+    const dealt = Math.min(bar.hp, amount);
+    bar.hp -= dealt;
+    let broken = false;
+    if (bar.hp <= 1e-9) {
+      bar.hp = 0;
+      bar.alive = false;
+      this.barriers.delete(channelId);
+      this.pushBrokenBarrier(channelId);
+      this.logReaction(bar.center, 'DISPEL!', '#22d3ee');
+      broken = true;
+    }
+    this.syncFieldAndBarrierState();
+    return { absorbed: dealt, broken };
   }
 
   interceptBarriers(
@@ -620,7 +925,10 @@ export class VoxelWorld {
 
     for (const [channelId, bar] of [...this.barriers.entries()]) {
       if (!bar.alive || bar.hp <= 0 || remaining <= 1e-12) continue;
-      const covers = (ownerId !== undefined && bar.ownerId === ownerId) || dist(bar.center, pos) <= bar.radius + 0.45;
+      const isDirectionalCone = bar.locus?.shape?.kind === 'cone';
+      const covers =
+        (!isDirectionalCone && ownerId !== undefined && bar.ownerId === ownerId) ||
+        this.barrierContains(bar, pos, 0.45);
       if (!covers) continue;
       const mult =
         (measure === 'heat' || measure === 'lava') && bar.measure === 'ice'
@@ -706,7 +1014,7 @@ export class VoxelWorld {
       this.heat[i] = 0;
       this.burned++;
       this.reactionsCount++;
-    } else if (c === WATER && this.heat[i]! >= WATER_BOILS) {
+    } else if ((c === WATER || c === BLOOD || c === POISON) && this.heat[i]! >= WATER_BOILS) {
       this.cells[i] = AIR;
       this.damage[i] = 0;
       this.heat[i] = 0;
@@ -869,6 +1177,97 @@ export class VoxelWorld {
     return out;
   }
 
+  private placeBlocksWithCredit(
+    blockCode: number,
+    air: ReadonlyArray<{ x: number; y: number; z: number }>,
+    budget: number,
+  ): { absorbed: number; placed: number } {
+    if (!(budget > 0) || air.length === 0) return { absorbed: 0, placed: 0 };
+    const prev = this.placementCredit.get(blockCode) ?? 0;
+    const maxTotal = air.length * PLACE_BLOCK_COST;
+    const usable = Math.min(budget, Math.max(0, maxTotal - prev));
+    if (!(usable > 0)) return { absorbed: 0, placed: 0 };
+    const total = prev + usable;
+    const n = Math.min(air.length, Math.floor(total / PLACE_BLOCK_COST));
+    for (let k = 0; k < n; k++) {
+      const b = air[k]!;
+      this.setCell(b.x, b.y, b.z, blockCode);
+    }
+    const remAir = air.length - n;
+    if (remAir <= 0) {
+      const needed = Math.max(0, n * PLACE_BLOCK_COST - prev);
+      this.placementCredit.set(blockCode, 0);
+      return { absorbed: clamp(needed, 0, budget), placed: n };
+    }
+    const leftover = clamp(total - n * PLACE_BLOCK_COST, 0, PLACE_BLOCK_COST - 1e-9);
+    this.placementCredit.set(blockCode, leftover);
+    return { absorbed: clamp(usable, 0, budget), placed: n };
+  }
+
+  private airCellsSortedNear(
+    center: Vec3,
+    radius: number,
+    opts?: VoxelApplyOptions,
+  ): Array<{ i: number; x: number; y: number; z: number; w: number }> {
+    return this.blocksIn(center, radius, (c) => c === AIR, {
+      ...(opts?.locus ? { locus: opts.locus } : {}),
+      falloff: 0,
+    }).sort((a, b) => {
+      const da = Math.hypot(a.x + 0.5 - center[0], a.y + 0.5 - center[1], a.z + 0.5 - center[2]);
+      const db = Math.hypot(b.x + 0.5 - center[0], b.y + 0.5 - center[1], b.z + 0.5 - center[2]);
+      return da - db;
+    });
+  }
+
+  /** Imbues a single mob with `measure` and synchronizes its physical coating fields. */
+  imbueMob(m: Mob, measure: string, share: number): number {
+    if (m.hp <= 0 || !(share > 0)) return 0;
+    const base = m.imbued === measure ? m.imbuePower : 0;
+    const room = Math.max(0, 100 - base);
+    const gain = Math.min(room, share * 2);
+    if (gain <= 0) return 0;
+    const used = gain / 2;
+    m.imbued = measure;
+    m.imbuePower = clamp(base + gain, 0, 100);
+    const coatGain = clamp(used * 1.15, 0, 55);
+    switch (measure) {
+      case 'oil':
+        m.oiled = clamp(m.oiled + coatGain, 0, 100);
+        break;
+      case 'water':
+      case 'liquid':
+        m.wet = clamp(m.wet + coatGain, 0, 100);
+        m.burn = Math.max(0, m.burn - coatGain * 0.5);
+        break;
+      case 'poison':
+        m.poison = clamp(m.poison + coatGain, 0, 100);
+        break;
+      case 'acid':
+        m.acidCoat = clamp(m.acidCoat + coatGain, 0, 100);
+        break;
+      case 'heat':
+      case 'lava':
+        m.burn = clamp(m.burn + coatGain, 0, 100);
+        break;
+      case 'frost':
+      case 'ice':
+        m.frost = clamp(m.frost + coatGain, 0, 100);
+        break;
+      case 'electricity':
+      case 'electric':
+        m.charge = clamp(m.charge + coatGain, 0, 100);
+        break;
+      case 'blood':
+        m.blood = clamp(m.blood + coatGain, 0, 100);
+        m.burn = Math.max(0, m.burn - coatGain * 0.4);
+        break;
+      default:
+        break;
+    }
+    this.syncFieldAndBarrierState();
+    return used;
+  }
+
   // ---- Honest Measure Application & Domain Operations ---------------------------------
 
   applyMeasure(
@@ -887,7 +1286,7 @@ export class VoxelWorld {
     }
     const sign = opts?.sign !== undefined && opts.sign < 0 ? -1 : 1;
 
-    // 1. Direct voxel placement for matter measures with positive sign.
+    // 1. Direct voxel placement for non-offensive matter measures with positive sign.
     const placeCode =
       measure === 'solid' ||
       measure === 'stone' ||
@@ -897,60 +1296,67 @@ export class VoxelWorld {
       measure === 'water' ||
       measure === 'liquid' ||
       measure === 'ice' ||
-      measure === 'lava' ||
       measure === 'metal' ||
       measure === 'oil' ||
-      measure === 'acid' ||
       measure === 'gunpowder' ||
-      measure === 'slime'
+      measure === 'slime' ||
+      measure === 'blood'
         ? blockCodeFromName(measure)
         : null;
 
-    if (placeCode !== null && sign > 0 && opts?.targetMobId === undefined && measure !== 'acid' && measure !== 'lava') {
-      const air = this.blocksIn(center, radius, (c) => c === AIR, { ...(opts?.locus ? { locus: opts.locus } : {}), falloff: 0 }).sort(
-        (a, b) => b.w - a.w,
-      );
-      if (air.length === 0) {
-        // Fallback: water/oil can still coat mobs honestly!
-        if (measure === 'water' || measure === 'liquid' || measure === 'oil') {
-          const mobs = this.mobsIn(center, radius, opts);
-          if (mobs.length === 0) return { absorbed: 0, mobHits, blocksAffected, reactions, brokenBarriers };
-          const shares = distribute(amount, mobs.map((t) => t.w));
-          let abs = 0;
-          mobs.forEach(({ m }, k) => {
-            const s = shares[k]!;
-            if (measure === 'oil') {
-              const room = Math.max(0, 100 - m.oiled);
-              const add = Math.min(room, s * 1.5);
-              m.oiled += add;
-              if (add > 0) {
-                abs += add / 1.5;
-                mobHits.push(m);
-              }
-            } else {
-              const room = Math.max(0, 100 - m.wet);
-              const add = Math.min(room, s * 1.6);
-              m.wet += add;
-              m.burn = Math.max(0, m.burn - add * 0.8);
-              if (add > 0) {
-                abs += add / 1.6;
-                mobHits.push(m);
-              }
+    if (placeCode !== null && sign > 0 && opts?.targetMobId === undefined) {
+      const air = this.airCellsSortedNear(center, radius, opts);
+      const isCoatingLiquid =
+        measure === 'water' || measure === 'liquid' || measure === 'oil' || measure === 'blood';
+      const mobs = isCoatingLiquid ? this.mobsIn(center, radius, opts) : [];
+      let abs = 0;
+
+      if (isCoatingLiquid && mobs.length > 0) {
+        const coatBudget = air.length > 0 ? amount * 0.35 : amount;
+        const shares = distribute(coatBudget, mobs.map((t) => t.w));
+        mobs.forEach(({ m }, k) => {
+          const s = shares[k]!;
+          let used = 0;
+          if (measure === 'oil') {
+            const room = Math.max(0, 100 - m.oiled);
+            const add = Math.min(room, s * 1.5);
+            m.oiled += add;
+            used = add / 1.5;
+          } else if (measure === 'blood') {
+            if (m.burn > 0) {
+              const q = Math.min(m.burn, s * 2);
+              m.burn -= q;
+              used += q / 2;
             }
-          });
-          return { absorbed: clamp(abs, 0, amount), mobHits, blocksAffected, reactions, brokenBarriers };
-        }
-        return { absorbed: 0, mobHits, blocksAffected, reactions, brokenBarriers };
+            const remS = Math.max(0, s - used);
+            if (remS > 0) {
+              const add = Math.min(Math.max(0, 100 - m.blood), remS * 1.5);
+              m.blood += add;
+              used += add / 1.5;
+            }
+          } else {
+            const room = Math.max(0, 100 - m.wet);
+            const add = Math.min(room, s * 1.6);
+            m.wet += add;
+            m.burn = Math.max(0, m.burn - add * 0.8);
+            used = add / 1.6;
+          }
+          if (used > 0) {
+            abs += Math.min(s, used);
+            mobHits.push(m);
+          }
+        });
       }
-      const n = Math.min(air.length, Math.floor(amount / PLACE_BLOCK_COST));
-      if (n <= 0) return { absorbed: 0, mobHits, blocksAffected, reactions, brokenBarriers };
-      for (let k = 0; k < n; k++) {
-        const b = air[k]!;
-        this.setCell(b.x, b.y, b.z, placeCode);
-        blocksAffected++;
+
+      const remPlace = Math.max(0, amount - abs);
+      if (air.length > 0 && remPlace > 0) {
+        const placed = this.placeBlocksWithCredit(placeCode, air, remPlace);
+        abs += placed.absorbed;
+        blocksAffected += placed.placed;
       }
+
       return {
-        absorbed: clamp(n * PLACE_BLOCK_COST, 0, amount),
+        absorbed: clamp(abs, 0, amount),
         mobHits,
         blocksAffected,
         reactions,
@@ -961,6 +1367,42 @@ export class VoxelWorld {
     const mobs = this.mobsIn(center, radius, opts);
     let absorbed = 0;
 
+    // 2. Intercept enclosing barriers BEFORE distributing offensive measures to blocks/mobs behind them.
+    const isOffensive =
+      measure === 'heat' ||
+      measure === 'lava' ||
+      measure === 'frost' ||
+      measure === 'kinetic' ||
+      measure === 'electricity' ||
+      measure === 'acid' ||
+      measure === 'poison' ||
+      measure === 'damage' ||
+      measure === 'pierce' ||
+      measure === 'slash' ||
+      measure === 'blunt' ||
+      measure === 'radiance' ||
+      (measure === 'cohesion' && sign < 0);
+
+    let remAmount = amount;
+    if (isOffensive) {
+      const inter = this.interceptBarriers(center, remAmount, measure, opts?.targetMobId);
+      if (inter.intercepted > 0) {
+        absorbed += inter.intercepted;
+        remAmount = inter.remaining;
+        for (const id of inter.broken) brokenBarriers.push(id);
+      }
+      if (remAmount <= 1e-9) {
+        this.syncFieldAndBarrierState();
+        return {
+          absorbed: clamp(absorbed, 0, amount),
+          mobHits,
+          blocksAffected,
+          reactions,
+          brokenBarriers,
+        };
+      }
+    }
+
     switch (measure) {
       case 'heat':
       case 'lava': {
@@ -968,20 +1410,25 @@ export class VoxelWorld {
           ...(opts?.locus ? { locus: opts.locus } : {}),
           ...(opts?.falloff !== undefined ? { falloff: opts.falloff } : {}),
         });
-        if (blocks.length === 0 && mobs.length === 0) {
-          if (measure === 'lava') {
-            const air = this.blocksIn(center, radius, (c) => c === AIR, { ...(opts?.locus ? { locus: opts.locus } : {}), falloff: 0 });
-            const n = Math.min(air.length, Math.floor(amount / PLACE_BLOCK_COST));
-            for (let k = 0; k < n; k++) {
-              this.setCell(air[k]!.x, air[k]!.y, air[k]!.z, LAVA);
-              blocksAffected++;
-            }
-            return { absorbed: clamp(n * PLACE_BLOCK_COST, 0, amount), mobHits, blocksAffected, reactions, brokenBarriers };
+        let effectBudget = remAmount;
+        if (measure === 'lava' && sign > 0 && opts?.targetMobId === undefined) {
+          const air = this.airCellsSortedNear(center, radius, opts);
+          if (air.length > 0) {
+            const placeShare = blocks.length === 0 && mobs.length === 0 ? effectBudget : effectBudget * 0.5;
+            const placed = this.placeBlocksWithCredit(LAVA, air, placeShare);
+            absorbed += placed.absorbed;
+            blocksAffected += placed.placed;
+            effectBudget = Math.max(0, effectBudget - placed.absorbed);
           }
-          const inter = this.interceptBarriers(center, amount, measure);
-          return { absorbed: inter.intercepted, mobHits, blocksAffected, reactions, brokenBarriers: inter.broken };
         }
-        const shares = distribute(amount, [...blocks.map((b) => b.w), ...mobs.map((m) => m.w)]);
+        if ((blocks.length === 0 && mobs.length === 0) || effectBudget <= 1e-9) {
+          break;
+        }
+        const weights = [
+          ...blocks.map((b) => b.w * heatBlockPriority(this.cells[b.i]!)),
+          ...mobs.map((m) => m.w * 8.0),
+        ];
+        const shares = distribute(effectBudget, weights);
         const mult = measure === 'lava' ? HEAT_J_PER_UNIT * 1.35 : HEAT_J_PER_UNIT;
         blocks.forEach((b, k) => {
           const s = shares[k]!;
@@ -991,8 +1438,18 @@ export class VoxelWorld {
             absorbed += usedJ / mult;
             blocksAffected++;
           }
+          const after = this.cells[b.i]!;
           if (sign > 0 && c === GUNPOWDER && this.heat[b.i]! >= GUNPOWDER_IGNITES) {
             this.detonateVoxel(b.x, b.y, b.z, reactions, brokenBarriers);
+          } else if (sign > 0 && c === OIL && after === AIR) {
+            reactions.push(`oil_ignite:${b.x},${b.y},${b.z}`);
+            this.logReaction([b.x + 0.5, b.y + 0.5, b.z + 0.5], 'IGNITE!', '#f97316');
+          } else if (sign > 0 && c === WOOD && after === AIR) {
+            reactions.push(`wood_ignite:${b.x},${b.y},${b.z}`);
+            this.logReaction([b.x + 0.5, b.y + 0.5, b.z + 0.5], 'IGNITE!', '#f97316');
+          } else if (sign > 0 && c === ICE && after === WATER) {
+            reactions.push(`ice_melt:${b.x},${b.y},${b.z}`);
+            this.logReaction([b.x + 0.5, b.y + 0.5, b.z + 0.5], 'MELT!', '#38bdf8');
           }
         });
         mobs.forEach(({ m }, k) => {
@@ -1012,6 +1469,7 @@ export class VoxelWorld {
               m.oiled = 0;
               this.reactionsCount++;
               reactions.push(`mob_oil_ignition:${m.id}`);
+              this.logReaction(m.pos, 'IGNITE!', '#f97316');
             }
           }
           if (used > 0) {
@@ -1028,14 +1486,27 @@ export class VoxelWorld {
           ...(opts?.falloff !== undefined ? { falloff: opts.falloff } : {}),
         });
         if (blocks.length === 0 && mobs.length === 0) {
-          return { absorbed: 0, mobHits, blocksAffected, reactions, brokenBarriers };
+          break;
         }
-        const shares = distribute(amount, [...blocks.map((b) => b.w), ...mobs.map((m) => m.w)]);
+        const weights = [
+          ...blocks.map((b) => b.w * frostBlockPriority(this.cells[b.i]!)),
+          ...mobs.map((m) => m.w * 8.0),
+        ];
+        const shares = distribute(remAmount, weights);
         blocks.forEach((b, k) => {
+          const before = this.cells[b.i]!;
           const usedJ = this.coolBlock(b.i, shares[k]! * HEAT_J_PER_UNIT);
           if (usedJ > 0) {
             absorbed += usedJ / HEAT_J_PER_UNIT;
             blocksAffected++;
+          }
+          const after = this.cells[b.i]!;
+          if (before === WATER && after === ICE) {
+            reactions.push(`water_freeze:${b.x},${b.y},${b.z}`);
+            this.logReaction([b.x + 0.5, b.y + 0.5, b.z + 0.5], 'FREEZE!', '#67e8f9');
+          } else if (before === LAVA && after === STONE) {
+            reactions.push(`lava_quench:${b.x},${b.y},${b.z}`);
+            this.logReaction([b.x + 0.5, b.y + 0.5, b.z + 0.5], 'STONE!', '#94a3b8');
           }
         });
         mobs.forEach(({ m }, k) => {
@@ -1067,11 +1538,10 @@ export class VoxelWorld {
           ...(opts?.falloff !== undefined ? { falloff: opts.falloff } : {}),
         });
         if (blocks.length === 0 && mobs.length === 0) {
-          const inter = this.interceptBarriers(center, amount, 'kinetic');
-          return { absorbed: inter.intercepted, mobHits, blocksAffected, reactions, brokenBarriers: inter.broken };
+          break;
         }
-        const mobPortion = mobs.length > 0 ? amount * (blocks.length > 0 ? 0.6 : 1.0) : 0;
-        const blockPortion = amount - mobPortion;
+        const mobPortion = mobs.length > 0 ? remAmount * (blocks.length > 0 ? 0.6 : 1.0) : 0;
+        const blockPortion = remAmount - mobPortion;
         if (mobs.length > 0 && mobPortion > 0) {
           const shares = distribute(mobPortion, mobs.map((t) => t.w));
           mobs.forEach(({ m }, k) => {
@@ -1119,10 +1589,9 @@ export class VoxelWorld {
           ...(opts?.falloff !== undefined ? { falloff: opts.falloff } : {}),
         });
         if (blocks.length === 0 && mobs.length === 0) {
-          const inter = this.interceptBarriers(center, amount, 'electricity');
-          return { absorbed: inter.intercepted, mobHits, blocksAffected, reactions, brokenBarriers: inter.broken };
+          break;
         }
-        const shares = distribute(amount, [...mobs.map((m) => m.w), ...blocks.map((b) => b.w * 0.4)]);
+        const shares = distribute(remAmount, [...mobs.map((m) => m.w), ...blocks.map((b) => b.w * 0.4)]);
         mobs.forEach(({ m }, k) => {
           const s = shares[k]!;
           const cond = 1 + m.wet * 0.02;
@@ -1163,16 +1632,21 @@ export class VoxelWorld {
           ...(opts?.locus ? { locus: opts.locus } : {}),
           ...(opts?.falloff !== undefined ? { falloff: opts.falloff } : {}),
         });
-        if (blocks.length === 0 && mobs.length === 0) {
-          const air = this.blocksIn(center, radius, (c) => c === AIR, { ...(opts?.locus ? { locus: opts.locus } : {}), falloff: 0 });
-          const n = Math.min(air.length, Math.floor(amount / PLACE_BLOCK_COST));
-          for (let k = 0; k < n; k++) {
-            this.setCell(air[k]!.x, air[k]!.y, air[k]!.z, ACID);
-            blocksAffected++;
+        let effectBudget = remAmount;
+        if (sign > 0 && opts?.targetMobId === undefined) {
+          const air = this.airCellsSortedNear(center, radius, opts);
+          if (air.length > 0) {
+            const placeShare = blocks.length === 0 && mobs.length === 0 ? effectBudget : effectBudget * 0.5;
+            const placed = this.placeBlocksWithCredit(ACID, air, placeShare);
+            absorbed += placed.absorbed;
+            blocksAffected += placed.placed;
+            effectBudget = Math.max(0, effectBudget - placed.absorbed);
           }
-          return { absorbed: clamp(n * PLACE_BLOCK_COST, 0, amount), mobHits, blocksAffected, reactions, brokenBarriers };
         }
-        const shares = distribute(amount, [...blocks.map((b) => b.w), ...mobs.map((m) => m.w)]);
+        if ((blocks.length === 0 && mobs.length === 0) || effectBudget <= 1e-9) {
+          break;
+        }
+        const shares = distribute(effectBudget, [...blocks.map((b) => b.w), ...mobs.map((m) => m.w * 4.0)]);
         blocks.forEach((b, k) => {
           const usedJ = this.breakBlock(b.i, shares[k]! * BREAK_J_PER_UNIT * 1.15);
           if (usedJ > 0) {
@@ -1182,13 +1656,47 @@ export class VoxelWorld {
         });
         mobs.forEach(({ m }, k) => {
           const s = shares[blocks.length + k]!;
-          const pRoom = Math.max(0, 100 - m.poison);
-          const pAdd = Math.min(pRoom, s * 1.1);
-          m.poison += pAdd;
-          let used = (pAdd / 1.1) * 0.35;
+          const aRoom = Math.max(0, 100 - m.acidCoat);
+          const aAdd = Math.min(aRoom, s * 1.1);
+          m.acidCoat += aAdd;
+          let used = (aAdd / 1.1) * 0.35;
           const rem = Math.max(0, s - used);
           if (rem > 0) {
             used += this.damageMob(m, rem * 0.85, 'acid', brokenBarriers);
+          }
+          if (used > 0) {
+            absorbed += Math.min(s, used);
+            mobHits.push(m);
+          }
+        });
+        break;
+      }
+
+      case 'poison': {
+        let effectBudget = remAmount;
+        if (sign > 0 && opts?.targetMobId === undefined) {
+          const air = this.airCellsSortedNear(center, radius, opts);
+          if (air.length > 0) {
+            const placeShare = mobs.length === 0 ? effectBudget : effectBudget * 0.5;
+            const placed = this.placeBlocksWithCredit(POISON, air, placeShare);
+            absorbed += placed.absorbed;
+            blocksAffected += placed.placed;
+            effectBudget = Math.max(0, effectBudget - placed.absorbed);
+          }
+        }
+        if (mobs.length === 0 || effectBudget <= 1e-9) {
+          break;
+        }
+        const shares = distribute(effectBudget, mobs.map((m) => m.w));
+        mobs.forEach(({ m }, k) => {
+          const s = shares[k]!;
+          const pRoom = Math.max(0, 100 - m.poison);
+          const pAdd = Math.min(pRoom, s * 1.2);
+          m.poison += pAdd;
+          let used = (pAdd / 1.2) * 0.45;
+          const rem = Math.max(0, s - used);
+          if (rem > 0) {
+            used += this.damageMob(m, rem, 'poison', brokenBarriers);
           }
           if (used > 0) {
             absorbed += Math.min(s, used);
@@ -1202,13 +1710,13 @@ export class VoxelWorld {
       case 'healing':
       case 'vitality': {
         if (measure === 'cohesion' && sign < 0) {
-          const res = this.excavateVoxels(center, radius, amount);
+          const res = this.excavateVoxels(center, radius, remAmount);
           return {
-            absorbed: res.absorbed,
+            absorbed: clamp(absorbed + res.absorbed, 0, amount),
             mobHits,
             blocksAffected: res.brokenCount,
             reactions,
-            brokenBarriers: res.brokenBarriers,
+            brokenBarriers: [...brokenBarriers, ...res.brokenBarriers],
           };
         }
         const damagedBlocks = this.blocksIn(center, radius, (c) => HARDNESS[c] !== undefined, {
@@ -1242,28 +1750,17 @@ export class VoxelWorld {
       case 'pierce':
       case 'slash':
       case 'blunt':
-      case 'poison':
       case 'radiance': {
-        const blocks =
-          measure === 'poison'
-            ? []
-            : this.blocksIn(center, radius, (c) => HARDNESS[c] !== undefined, {
-                ...(opts?.locus ? { locus: opts.locus } : {}),
-              });
+        const blocks = this.blocksIn(center, radius, (c) => HARDNESS[c] !== undefined, {
+          ...(opts?.locus ? { locus: opts.locus } : {}),
+        });
         if (blocks.length === 0 && mobs.length === 0) {
-          const inter = this.interceptBarriers(center, amount, measure);
-          return { absorbed: inter.intercepted, mobHits, blocksAffected, reactions, brokenBarriers: inter.broken };
+          break;
         }
-        const shares = distribute(amount, [...mobs.map((m) => m.w), ...blocks.map((b) => b.w * 0.5)]);
+        const shares = distribute(remAmount, [...mobs.map((m) => m.w), ...blocks.map((b) => b.w * 0.5)]);
         mobs.forEach(({ m }, k) => {
           const s = shares[k]!;
           let used = 0;
-          if (measure === 'poison') {
-            const pRoom = Math.max(0, 100 - m.poison);
-            const pAdd = Math.min(pRoom, s * 1.2);
-            m.poison += pAdd;
-            used += (pAdd / 1.2) * 0.45;
-          }
           if (measure === 'radiance' && m.cloaked) this.manualCloak.delete(m.id);
           const rem = Math.max(0, s - used);
           if (rem > 0) {
@@ -1304,20 +1801,52 @@ export class VoxelWorld {
     targetBlock: number,
     amount: number,
     fromFilter?: (code: number) => boolean,
-  ): { absorbed: number; convertedCount: number } {
+    locus?: SpatialLocusData,
+  ): { absorbed: number; convertedCount: number; hitPos?: Vec3 } {
     if (!(amount > 0)) return { absorbed: 0, convertedCount: 0 };
-    const targets = this.blocksIn(center, radius, (c) => {
-      if (c === AIR || c === targetBlock) return false;
-      return fromFilter ? fromFilter(c) : true;
-    }).sort((a, b) => b.w - a.w);
+    const preferFluids = isFluidBlock(targetBlock);
+    const targets = this.blocksIn(
+      center,
+      radius,
+      (c) => {
+        if (c === AIR || c === targetBlock) return false;
+        return fromFilter ? fromFilter(c) : true;
+      },
+      locus ? { locus } : undefined,
+    ).sort((a, b) => {
+      if (preferFluids) {
+        const fa = isFluidBlock(this.cells[a.i]!) ? 1 : 0;
+        const fb = isFluidBlock(this.cells[b.i]!) ? 1 : 0;
+        if (fa !== fb) return fb - fa;
+      }
+      return b.w - a.w;
+    });
     if (targets.length === 0) return { absorbed: 0, convertedCount: 0 };
-    const n = Math.min(targets.length, Math.floor(amount / PLACE_BLOCK_COST));
-    if (n <= 0) return { absorbed: 0, convertedCount: 0 };
+    const prev = this.transmuteCredit.get(targetBlock) ?? 0;
+    const maxTotal = targets.length * PLACE_BLOCK_COST;
+    const usable = Math.min(amount, Math.max(0, maxTotal - prev));
+    if (!(usable > 0)) return { absorbed: 0, convertedCount: 0 };
+    const total = prev + usable;
+    const n = Math.min(targets.length, Math.floor(total / PLACE_BLOCK_COST));
     for (let k = 0; k < n; k++) {
       const b = targets[k]!;
       this.setCell(b.x, b.y, b.z, targetBlock);
     }
-    return { absorbed: clamp(n * PLACE_BLOCK_COST, 0, amount), convertedCount: n };
+    const remTargets = targets.length - n;
+    let absorbed: number;
+    if (remTargets <= 0) {
+      absorbed = clamp(Math.max(0, n * PLACE_BLOCK_COST - prev), 0, amount);
+      this.transmuteCredit.set(targetBlock, 0);
+    } else {
+      absorbed = clamp(usable, 0, amount);
+      this.transmuteCredit.set(targetBlock, clamp(total - n * PLACE_BLOCK_COST, 0, PLACE_BLOCK_COST - 1e-9));
+    }
+    const first = targets[0];
+    return {
+      absorbed,
+      convertedCount: n,
+      ...(first ? { hitPos: [first.x + 0.5, first.y + 0.5, first.z + 0.5] as Vec3 } : {}),
+    };
   }
 
   excavateVoxels(
@@ -1366,29 +1895,38 @@ export class VoxelWorld {
     let rem = amount;
     let absorbed = 0;
     for (const [id, f] of [...this.fields.entries()]) {
-      if (rem < 5) break;
+      if (rem <= 1e-6) break;
+      if (f.locus?.tag === 'caster') continue;
       if (dist(center, f.center) <= radius + f.radius) {
-        this.fields.delete(id);
-        removedFields.push(id);
-        const spent = Math.min(rem, 15);
-        rem -= spent;
-        absorbed += spent;
+        const cost = Math.max(12, Math.abs(f.strength) * 18);
+        if (rem >= cost * 0.5) {
+          this.fields.delete(id);
+          removedFields.push(id);
+          const spent = Math.min(rem, cost);
+          rem -= spent;
+          absorbed += spent;
+        }
       }
     }
     for (const [id, bar] of [...this.barriers.entries()]) {
-      if (rem < 5) break;
+      if (rem <= 1e-6) break;
+      if (!bar.alive || bar.hp <= 0) continue;
+      if (bar.locus?.tag === 'caster') continue;
       if (dist(center, bar.center) <= radius + bar.radius) {
-        this.barriers.delete(id);
-        removedBarriers.push(id);
-        const spent = Math.min(rem, 15);
-        rem -= spent;
-        absorbed += spent;
+        const res = this.damageBarrier(id, rem);
+        if (res.absorbed > 0) {
+          rem -= res.absorbed;
+          absorbed += res.absorbed;
+          if (res.broken) removedBarriers.push(id);
+        }
       }
     }
     for (const [id, t] of [...this.tethers.entries()]) {
       if (rem < 5) break;
       const a = this.mobById(t.aId);
-      if (a && dist(center, a.pos) <= radius + 0.5) {
+      const hitA = a !== undefined && dist(center, a.pos) <= radius + 0.5;
+      const hitAnchor = t.anchor !== undefined && dist(center, t.anchor) <= radius + 0.5;
+      if (hitA || hitAnchor) {
         this.tethers.delete(id);
         removedTethers.push(id);
         const spent = Math.min(rem, 12);
@@ -1399,7 +1937,7 @@ export class VoxelWorld {
     for (const m of this.alive()) {
       if (rem <= 0) break;
       if (dist(center, m.pos) > radius + 0.5) continue;
-      const dirt = m.burn + m.frost + m.oiled + m.charge + m.poison + m.imbuePower;
+      const dirt = m.burn + m.frost + m.oiled + m.charge + m.poison + m.acidCoat + m.blood + m.imbuePower;
       if (dirt <= 0) continue;
       const ratio = clamp((rem * 3) / dirt, 0, 1);
       const cleared = dirt * ratio;
@@ -1408,6 +1946,8 @@ export class VoxelWorld {
       m.oiled *= 1 - ratio;
       m.charge *= 1 - ratio;
       m.poison *= 1 - ratio;
+      m.acidCoat *= 1 - ratio;
+      m.blood *= 1 - ratio;
       m.imbuePower *= 1 - ratio;
       if (m.imbuePower < 1) m.imbued = null;
       const spent = Math.min(rem, cleared / 3);
@@ -1432,13 +1972,9 @@ export class VoxelWorld {
     let absorbed = 0;
     const hits: Mob[] = [];
     for (const { m } of mobs) {
-      const base = m.imbued === measure ? m.imbuePower : 0;
-      const room = Math.max(0, 100 - base);
-      const gain = Math.min(room, share * 2);
-      if (gain <= 0) continue;
-      m.imbued = measure;
-      m.imbuePower = clamp(base + gain, 0, 100);
-      absorbed += gain / 2;
+      const used = this.imbueMob(m, measure, share);
+      if (used <= 0) continue;
+      absorbed += used;
       hits.push(m);
     }
     return { absorbed: clamp(absorbed, 0, amount), hits };
@@ -1448,16 +1984,20 @@ export class VoxelWorld {
     center: Vec3,
     radius: number,
     amount: number,
+    catalystMeasure?: string,
+    locus?: SpatialLocusData,
   ): { absorbed: number; reactions: string[]; brokenBarriers: number[] } {
     const reactions: string[] = [];
     const brokenBarriers: number[] = [];
     if (!(amount > 0)) return { absorbed: 0, reactions, brokenBarriers };
+    const cat = catalystMeasure === 'electric' ? 'electricity' : catalystMeasure;
     let rem = amount;
     let absorbed = 0;
     const blocks = this.blocksIn(
       center,
       radius,
       (c) => c === GUNPOWDER || c === OIL || c === ICE || c === LAVA || c === ACID,
+      locus ? { locus } : undefined,
     );
     for (const b of blocks) {
       if (rem < 5) break;
@@ -1472,6 +2012,7 @@ export class VoxelWorld {
         this.burned++;
         this.reactionsCount++;
         reactions.push(`oil_ignite:${b.x},${b.y},${b.z}`);
+        this.logReaction([b.x + 0.5, b.y + 0.5, b.z + 0.5], 'IGNITE!', '#f97316');
         for (const [dx, dy, dz] of NEIGHBORS_6) {
           if (this.inside(b.x + dx, b.y + dy, b.z + dz)) {
             this.heatBlock(this.idx(b.x + dx, b.y + dy, b.z + dz), 700);
@@ -1484,6 +2025,7 @@ export class VoxelWorld {
         this.setCell(b.x, b.y, b.z, WATER);
         this.reactionsCount++;
         reactions.push(`ice_melt:${b.x},${b.y},${b.z}`);
+        this.logReaction([b.x + 0.5, b.y + 0.5, b.z + 0.5], 'MELT!', '#38bdf8');
         const spent = Math.min(rem, 10);
         rem -= spent;
         absorbed += spent;
@@ -1491,6 +2033,7 @@ export class VoxelWorld {
         this.setCell(b.x, b.y, b.z, STONE);
         this.reactionsCount++;
         reactions.push(`lava_quench:${b.x},${b.y},${b.z}`);
+        this.logReaction([b.x + 0.5, b.y + 0.5, b.z + 0.5], 'STONE!', '#94a3b8');
         const spent = Math.min(rem, 10);
         rem -= spent;
         absorbed += spent;
@@ -1503,11 +2046,107 @@ export class VoxelWorld {
         this.setCell(b.x, b.y, b.z, AIR);
         this.reactionsCount++;
         reactions.push(`acid_surge:${b.x},${b.y},${b.z}`);
+        this.logReaction([b.x + 0.5, b.y + 0.5, b.z + 0.5], 'CORRODE!', '#a3e635');
         const spent = Math.min(rem, 12);
         rem -= spent;
         absorbed += spent;
       }
     }
+
+    // Catalyze oiled, wet, coated, or imbued mobs inside the region.
+    const isIgniteCat =
+      cat === undefined ||
+      cat === 'heat' ||
+      cat === 'lava' ||
+      cat === 'electricity' ||
+      cat === 'mana' ||
+      cat === 'radiance' ||
+      cat === 'oil' ||
+      cat === 'damage';
+    const mobs = this.mobsIn(center, radius, locus ? { locus } : undefined);
+    for (const { m } of mobs) {
+      if (rem < 2 || m.hp <= 0) break;
+      let reacted = false;
+      if (m.oiled > 5 && (isIgniteCat || m.burn > 0 || m.imbued === 'heat' || m.imbued === 'lava')) {
+        const burst = Math.min(rem, 16 + m.oiled * 0.45);
+        m.burn = clamp(m.burn + 35 + m.oiled * 0.7, 0, 100);
+        m.oiled = 0;
+        this.damageMob(m, burst, 'heat', brokenBarriers);
+        this.reactionsCount++;
+        reactions.push(`mob_oil_ignition:${m.id}`);
+        this.logReaction(m.pos, 'IGNITE!', '#f97316');
+        reacted = true;
+      }
+      if (m.hp > 0 && m.wet > 5 && (cat === 'electricity' || m.charge > 15 || m.imbued === 'electricity')) {
+        const burst = Math.min(rem, 18 + m.wet * 0.4);
+        m.charge = clamp(m.charge + 35, 0, 100);
+        this.damageMob(m, burst * 1.35, 'electricity', brokenBarriers);
+        this.reactionsCount++;
+        reactions.push(`mob_wet_shock:${m.id}`);
+        this.logReaction(m.pos, 'SHOCK!', '#facc15');
+        reacted = true;
+      } else if (m.hp > 0 && m.wet > 5 && (cat === 'frost' || cat === 'ice' || m.frost > 15 || m.imbued === 'frost')) {
+        m.frost = clamp(m.frost + 35 + m.wet * 0.6, 0, 100);
+        m.wet = 0;
+        this.damageMob(m, Math.min(rem, 14), 'frost', brokenBarriers);
+        this.reactionsCount++;
+        reactions.push(`mob_flash_freeze:${m.id}`);
+        this.logReaction(m.pos, 'FREEZE!', '#67e8f9');
+        reacted = true;
+      } else if (m.hp > 0 && m.wet > 5 && (cat === 'heat' || cat === 'lava' || m.burn > 5)) {
+        const burst = Math.min(rem, 12 + m.wet * 0.3);
+        m.wet = 0;
+        this.damageMob(m, burst, 'heat', brokenBarriers);
+        this.reactionsCount++;
+        reactions.push(`mob_steam_scald:${m.id}`);
+        this.logReaction(m.pos, 'STEAM!', '#cbd5e1');
+        reacted = true;
+      }
+      if (m.hp > 0 && m.acidCoat > 5) {
+        const burst = Math.min(rem, 10 + m.acidCoat * 0.5);
+        this.damageMob(m, burst, 'acid', brokenBarriers);
+        m.acidCoat *= 0.5;
+        this.reactionsCount++;
+        reactions.push(`mob_acid_surge:${m.id}`);
+        this.logReaction(m.pos, 'CORRODE!', '#a3e635');
+        reacted = true;
+      }
+      if (m.hp > 0 && m.poison > 5) {
+        const burst = Math.min(rem, 10 + m.poison * 0.45);
+        this.damageMob(m, burst, 'poison', brokenBarriers);
+        m.poison *= 0.5;
+        this.reactionsCount++;
+        reactions.push(`mob_toxic_flare:${m.id}`);
+        this.logReaction(m.pos, 'TOXIC!', '#22c55e');
+        reacted = true;
+      }
+      if (m.hp > 0 && m.blood > 5) {
+        const burst = Math.min(rem, 10 + m.blood * 0.4);
+        this.damageMob(m, burst, 'damage', brokenBarriers);
+        m.blood *= 0.5;
+        this.reactionsCount++;
+        reactions.push(`mob_blood_catalysis:${m.id}`);
+        this.logReaction(m.pos, 'HEMO!', '#dc2626');
+        reacted = true;
+      }
+      if (m.hp > 0 && !reacted && (m.burn > 8 || m.frost > 15 || m.charge > 15 || m.imbuePower > 10)) {
+        const primed = Math.max(m.burn, m.frost, m.charge, m.imbuePower);
+        const burst = Math.min(rem, 8 + primed * 0.35);
+        this.damageMob(m, burst, cat ?? m.imbued ?? 'damage', brokenBarriers);
+        m.imbuePower *= 0.5;
+        if (m.imbuePower < 1) m.imbued = null;
+        this.reactionsCount++;
+        reactions.push(`mob_catalyze_flare:${m.id}`);
+        this.logReaction(m.pos, 'CATALYZE!', '#f59e0b');
+        reacted = true;
+      }
+      if (reacted) {
+        const spent = Math.min(rem, 20);
+        rem -= spent;
+        absorbed += spent;
+      }
+    }
+    this.syncFieldAndBarrierState();
     return { absorbed: clamp(absorbed, 0, amount), reactions, brokenBarriers };
   }
 
@@ -1573,12 +2212,21 @@ export class VoxelWorld {
             .sort((a, b) => dist(mobIdOrCenter, a.pos) - dist(mobIdOrCenter, b.pos))[0];
     if (!m) return { moved: false, reason: 'not_found' };
     if (m.anchored) return { moved: false, mob: m, reason: 'anchored' };
-    const dest: Vec3 = [
+    const dest: [number, number, number] = [
       clamp(destination[0], 0.5, this.nx - 0.5),
       clamp(destination[1], 0.5, this.ny - 0.5),
       clamp(destination[2], 0.5, this.nz - 0.5),
     ];
-    if (this.solidAt(dest)) return { moved: false, mob: m, reason: 'blocked' };
+    if (this.solidAt(dest)) {
+      let zClear = Math.floor(dest[2]) + 1;
+      while (zClear + 0.35 <= this.nz - 0.5 && this.solidAt([dest[0], dest[1], zClear + 0.35])) {
+        zClear++;
+      }
+      if (zClear + 0.35 > this.nz - 0.5 || this.solidAt([dest[0], dest[1], zClear + 0.35])) {
+        return { moved: false, mob: m, reason: 'blocked' };
+      }
+      dest[2] = zClear + 0.35;
+    }
     const from: Vec3 = [m.pos[0], m.pos[1], m.pos[2]];
     m.pos[0] = dest[0];
     m.pos[1] = dest[1];
@@ -1613,20 +2261,26 @@ export class VoxelWorld {
   ): VoxelRaycastHit | null {
     if (!(maxDist > 0)) return null;
     const dir = norm(dirIn);
-    const steps = Math.max(1, Math.ceil(maxDist / 0.15));
+
+    // Analytic intersection against all shaped 3D barriers first (clamps voxel/mob march).
+    let barrierHit: VoxelRaycastHit | null = null;
+    for (const bar of this.barriers.values()) {
+      if (!bar.alive || bar.hp <= 0) continue;
+      const limit = barrierHit ? barrierHit.t : maxDist;
+      const hit = raycast3DBarrier(origin, dir, limit, bar);
+      if (hit && (!barrierHit || hit.t < barrierHit.t)) {
+        barrierHit = { kind: 'barrier', t: hit.t, point: hit.point, normal: hit.normal, id: bar.channelId };
+      }
+    }
+
+    const marchDist = barrierHit ? barrierHit.t : maxDist;
+    const steps = Math.max(1, Math.ceil(marchDist / 0.15));
     const ignore = opts?.ignoreMobIds ?? [];
     let prev: Vec3 = [origin[0], origin[1], origin[2]];
 
     for (let k = 1; k <= steps; k++) {
-      const t = (k / steps) * maxDist;
+      const t = (k / steps) * marchDist;
       const p: Vec3 = [origin[0] + dir[0] * t, origin[1] + dir[1] * t, origin[2] + dir[2] * t];
-
-      for (const bar of this.barriers.values()) {
-        if (!bar.alive || bar.hp <= 0) continue;
-        if (dist(p, bar.center) <= bar.radius) {
-          return { kind: 'barrier', t, point: p, normal: norm(sub(p, bar.center), [0, 0, 1]), id: bar.channelId };
-        }
-      }
 
       for (const m of this.alive()) {
         if (ignore.includes(m.id)) continue;
@@ -1656,7 +2310,7 @@ export class VoxelWorld {
       }
       prev = p;
     }
-    return null;
+    return barrierHit;
   }
 
   querySubstance(center: Vec3, radius: number, substance: string): VoxelSubstanceQuery {
@@ -1691,9 +2345,11 @@ export class VoxelWorld {
       if (substance === 'heat' || substance === 'fire') val = m.burn;
       else if (substance === 'frost') val = m.frost;
       else if (substance === 'water' || substance === 'liquid' || substance === 'wet') val = m.wet;
+      else if (substance === 'blood') val = m.blood;
       else if (substance === 'oil' || substance === 'oiled') val = m.oiled;
       else if (substance === 'electricity' || substance === 'charge') val = m.charge;
-      else if (substance === 'acid' || substance === 'poison') val = m.poison;
+      else if (substance === 'acid') val = m.acidCoat;
+      else if (substance === 'poison') val = m.poison;
       else if (substance === 'mob') val = m.hp;
       else if (m.imbued === substance) val = m.imbuePower;
       if (val > 0) {
@@ -1732,7 +2388,7 @@ export class VoxelWorld {
               if (!this.inside(nx, ny, nz)) continue;
               const ni = this.idx(nx, ny, nz);
               const nc = this.cells[ni]!;
-              if (nc === WATER) {
+              if (nc === WATER || nc === BLOOD) {
                 this.setCell(x, y, z, STONE);
                 this.setCell(nx, ny, nz, AIR);
                 this.reactionsCount++;
@@ -2011,14 +2667,20 @@ export class VoxelWorld {
       if (cellHere === WATER) {
         m.wet = clamp(m.wet + 30 * dt, 0, 100);
         m.burn = Math.max(0, m.burn - 40 * dt);
+      } else if (cellHere === BLOOD) {
+        m.blood = clamp(m.blood + 25 * dt, 0, 100);
+        m.burn = Math.max(0, m.burn - 35 * dt);
       } else if (cellHere === LAVA) {
         m.burn = clamp(m.burn + 45 * dt, 0, 100);
         this.damageMob(m, 35 * dt, 'lava', stepBroken);
       } else if (cellHere === OIL) {
         m.oiled = clamp(m.oiled + 25 * dt, 0, 100);
       } else if (cellHere === ACID) {
-        m.poison = clamp(m.poison + 25 * dt, 0, 100);
+        m.acidCoat = clamp(m.acidCoat + 25 * dt, 0, 100);
         this.damageMob(m, 22 * dt, 'acid', stepBroken);
+      } else if (cellHere === POISON) {
+        m.poison = clamp(m.poison + 25 * dt, 0, 100);
+        this.damageMob(m, 14 * dt, 'poison', stepBroken);
       }
 
       // Status ticks.
@@ -2026,12 +2688,17 @@ export class VoxelWorld {
         this.damageMob(m, m.burn * 0.4 * dt, 'heat', stepBroken);
         m.burn *= Math.exp(-0.25 * dt);
       }
+      if (m.hp > 0 && m.acidCoat > 0) {
+        this.damageMob(m, m.acidCoat * 0.32 * dt, 'acid', stepBroken);
+        m.acidCoat *= Math.exp(-0.18 * dt);
+      }
       if (m.hp > 0 && m.poison > 0) {
         this.damageMob(m, m.poison * 0.28 * dt, 'poison', stepBroken);
         m.poison *= Math.exp(-0.18 * dt);
       }
       m.frost *= Math.exp(-0.15 * dt);
       m.wet *= Math.exp(-0.08 * dt);
+      m.blood *= Math.exp(-0.08 * dt);
       m.charge *= Math.exp(-0.35 * dt);
     }
 
@@ -2070,6 +2737,8 @@ export class VoxelWorld {
       metalBlocks: this.countBlocks(METAL),
       acidBlocks: this.countBlocks(ACID),
       gunpowderBlocks: this.countBlocks(GUNPOWDER),
+      bloodBlocks: this.countBlocks(BLOOD),
+      poisonBlocks: this.countBlocks(POISON),
       activeFields: this.fields.size,
       activeBarriers: this.barriers.size,
       activeTethers: this.tethers.size,

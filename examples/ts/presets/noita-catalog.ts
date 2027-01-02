@@ -26,6 +26,7 @@ import {
   makeLifNode,
   makeSubgraph,
   type AreaShaperConcept,
+  type BoltGraphOptions,
   type EffectSpec,
 } from "./builders.ts";
 import {
@@ -148,6 +149,60 @@ function spell(
 /* 2. Distinct Topological Graph Archetype Builders                          */
 /* ========================================================================= */
 
+/** Single-shot ballistic bolt gated by hold(0.02s) so one click emits one clean volley at any budget. */
+function makeSingleShotBoltGraph(opts: BoltGraphOptions): V1GraphDoc {
+  const entryMeasure = opts.entryMeasure ?? "mana";
+  const carrierMeasure = opts.carrierMeasure ?? entryMeasure;
+  const nodes: V1NodeDoc[] = [
+    makeEntryNode("in", entryMeasure),
+    makeConceptNode("gate", "hold", { duration: 0.02 }, entryMeasure),
+  ];
+  const channels: V1ChannelDoc[] = [makeChannel("in", "gate", { weight: 1 })];
+  let cursor = "gate";
+  let cursorExit: "rest" | "match" = "rest";
+
+  if (opts.scatter) {
+    nodes.push(makeConceptNode("scatter", "scatter", opts.scatter as Record<string, number>, carrierMeasure));
+    channels.push(makeChannel(cursor, "scatter", { exit: cursorExit, weight: 1 }));
+    cursor = "scatter";
+    cursorExit = "match";
+  }
+
+  nodes.push(
+    makeConceptNode("proj", "projectile", opts.projectile as Record<string, number> | undefined, carrierMeasure),
+  );
+  channels.push(makeChannel(cursor, "proj", { exit: cursorExit, weight: 1 }));
+
+  if (opts.trail) {
+    const trailW = dyadicShare(Math.min(0.25, opts.trail.weight ?? 0.2), 1);
+    nodes.push(makeConceptNode("trail", opts.trail.concept ?? "manifest", opts.trail.params, opts.trail.measure));
+    channels.push(makeChannel("proj", "trail", { exit: "flow", weight: trailW }));
+  }
+
+  const payloads: readonly EffectSpec[] =
+    opts.payloads && opts.payloads.length > 0
+      ? opts.payloads
+      : [{ concept: opts.payloadConcept ?? "manifest", measure: opts.payloadMeasure ?? "damage", params: opts.payloadParams, weight: 1 }];
+
+  if (opts.impactArea) {
+    nodes.push(
+      makeConceptNode("area", opts.impactArea.concept, opts.impactArea.params, opts.impactArea.measure ?? carrierMeasure),
+    );
+    channels.push(makeChannel("proj", "area", { exit: "match", weight: 1 }));
+    wireEffects(nodes, channels, "area", "flow", payloads, "hit", 1);
+  } else {
+    wireEffects(nodes, channels, "proj", "match", payloads, "hit", 1);
+  }
+
+  if (opts.onExpire) {
+    const expW = dyadicShare(opts.onExpire.weight ?? 1, 1);
+    nodes.push(makeConceptNode("expire", opts.onExpire.concept ?? "manifest", opts.onExpire.params, opts.onExpire.measure));
+    channels.push(makeChannel("proj", "expire", { exit: "rest", weight: expW }));
+  }
+
+  return directGraph(opts.lexicon ?? detectLexiconFromNodes(nodes), nodes, channels, opts.id, opts.doc);
+}
+
 /** Downrange aimed area spell: raycast(maxRange) --MATCH/REST--> (bind_surface?) -> area_* -> effects. */
 function makeAimedAreaGraph(opts: {
   id: string;
@@ -207,16 +262,14 @@ function makeRelaySpellGraph(opts: {
   payloadSub: V1SubgraphDoc;
 }): V1GraphDoc {
   const cMeasure = opts.carrierMeasure ?? "mana";
-  const lifTh = opts.carrierLif?.threshold ?? 65;
-  const lifLeak = opts.carrierLif?.leak ?? 6.0;
   const cNodes: V1NodeDoc[] = [
     makeEntryNode("in", "mana"),
-    makeLifNode("lif", "mana", lifTh, lifLeak),
+    makeConceptNode("gate", "hold", { duration: 0.02 }, "mana"),
     makeConceptNode("proj", "projectile", opts.carrierProj as Record<string, number>, cMeasure),
   ];
   const cChans: V1ChannelDoc[] = [
-    makeChannel("in", "lif", { weight: 1 }),
-    makeChannel("lif", "proj", { weight: 1 }),
+    makeChannel("in", "gate", { weight: 1 }),
+    makeChannel("gate", "proj", { exit: "rest", weight: 1 }),
   ];
 
   let matchWeight = 1;
@@ -324,10 +377,10 @@ function makeTimedDetonationGraph(opts: {
   let wireMatchAndRest = false;
 
   if (opts.projectile) {
-    nodes.push(makeLifNode("lif", "mana", opts.lifThreshold ?? 70, 6.0));
-    channels.push(makeChannel("in", "lif", { weight: 1 }));
+    nodes.push(makeConceptNode("gate", "hold", { duration: 0.02 }, "mana"));
+    channels.push(makeChannel("in", "gate", { weight: 1 }));
     nodes.push(makeConceptNode("shell", "projectile", opts.projectile as Record<string, number>, "mana"));
-    channels.push(makeChannel("lif", "shell", { weight: 1 }));
+    channels.push(makeChannel("gate", "shell", { exit: "rest", weight: 1 }));
     cursor = "shell";
     wireMatchAndRest = true;
   } else if (opts.aimRange !== undefined && opts.aimRange > 0) {
@@ -378,6 +431,7 @@ function makeSensorGateGraph(opts: {
   lifThreshold?: number;
   armOnRest?: boolean;
   aimRange?: number;
+  forwardDist?: number;
   bindCaster?: boolean;
   areaRadius?: number;
   sensor:
@@ -407,15 +461,15 @@ function makeSensorGateGraph(opts: {
   }
 
   if (opts.viaProjectile) {
-    nodes.push(makeLifNode("lif", "mana", opts.lifThreshold ?? 65, 6.0));
+    nodes.push(makeConceptNode("gate", "hold", { duration: 0.02 }, "mana"));
     channels.push(
-      makeChannel(cursor, "lif", {
+      makeChannel(cursor, "gate", {
         exit: cursorExit === "none" ? undefined : cursorExit,
         weight: 1,
       }),
     );
     nodes.push(makeConceptNode("proj", "projectile", opts.viaProjectile as Record<string, number>, "mana"));
-    channels.push(makeChannel("lif", "proj", { weight: 1 }));
+    channels.push(makeChannel("gate", "proj", { exit: "rest", weight: 1 }));
     cursor = "proj";
     cursorExit = "match";
     wireRestToo = Boolean(opts.armOnRest);
@@ -430,6 +484,24 @@ function makeSensorGateGraph(opts: {
     cursor = "aim";
     cursorExit = "match";
     wireRestToo = true;
+  } else if (opts.forwardDist !== undefined && opts.forwardDist > 0) {
+    nodes.push(
+      makeConceptNode(
+        "proj",
+        "scatter",
+        { count: 1, spreadAngle: 0, forwardDist: opts.forwardDist },
+        "mana",
+      ),
+    );
+    channels.push(
+      makeChannel(cursor, "proj", {
+        exit: cursorExit === "none" ? undefined : cursorExit,
+        weight: 1,
+      }),
+    );
+    cursor = "proj";
+    cursorExit = "match";
+    wireRestToo = false;
   }
 
   if (opts.areaRadius !== undefined) {
@@ -615,10 +687,10 @@ function makeWaveSpellGraph(opts: {
   let wireRestToo = false;
 
   if (opts.viaProjectile) {
-    nodes.push(makeLifNode("lif", "mana", opts.lifThreshold ?? 70, 6.0));
-    channels.push(makeChannel("in", "lif", { weight: 1 }));
+    nodes.push(makeConceptNode("gate", "hold", { duration: 0.02 }, "mana"));
+    channels.push(makeChannel("in", "gate", { weight: 1 }));
     nodes.push(makeConceptNode("carrier", "projectile", opts.viaProjectile as Record<string, number>, "mana"));
-    channels.push(makeChannel("lif", "carrier", { weight: 1 }));
+    channels.push(makeChannel("gate", "carrier", { exit: "rest", weight: 1 }));
     cursor = "carrier";
     cursorExit = "match";
     wireRestToo = true;
@@ -680,7 +752,7 @@ function makeBoomerangSpellGraph(opts: {
 }): V1GraphDoc {
   const nodes: V1NodeDoc[] = [
     makeEntryNode("in", "mana"),
-    makeLifNode("lif", "mana", opts.lifThreshold ?? 65, 6.0),
+    makeConceptNode("gate", "hold", { duration: 0.02 }, "mana"),
     makeConceptNode(
       "ring",
       "boomerang",
@@ -689,8 +761,8 @@ function makeBoomerangSpellGraph(opts: {
     ),
   ];
   const channels: V1ChannelDoc[] = [
-    makeChannel("in", "lif", { weight: 1 }),
-    makeChannel("lif", "ring", { weight: 1 }),
+    makeChannel("in", "gate", { weight: 1 }),
+    makeChannel("gate", "ring", { exit: "rest", weight: 1 }),
   ];
 
   if (opts.flowEffect) {
@@ -924,15 +996,14 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "projectile",
     "Bubble Spark",
     PHYSICAL_LEXICON_ID,
-    "LIF pulse -> buoyant projectile(gravity=-2, bounce=4) --FLOW(0.20)--> damp + MATCH pop",
-    "Drifting upward-buoyant energy bubble that bounces gently off ceilings before popping.",
+    "hold(0.02s) single pulse -> buoyant projectile(gravity=-2, bounce=4, lifetime=0.75s) --FLOW(0.20)--> damp + MATCH pop",
+    "Drifting upward-buoyant short-range energy bubble that bounces gently off ceilings before popping.",
     (id) =>
-      makeBoltGraph({
+      makeSingleShotBoltGraph({
         id,
         lexicon: PHYSICAL_LEXICON_ID,
-        doc: "Buoyant multi-bounce Bubble Spark with viscous air drag.",
-        lif: { threshold: 55, leak: 6.0 },
-        projectile: { speed: 16, gravity: -2, bounce: 4, radius: 0.22 },
+        doc: "Single-shot buoyant short-range Bubble Spark (lifetime=0.75s) with viscous air drag.",
+        projectile: { speed: 16, gravity: -2, bounce: 4, radius: 0.22, lifetime: 0.75 },
         trail: { concept: "damp", measure: "mana", params: { factor: 0.55, upkeep: 16 }, weight: 0.2 },
         payloads: [
           { concept: "manifest", measure: "damage", weight: 0.55 },
@@ -1050,18 +1121,18 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "projectile",
     "Spitter Bolt",
     PHYSICAL_LEXICON_ID,
-    "LIF pulse -> pulse_repeat(3x0.05s) -> short-range rapid ballistic burst",
+    "hold(0.02s) single pulse -> pulse_repeat(3x0.05s) -> short-range rapid ballistic burst(lifetime=0.38s)",
     "Rapid-stuttering short-lived arcane bolts fired in quick three-round bursts.",
     (id) => {
       const nodes: V1NodeDoc[] = [
         makeEntryNode("in", "mana"),
-        makeLifNode("lif", "mana", 60, 6.0),
+        makeConceptNode("gate", "hold", { duration: 0.02 }, "mana"),
         makeConceptNode("burst", "pulse_repeat", { count: 3, interval: 0.05 }, "mana"),
-        makeConceptNode("spit", "projectile", { speed: 36, gravity: 2.5, radius: 0.11 }, "mana"),
+        makeConceptNode("spit", "projectile", { speed: 36, gravity: 2.5, radius: 0.11, lifetime: 0.38 }, "mana"),
       ];
       const channels: V1ChannelDoc[] = [
-        makeChannel("in", "lif", { weight: 1 }),
-        makeChannel("lif", "burst", { weight: 1 }),
+        makeChannel("in", "gate", { weight: 1 }),
+        makeChannel("gate", "burst", { exit: "rest", weight: 1 }),
         makeChannel("burst", "spit", { exit: "match", weight: 1 }),
       ];
       wireEffects(
@@ -1080,7 +1151,7 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
         nodes,
         channels,
         id,
-        "Rapid three-round Spitter Bolt pulse volley.",
+        "Rapid short-range three-round Spitter Bolt pulse volley (lifetime=0.38s).",
       );
     },
   ),
@@ -1110,14 +1181,13 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "projectile",
     "Firebolt",
     PHYSICAL_LEXICON_ID,
-    "LIF pulse -> gravity fire arc --FLOW(0.20)--> heat --MATCH--> area_polygon(3.0m) blast",
+    "hold(0.02s) single pulse -> gravity fire arc --FLOW(0.20)--> heat --MATCH--> area_polygon(3.0m) blast",
     "Arcing incendiary bolt exploding in a bright thermal concussion crater.",
     (id) =>
-      makeBoltGraph({
+      makeSingleShotBoltGraph({
         id,
         lexicon: PHYSICAL_LEXICON_ID,
-        doc: "Ballistic incendiary Firebolt with crater blast.",
-        lif: { threshold: 65, leak: 6.0 },
+        doc: "Single-shot ballistic incendiary Firebolt with crater blast.",
         projectile: { speed: 26, gravity: 9, radius: 0.18 },
         trail: { concept: "manifest", measure: "heat", weight: 0.2 },
         impactArea: { concept: "area_polygon", params: { sides: 0, radius: 3.0 } },
@@ -1133,14 +1203,13 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "projectile",
     "Fireball",
     ALCHEMY_LEXICON_ID,
-    "LIF pulse -> flame sphere --FLOW(0.20)--> imbue(lava) --MATCH--> area_polygon(4.2m) catalyze + heat + excavate",
+    "hold(0.02s) single pulse -> flame sphere --FLOW(0.20)--> imbue(lava) --MATCH--> area_polygon(4.2m) catalyze + heat + excavate",
     "Rolling sphere of wildfire shedding molten droplets before detonating a wide incendiary blast.",
     (id) =>
-      makeBoltGraph({
+      makeSingleShotBoltGraph({
         id,
         lexicon: ALCHEMY_LEXICON_ID,
-        doc: "Classic explosive Fireball with molten trail and catalyzed detonation.",
-        lif: { threshold: 75, leak: 6.0 },
+        doc: "Single-shot explosive Fireball with molten trail and catalyzed detonation.",
         projectile: { speed: 22, gravity: 5, radius: 0.3 },
         trail: { concept: "imbue", measure: "lava", params: { duration: 4 }, weight: 0.2 },
         impactArea: { concept: "area_polygon", params: { sides: 0, radius: 4.2 } },
@@ -1177,12 +1246,12 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "projectile",
     "Magic Missile",
     PHYSICAL_LEXICON_ID,
-    "LIF pulse -> homing rocket(homing=9) --FLOW(0.20)--> accelerate --MATCH/REST--> wave(kinetic) + heat + excavate",
+    "hold(0.02s) single pulse -> homing rocket(homing=9) --FLOW(0.20)--> accelerate --MATCH/REST--> wave(kinetic) + heat + excavate",
     "Self-steering propelled warhead accelerating mid-flight into a concussive shockfront.",
     (id) => {
       const nodes: V1NodeDoc[] = [
         makeEntryNode("in", "mana"),
-        makeLifNode("lif", "mana", 75, 6.0),
+        makeConceptNode("gate", "hold", { duration: 0.02 }, "mana"),
         makeConceptNode(
           "rocket",
           "projectile",
@@ -1193,8 +1262,8 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
         makeConceptNode("shock", "wave", { expandSpeed: 16, maxRadius: 5.2 }, "mana"),
       ];
       const channels: V1ChannelDoc[] = [
-        makeChannel("in", "lif", { weight: 1 }),
-        makeChannel("lif", "rocket", { weight: 1 }),
+        makeChannel("in", "gate", { weight: 1 }),
+        makeChannel("gate", "rocket", { exit: "rest", weight: 1 }),
         makeChannel("rocket", "thrust", { exit: "flow", weight: 0.2 }),
         makeChannel("rocket", "shock", { exit: "match", weight: 1 }),
         makeChannel("rocket", "shock", { exit: "rest", weight: 1 }),
@@ -1216,7 +1285,7 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
         nodes,
         channels,
         id,
-        "Homing accelerated Magic Missile terminating in an expanding blast wave.",
+        "Single-shot homing accelerated Magic Missile terminating in an expanding blast wave.",
       );
     },
   ),
@@ -1247,16 +1316,16 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "projectile",
     "Dynamite",
     ALCHEMY_LEXICON_ID,
-    "lobbed stick(gravity=16) -> hold(1.1s) --REST--> area_polygon(3.6m) catalyze(gunpowder) + excavate",
-    "Quick-fuse demolition charge fracturing rock walls with focused high-explosive brisance.",
+    "hold(0.02s) single pulse -> brisk lobbed stick(speed=28, gravity=5.5) -> hold(0.75s) --REST--> area_polygon(3.2m) catalyze(gunpowder) + excavate",
+    "Quick-fuse demolition charge thrown well downrange to fracture rock walls safely clear of the caster.",
     (id) =>
       makeTimedDetonationGraph({
         id,
-        doc: "Short-fuse Dynamite stick catalyzing focused gunpowder excavation.",
-        projectile: { speed: 22, gravity: 8, bounce: 1, radius: 0.16 },
-        duration: 1.1,
+        doc: "Single-shot fast-thrown Dynamite stick clearing caster standoff before catalyzing gunpowder excavation.",
+        projectile: { speed: 28, gravity: 5.5, bounce: 0, radius: 0.16 },
+        duration: 0.75,
         fuseWarning: true,
-        shaperParams: { sides: 0, radius: 3.6 },
+        shaperParams: { sides: 0, radius: 3.2 },
         effects: [
           { concept: "excavate", measure: "mana", params: { hardness: 11 }, weight: 0.45 },
           { concept: "catalyze", measure: "gunpowder", params: { boost: 6 }, weight: 0.3 },
@@ -1269,20 +1338,20 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "projectile",
     "Glitter Bomb",
     PHYSICAL_LEXICON_ID,
-    "LIF pulse -> lobbed shell --MATCH--> hold(0.35s) --REST--> scatter(8) and --REST--> scatter(8)",
+    "hold(0.02s) single pulse -> lobbed shell --MATCH--> hold(0.35s) --REST--> scatter(8) and --REST--> scatter(8)",
     "Explodes on timed contact or apex expiry into eight ricocheting luminous sparklers.",
     (id) => {
       const nodes: V1NodeDoc[] = [
         makeEntryNode("in", "mana"),
-        makeLifNode("lif", "mana", 65, 6.0),
+        makeConceptNode("gate", "hold", { duration: 0.02 }, "mana"),
         makeConceptNode("shell", "projectile", { speed: 16, gravity: 14, bounce: 1, radius: 0.22 }, "mana"),
         makeConceptNode("fuse", "hold", { duration: 0.35 }, "mana"),
         makeConceptNode("burst", "scatter", { count: 8, spreadAngle: 3.14159 }, "mana"),
         makeConceptNode("sparkler", "projectile", { speed: 18, gravity: 10, bounce: 4, radius: 0.1 }, "mana"),
       ];
       const channels: V1ChannelDoc[] = [
-        makeChannel("in", "lif", { weight: 1 }),
-        makeChannel("lif", "shell", { weight: 1 }),
+        makeChannel("in", "gate", { weight: 1 }),
+        makeChannel("gate", "shell", { exit: "rest", weight: 1 }),
         makeChannel("shell", "fuse", { exit: "match", weight: 1 }),
         makeChannel("fuse", "burst", { exit: "rest", weight: 1 }),
         makeChannel("shell", "burst", { exit: "rest", weight: 1 }),
@@ -1304,7 +1373,7 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
         nodes,
         channels,
         id,
-        "Cluster Glitter Bomb scattering 8 bouncing sparklers on contact fuse or expiry.",
+        "Single-shot cluster Glitter Bomb scattering 8 bouncing sparklers on contact fuse or expiry.",
       );
     },
   ),
@@ -1313,19 +1382,19 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "projectile",
     "Fireworks!",
     PHYSICAL_LEXICON_ID,
-    "LIF pulse -> skyward rocket(gravity=-4) --MATCH/REST--> scatter(12, 2*pi) starburst of radiance + heat",
+    "hold(0.02s) single pulse -> skyward rocket(gravity=-4) --MATCH/REST--> scatter(12, 2*pi) starburst of radiance + heat",
     "Soaring celebratory skyrocket bursting on impact or apex into a twelve-ray incandescent starburst.",
     (id) => {
       const nodes: V1NodeDoc[] = [
         makeEntryNode("in", "mana"),
-        makeLifNode("lif", "mana", 70, 6.0),
+        makeConceptNode("gate", "hold", { duration: 0.02 }, "mana"),
         makeConceptNode("rocket", "projectile", { speed: 24, gravity: -4, radius: 0.18 }, "mana"),
         makeConceptNode("star", "scatter", { count: 12, spreadAngle: 6.2832 }, "mana"),
         makeConceptNode("ray", "projectile", { speed: 20, gravity: 6, radius: 0.1 }, "mana"),
       ];
       const channels: V1ChannelDoc[] = [
-        makeChannel("in", "lif", { weight: 1 }),
-        makeChannel("lif", "rocket", { weight: 1 }),
+        makeChannel("in", "gate", { weight: 1 }),
+        makeChannel("gate", "rocket", { exit: "rest", weight: 1 }),
         makeChannel("rocket", "star", { exit: "match", weight: 1 }),
         makeChannel("rocket", "star", { exit: "rest", weight: 1 }),
         makeChannel("star", "ray", { exit: "match", weight: 1 }),
@@ -1346,7 +1415,7 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
         nodes,
         channels,
         id,
-        "Rising Firework skyrocket detonating in a 12-way radial bloom.",
+        "Single-shot rising Firework skyrocket detonating in a 12-way radial bloom.",
       );
     },
   ),
@@ -1355,13 +1424,13 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "projectile",
     "Holy Bomb",
     PHYSICAL_LEXICON_ID,
-    "LIF pulse -> heavy relic(gravity=16) -> hold(1.8s) --REST--> 8.5m excavate + radiance + dispel + wave",
+    "hold(0.02s) single pulse -> heavy relic(gravity=16) -> hold(1.8s) --REST--> 8.5m excavate + radiance + dispel + wave",
     "Sanctified demolition orb purging all active enchantments and blasting an enormous crater.",
     (id) => {
       const [wExc, wRad, wDisp, wWave] = dyadicWeights([0.3, 0.25, 0.2, 0.25], 1);
       const nodes: V1NodeDoc[] = [
         makeEntryNode("in", "mana"),
-        makeLifNode("lif", "mana", 78, 6.0),
+        makeConceptNode("gate", "hold", { duration: 0.02 }, "mana"),
         makeConceptNode("orb", "projectile", { speed: 14, gravity: 16, bounce: 1, radius: 0.34 }, "mana"),
         makeConceptNode("fuse", "hold", { duration: 1.8 }, "mana"),
         makeConceptNode("sanctum", "area_polygon", { sides: 0, radius: 8.5 }, "mana"),
@@ -1372,8 +1441,8 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
         makeConceptNode("push", "launch", { impulseScale: 32 }, "kinetic"),
       ];
       const channels: V1ChannelDoc[] = [
-        makeChannel("in", "lif", { weight: 1 }),
-        makeChannel("lif", "orb", { weight: 1 }),
+        makeChannel("in", "gate", { weight: 1 }),
+        makeChannel("gate", "orb", { exit: "rest", weight: 1 }),
         makeChannel("orb", "fuse", { exit: "match", weight: 1 }),
         makeChannel("orb", "fuse", { exit: "rest", weight: 1 }),
         makeChannel("fuse", "sanctum", { exit: "rest", weight: 1 }),
@@ -1388,7 +1457,7 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
         nodes,
         channels,
         id,
-        "Delayed Holy Bomb combining massive radiant dispel, crater excavation, and shockwave.",
+        "Single-shot delayed Holy Bomb combining massive radiant dispel, crater excavation, and shockwave.",
       );
     },
   ),
@@ -1397,13 +1466,13 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "projectile",
     "Giga Nuke",
     ALCHEMY_LEXICON_ID,
-    "LIF pulse -> warhead -> area_polygon(12m) -> excavate(20) + lava + catalyze(gunpowder, 10) + wave(heat)",
+    "hold(0.02s) single pulse -> warhead -> area_polygon(6.0m) -> excavate(20) + lava + catalyze(gunpowder, 10) + wave(heat, 6.0m)",
     "World-shattering megaton warhead turning entire biomes into slag and shockwaves.",
     (id) => {
       const [wExc, wLava, wCat, wWave] = dyadicWeights([0.3, 0.25, 0.25, 0.2], 1);
       const nodes: V1NodeDoc[] = [
         makeEntryNode("in", "mana"),
-        makeLifNode("lif", "mana", 78, 6.0),
+        makeConceptNode("gate", "hold", { duration: 0.02 }, "mana"),
         makeConceptNode("bomb", "projectile", { speed: 16, gravity: 15, radius: 0.45 }, "mana"),
         makeConceptNode("epicenter", "area_polygon", { sides: 0, radius: 6.0 }, "mana"),
         makeConceptNode("vaporize", "excavate", { hardness: 20 }, "mana"),
@@ -1413,8 +1482,8 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
         makeConceptNode("incinerate", "manifest", { rate: 0 }, "damage"),
       ];
       const channels: V1ChannelDoc[] = [
-        makeChannel("in", "lif", { weight: 1 }),
-        makeChannel("lif", "bomb", { weight: 1 }),
+        makeChannel("in", "gate", { weight: 1 }),
+        makeChannel("gate", "bomb", { exit: "rest", weight: 1 }),
         makeChannel("bomb", "epicenter", { exit: "match", weight: 1 }),
         makeChannel("bomb", "epicenter", { exit: "rest", weight: 1 }),
         makeChannel("epicenter", "vaporize", { exit: "flow", weight: wExc! }),
@@ -1428,7 +1497,7 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
         nodes,
         channels,
         id,
-        "Colossal Giga Nuke vaporizing bedrock and unleashing a superheated thermal wave.",
+        "Single-shot colossal Giga Nuke vaporizing bedrock and unleashing a superheated thermal wave.",
       );
     },
   ),
@@ -1437,12 +1506,12 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "projectile",
     "Earthquake",
     PHYSICAL_LEXICON_ID,
-    "raycast(10m) -> bind_surface -> wave(kinetic, 11m) -> excavate(16) + launch(kinetic) + manifest(stone)",
-    "Shatters ceilings and floors downrange beneath a seismic radial tremor that collapses rock into rubble.",
+    "raycast(10m) -> bind_surface -> wave(mana, 11m) -> excavate(16) + launch(kinetic) + manifest(kinetic + damage)",
+    "Shatters ceilings and walls downrange beneath a seismic radial tremor that collapses rock into rubble.",
     (id) =>
       makeWaveSpellGraph({
         id,
-        doc: "Downrange surface-bound seismic Earthquake wave shattering rock and launching debris.",
+        doc: "Downrange surface-bound seismic Earthquake wave shattering walls and launching debris.",
         aimRange: 10,
         bindSurface: true,
         waveMeasure: "mana",
@@ -1450,8 +1519,9 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
         maxRadius: 11,
         effects: [
           { concept: "excavate", measure: "kinetic", params: { hardness: 16 }, weight: 0.45 },
-          { concept: "launch", measure: "kinetic", params: { impulseScale: 22 }, weight: 0.3 },
-          { concept: "manifest", measure: "stone", weight: 0.25 },
+          { concept: "launch", measure: "kinetic", params: { impulseScale: 22 }, weight: 0.2 },
+          { concept: "manifest", measure: "kinetic", weight: 0.15 },
+          { concept: "manifest", measure: "damage", weight: 0.2 },
         ],
       }),
   ),
@@ -1525,15 +1595,15 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "projectile",
     "Digging Bolt",
     PHYSICAL_LEXICON_ID,
-    "hitscan raycast(12m) -> excavate(hardness=6) + kinetic chip + damage fallback",
-    "Mechanical jackhammer ray chipping cleanly through dirt, stone walls, and forward targets.",
+    "hitscan raycast(4.5m) -> excavate(hardness=6) + kinetic chip + damage fallback",
+    "Short-range mechanical jackhammer ray chipping cleanly through dirt and stone walls.",
     (id) =>
       makeBeamGraph({
         id,
         lexicon: PHYSICAL_LEXICON_ID,
-        doc: "Continuous excavating ray reaching masonry walls and targets with damage fallback.",
+        doc: "Short-range continuous excavating ray (4.5m) chipping through masonry walls.",
         mode: "raycast",
-        maxRange: 12,
+        maxRange: 4.5,
         payloads: [
           { concept: "excavate", measure: "kinetic", params: { hardness: 6 }, weight: 0.55 },
           { concept: "manifest", measure: "kinetic", weight: 0.25 },
@@ -1567,7 +1637,7 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "projectile",
     "Concentrated Light",
     PHYSICAL_LEXICON_ID,
-    "FlowKind.CONTINUOUS projectile beam(25m) -> FLOW(0.20) radiance + MATCH radiance + heat",
+    "FlowKind.CONTINUOUS projectile beam(28.8m) -> FLOW(0.20) radiance + MATCH radiance + heat",
     "Focused continuous beam of coherent photons scorching distant targets instantaneously.",
     (id) =>
       makeBeamGraph({
@@ -1628,13 +1698,13 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "projectile",
     "Plasma Beam",
     PHYSICAL_LEXICON_ID,
-    "FlowKind.CONTINUOUS projectile beam(20m) --FLOW(0.20)--> heat --MATCH--> radiance + excavate(14)",
+    "FlowKind.CONTINUOUS projectile beam(22.5m) --FLOW(0.20)--> heat --MATCH--> radiance + excavate(14)",
     "Sustained high-energy plasma lance chewing straight through solid walls and armor.",
     (id) =>
       makeBeamGraph({
         id,
         lexicon: PHYSICAL_LEXICON_ID,
-        doc: "Sustained 20m continuous Plasma Beam carving walls with radiant heat.",
+        doc: "Sustained 22.5m continuous Plasma Beam carving walls with radiant heat.",
         mode: "projectile",
         projectile: { speed: 25, gravity: 0, radius: 0.24 },
         trail: { concept: "manifest", measure: "heat", weight: 0.2 },
@@ -1855,14 +1925,13 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "projectile",
     "Acid Ball",
     ALCHEMY_LEXICON_ID,
-    "LIF pulse -> acid glob --FLOW(0.25)--> imbue(acid) --MATCH--> area_polygon(2.8m) acid + excavate(11)",
+    "hold(0.02s) single pulse -> acid glob --FLOW(0.25)--> imbue(acid) --MATCH--> area_polygon(2.8m) acid + excavate(11)",
     "Dripping orb of pressurized acid melting deep pits through brick and steel on contact.",
     (id) =>
-      makeBoltGraph({
+      makeSingleShotBoltGraph({
         id,
         lexicon: ALCHEMY_LEXICON_ID,
-        doc: "Corrosive Acid Ball dripping reagent and dissolving impact craters.",
-        lif: { threshold: 70, leak: 6.0 },
+        doc: "Single-shot corrosive Acid Ball dripping reagent and dissolving impact craters.",
         projectile: { speed: 22, gravity: 9, radius: 0.24 },
         trail: { concept: "imbue", measure: "acid", params: { duration: 5 }, weight: 0.25 },
         impactArea: { concept: "area_polygon", params: { sides: 0, radius: 2.8 } },
@@ -1899,12 +1968,12 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "projectile",
     "Healing Bolt",
     PHYSICAL_LEXICON_ID,
-    "LIF pulse -> area_polygon(6m) -> sense_ally -> sense_vitality(0.95) -> manifest(cohesion) / REST cohesion bolt",
+    "hold(0.02s) single pulse -> area_polygon(6m) -> sense_ally -> sense_vitality(0.95) -> manifest(cohesion) / REST cohesion bolt",
     "Gentle emerald bolt sensing wounded allies within 6m to restore vital cohesion, or flying forward on miss.",
     (id) => {
       const nodes: V1NodeDoc[] = [
         makeEntryNode("in", "mana"),
-        makeLifNode("lif", "mana", 65, 6.0),
+        makeConceptNode("gate", "hold", { duration: 0.02 }, "mana"),
         makeConceptNode("zone", "area_polygon", { sides: 0, radius: 6.0 }, "mana"),
         makeConceptNode("find_ally", "sense_ally", { minCount: 1, timeout: 0 }, "mana"),
         makeConceptNode("scan_hp", "area_polygon", { sides: 0, radius: 6.0 }, "mana"),
@@ -1914,8 +1983,8 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
         makeConceptNode("bolt_mend", "manifest", { rate: 0 }, "cohesion"),
       ];
       const channels: V1ChannelDoc[] = [
-        makeChannel("in", "lif", { weight: 1 }),
-        makeChannel("lif", "zone", { weight: 1 }),
+        makeChannel("in", "gate", { weight: 1 }),
+        makeChannel("gate", "zone", { exit: "rest", weight: 1 }),
         makeChannel("zone", "find_ally", { exit: "flow", weight: 1 }),
         makeChannel("find_ally", "scan_hp", { exit: "match", weight: 1 }),
         makeChannel("scan_hp", "wounded", { exit: "flow", weight: 1 }),
@@ -1929,7 +1998,7 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
         nodes,
         channels,
         id,
-        "Ally-sensing Healing Bolt restoring cohesion to wounded allies with a fallback cohesion projectile.",
+        "Single-shot ally-sensing Healing Bolt restoring cohesion to wounded allies with a fallback cohesion projectile.",
       );
     },
   ),
@@ -1938,31 +2007,59 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "projectile",
     "Deadly Heal",
     PHYSICAL_LEXICON_ID,
-    "LIF pulse -> projectile --MATCH--> immediate damage + hold(0.4s) --REST--> restorative cohesion",
-    "Piercing syringe bolt inflicting sharp initial trauma followed 0.4s later by strong cohesion recovery.",
+    "hold(0.02s) single pulse -> ally/caster target -> low sting(0.08 damage) + hold(0.35s) --REST--> restorative cohesion(0.92)",
+    "Single-shot surgical syringe targeting wounded allies and the caster with a brief non-lethal sting followed by strong cohesion recovery.",
     (id) => {
-      const [wHurt, wHold] = dyadicBudgetPair(0.35, 1);
+      const [wHurt, wHold] = dyadicBudgetPair(0.08, 1);
+      const [wAlly, wSelf] = dyadicBudgetPair(0.55, 1);
       const nodes: V1NodeDoc[] = [
         makeEntryNode("in", "mana"),
-        makeLifNode("lif", "mana", 65, 6.0),
-        makeConceptNode("needle", "projectile", { speed: 32, gravity: 1, radius: 0.16 }, "mana"),
-        makeConceptNode("sting", "manifest", { rate: 0 }, "damage"),
-        makeConceptNode("pause", "hold", { duration: 0.4 }, "mana"),
-        makeConceptNode("mend", "manifest", { rate: 0 }, "cohesion"),
+        makeConceptNode("gate", "hold", { duration: 0.02 }, "mana"),
+        makeConceptNode("ally_zone", "area_polygon", { sides: 0, radius: 6.0 }, "mana"),
+        makeConceptNode("find_ally", "sense_ally", { minCount: 1, timeout: 0 }, "mana"),
+        makeConceptNode("hp_zone", "area_polygon", { sides: 0, radius: 6.0 }, "mana"),
+        makeConceptNode("wounded", "sense_vitality", { hpRatio: 0.98, timeout: 0 }, "mana"),
+        makeConceptNode("ally_sting", "manifest", { rate: 0 }, "damage"),
+        makeConceptNode("ally_pause", "hold", { duration: 0.35 }, "mana"),
+        makeConceptNode("ally_mend", "manifest", { rate: 0 }, "cohesion"),
+        makeConceptNode("fb_self", "bind_caster", undefined, "mana"),
+        makeConceptNode("fb_zone", "area_polygon", { sides: 0, radius: 2.2 }, "mana"),
+        makeConceptNode("fb_sting", "manifest", { rate: 0 }, "damage"),
+        makeConceptNode("fb_pause", "hold", { duration: 0.35 }, "mana"),
+        makeConceptNode("fb_mend", "manifest", { rate: 0 }, "cohesion"),
+        makeConceptNode("self_bind", "bind_caster", undefined, "mana"),
+        makeConceptNode("self_zone", "area_polygon", { sides: 0, radius: 2.2 }, "mana"),
+        makeConceptNode("self_sting", "manifest", { rate: 0 }, "damage"),
+        makeConceptNode("self_pause", "hold", { duration: 0.35 }, "mana"),
+        makeConceptNode("self_mend", "manifest", { rate: 0 }, "cohesion"),
       ];
       const channels: V1ChannelDoc[] = [
-        makeChannel("in", "lif", { weight: 1 }),
-        makeChannel("lif", "needle", { weight: 1 }),
-        makeChannel("needle", "sting", { exit: "match", weight: wHurt }),
-        makeChannel("needle", "pause", { exit: "match", weight: wHold }),
-        makeChannel("pause", "mend", { exit: "rest", weight: 1 }),
+        makeChannel("in", "gate", { weight: 1 }),
+        makeChannel("gate", "ally_zone", { exit: "rest", weight: wAlly }),
+        makeChannel("ally_zone", "find_ally", { exit: "flow", weight: 1 }),
+        makeChannel("find_ally", "hp_zone", { exit: "match", weight: 1 }),
+        makeChannel("hp_zone", "wounded", { exit: "flow", weight: 1 }),
+        makeChannel("wounded", "ally_sting", { exit: "match", weight: wHurt }),
+        makeChannel("wounded", "ally_pause", { exit: "match", weight: wHold }),
+        makeChannel("ally_pause", "ally_mend", { exit: "rest", weight: 1 }),
+        makeChannel("wounded", "fb_self", { exit: "rest", weight: 1 }),
+        makeChannel("find_ally", "fb_self", { exit: "rest", weight: 1 }),
+        makeChannel("fb_self", "fb_zone", { exit: "flow", weight: 1 }),
+        makeChannel("fb_zone", "fb_sting", { exit: "flow", weight: wHurt }),
+        makeChannel("fb_zone", "fb_pause", { exit: "flow", weight: wHold }),
+        makeChannel("fb_pause", "fb_mend", { exit: "rest", weight: 1 }),
+        makeChannel("gate", "self_bind", { exit: "rest", weight: wSelf }),
+        makeChannel("self_bind", "self_zone", { exit: "flow", weight: 1 }),
+        makeChannel("self_zone", "self_sting", { exit: "flow", weight: wHurt }),
+        makeChannel("self_zone", "self_pause", { exit: "flow", weight: wHold }),
+        makeChannel("self_pause", "self_mend", { exit: "rest", weight: 1 }),
       ];
       return directGraph(
         PHYSICAL_LEXICON_ID,
         nodes,
         channels,
         id,
-        "Two-phase Deadly Heal inflicting initial damage before restoring cohesion.",
+        "Single-shot ally-and-caster Deadly Heal delivering a light initial sting (wHurt=0.08) before strong restorative cohesion.",
       );
     },
   ),
@@ -1971,16 +2068,16 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "projectile",
     "Disc Projectile",
     PHYSICAL_LEXICON_ID,
-    "LIF pulse -> boomerang(returnDist=8) -> MATCH damage + kinetic slice",
-    "Spinning buzzsaw disc zipping out 8 meters and whipping cleanly back along a curved arc.",
+    "LIF pulse -> boomerang(returnDist=13.5) -> MATCH damage + kinetic slice",
+    "Spinning buzzsaw disc zipping out 13.5 meters and whipping cleanly back along a curved arc.",
     (id) =>
       makeBoomerangSpellGraph({
         id,
-        doc: "Spinning Disc Projectile on an 8m boomerang return path.",
+        doc: "Spinning Disc Projectile on a 13.5m boomerang return path.",
         lifThreshold: 65,
-        speed: 24,
-        returnDist: 8,
-        radius: 0.28,
+        speed: 28,
+        returnDist: 13.5,
+        radius: 0.4,
         hitEffects: [
           { concept: "manifest", measure: "damage", weight: 0.7 },
           { concept: "manifest", measure: "kinetic", weight: 0.3 },
@@ -2014,21 +2111,21 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "projectile",
     "White Hole",
     PHYSICAL_LEXICON_ID,
-    "LIF pulse -> slow piercing orb --FLOW--> area_polygon(3.4m) -> repel(radiance, 75) + excavate(16)",
+    "hold(0.02s) single pulse -> slow piercing orb --FLOW--> area_polygon(3.4m) -> repel(radiance, 75) + excavate(16)",
     "Luminous anti-gravity singularity blasting debris outward while tunneling straight through rock.",
     (id) => {
       const [wPush, wDig] = dyadicBudgetPair(0.55, 1);
       const nodes: V1NodeDoc[] = [
         makeEntryNode("in", "mana"),
-        makeLifNode("lif", "mana", 75, 6.0),
+        makeConceptNode("gate", "hold", { duration: 0.02 }, "mana"),
         makeConceptNode("orb", "projectile", { speed: 8.5, gravity: 0, pierce: 16, radius: 0.85 }, "mana"),
         makeConceptNode("shell", "area_polygon", { sides: 0, radius: 3.4 }, "mana"),
         makeConceptNode("push", "repel", { strength: 75, upkeep: 18 }, "radiance"),
         makeConceptNode("bore", "excavate", { hardness: 16 }, "radiance"),
       ];
       const channels: V1ChannelDoc[] = [
-        makeChannel("in", "lif", { weight: 1 }),
-        makeChannel("lif", "orb", { weight: 1 }),
+        makeChannel("in", "gate", { weight: 1 }),
+        makeChannel("gate", "orb", { exit: "rest", weight: 1 }),
         makeChannel("orb", "shell", { exit: "flow", weight: 0.25 }),
         makeChannel("orb", "shell", { exit: "match", weight: 1 }),
         makeChannel("orb", "shell", { exit: "rest", weight: 1 }),
@@ -2040,7 +2137,7 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
         nodes,
         channels,
         id,
-        "Anti-gravity White Hole repelling bodies while excavating a clean tunnel.",
+        "Single-shot anti-gravity White Hole repelling bodies while excavating a clean tunnel.",
       );
     },
   ),
@@ -2049,13 +2146,13 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "projectile",
     "Meteor",
     ALCHEMY_LEXICON_ID,
-    "LIF pulse -> lava-trailing projectile --FLOW(0.20)--> lava --MATCH/REST--> 6.8m excavate + lava + catalyze + wave",
+    "hold(0.02s) single pulse -> lava-trailing projectile --FLOW(0.20)--> lava --MATCH/REST--> 6.8m excavate + lava + catalyze + wave",
     "Blazing falling asteroid trailing molten magma and smashing a fiery shockwave crater.",
     (id) => {
       const [wExc, wLava, wCat, wWave] = dyadicWeights([0.3, 0.25, 0.25, 0.2], 1);
       const nodes: V1NodeDoc[] = [
         makeEntryNode("in", "mana"),
-        makeLifNode("lif", "mana", 78, 6.0),
+        makeConceptNode("gate", "hold", { duration: 0.02 }, "mana"),
         makeConceptNode("rock", "projectile", { speed: 26, gravity: 16, radius: 0.42 }, "mana"),
         makeConceptNode("tail", "manifest", { rate: 0 }, "lava"),
         makeConceptNode("crater", "area_polygon", { sides: 0, radius: 6.8 }, "mana"),
@@ -2066,8 +2163,8 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
         makeConceptNode("knock", "launch", { impulseScale: 28 }, "kinetic"),
       ];
       const channels: V1ChannelDoc[] = [
-        makeChannel("in", "lif", { weight: 1 }),
-        makeChannel("lif", "rock", { weight: 1 }),
+        makeChannel("in", "gate", { weight: 1 }),
+        makeChannel("gate", "rock", { exit: "rest", weight: 1 }),
         makeChannel("rock", "tail", { exit: "flow", weight: 0.2 }),
         makeChannel("rock", "crater", { exit: "match", weight: 1 }),
         makeChannel("rock", "crater", { exit: "rest", weight: 1 }),
@@ -2082,7 +2179,7 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
         nodes,
         channels,
         id,
-        "Incandescent Meteor leaving lava wake and detonating a kinetic-thermal crater.",
+        "Single-shot incandescent Meteor leaving lava wake and detonating a kinetic-thermal crater.",
       );
     },
   ),
@@ -2091,14 +2188,13 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "projectile",
     "Propane Tank",
     ALCHEMY_LEXICON_ID,
-    "LIF pulse -> erratic homing canister --FLOW(0.20)--> frost leak --MATCH--> 5.2m frost + gunpowder + launch",
+    "hold(0.02s) single pulse -> erratic homing canister --FLOW(0.20)--> frost leak --MATCH--> 5.2m frost + gunpowder + launch",
     "Hissing pressurized cryo-fuel cylinder veering wildly before rupturing in freezing shrapnel.",
     (id) =>
-      makeBoltGraph({
+      makeSingleShotBoltGraph({
         id,
         lexicon: ALCHEMY_LEXICON_ID,
-        doc: "Pressurized Propane Tank leaking frost before explosive rupture.",
-        lif: { threshold: 75, leak: 6.0 },
+        doc: "Single-shot pressurized Propane Tank leaking frost before explosive rupture.",
         projectile: { speed: 18, gravity: -1, homing: 3.5, bounce: 1, radius: 0.34 },
         trail: { concept: "manifest", measure: "frost", weight: 0.2 },
         impactArea: { concept: "area_polygon", params: { sides: 0, radius: 5.2 } },
@@ -2114,14 +2210,13 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "projectile",
     "Hookbolt",
     PHYSICAL_LEXICON_ID,
-    "LIF pulse -> fast bolt --MATCH--> tether(stiffness=90, 14m) + attract(kinetic, 55)",
+    "hold(0.02s) single pulse -> fast bolt --MATCH--> tether(stiffness=90, 14m) + attract(kinetic, 55)",
     "Fires a barbed grappling bolt that latches an elastic spring tether pulling targets violently inward.",
     (id) =>
-      makeBoltGraph({
+      makeSingleShotBoltGraph({
         id,
         lexicon: PHYSICAL_LEXICON_ID,
-        doc: "Grappling Hookbolt anchoring a spring tether and inward pull.",
-        lif: { threshold: 65, leak: 6.0 },
+        doc: "Single-shot grappling Hookbolt anchoring a spring tether and inward pull.",
         projectile: { speed: 42, gravity: 1, radius: 0.16 },
         payloads: [
           {
@@ -2205,22 +2300,43 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "projectile",
     "Toxic Mist",
     ALCHEMY_LEXICON_ID,
-    "LIF pulse -> drifting cloud --FLOW(0.25)--> imbue(poison) --MATCH--> area_polygon poison + weaken(poison)",
-    "Billowing venomous haze clinging to foes and eroding their resistance over time.",
-    (id) =>
-      makeBoltGraph({
-        id,
-        lexicon: ALCHEMY_LEXICON_ID,
-        doc: "Venomous Toxic Mist coating and weakening targets in a 3.6m cloud.",
-        lif: { threshold: 65, leak: 6.0 },
-        projectile: { speed: 6, gravity: 0, pierce: 12, radius: 0.65 },
-        trail: { concept: "imbue", measure: "poison", params: { duration: 8 }, weight: 0.25 },
-        impactArea: { concept: "area_polygon", params: { sides: 0, radius: 3.6 } },
-        payloads: [
-          { concept: "manifest", measure: "poison", weight: 0.45 },
-          { concept: "weaken", measure: "poison", params: { factor: 1.8, upkeep: 18 }, weight: 0.55 },
+    "hold(0.02s) single pulse -> drifting cloud(lifetime=1.0s) --FLOW(0.25)--> imbue(poison) --MATCH/REST--> area_polygon(3.6m) poison + imbue + weaken",
+    "Billowing venomous haze clinging to foes and blooming into a poison mist cloud on contact or expiry.",
+    (id) => {
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeConceptNode("gate", "hold", { duration: 0.02 }, "mana"),
+        makeConceptNode("cloud", "projectile", { speed: 6, gravity: 0, pierce: 12, radius: 0.65, lifetime: 1.0 }, "mana"),
+        makeConceptNode("trail", "imbue", { duration: 8 }, "poison"),
+        makeConceptNode("zone", "area_polygon", { sides: 0, radius: 3.6 }, "mana"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "gate", { weight: 1 }),
+        makeChannel("gate", "cloud", { exit: "rest", weight: 1 }),
+        makeChannel("cloud", "trail", { exit: "flow", weight: 0.25 }),
+        makeChannel("cloud", "zone", { exit: "match", weight: 1 }),
+        makeChannel("cloud", "zone", { exit: "rest", weight: 1 }),
+      ];
+      wireEffects(
+        nodes,
+        channels,
+        "zone",
+        "flow",
+        [
+          { concept: "manifest", measure: "poison", weight: 0.5 },
+          { concept: "imbue", measure: "poison", params: { duration: 8 }, weight: 0.25 },
+          { concept: "weaken", measure: "poison", params: { factor: 1.8, upkeep: 18 }, weight: 0.25 },
         ],
-      }),
+        "haze",
+      );
+      return directGraph(
+        ALCHEMY_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Single-shot venomous Toxic Mist blooming into a 3.6m poison cloud on MATCH and REST expiry.",
+      );
+    },
   ),
   spell(
     "cursed-sphere",
@@ -2260,7 +2376,7 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "projectile",
     "Path Of Dark Flame",
     ALCHEMY_LEXICON_ID,
-    "LIF pulse -> piercing bolt --FLOW--> pulse_repeat(5) -> area_wall(heat+poison) curtain",
+    "LIF pulse -> piercing bolt --FLOW/MATCH/REST--> area_wall(heat+poison) curtain",
     "Leaves behind a rising curtain of dark venomous flame along its trajectory.",
     (id) => {
       const nodes: V1NodeDoc[] = [
@@ -2273,6 +2389,7 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
       const channels: V1ChannelDoc[] = [
         makeChannel("in", "lif", { weight: 1 }),
         makeChannel("lif", "runner", { weight: 1 }),
+        makeChannel("runner", "curtain", { exit: "flow", weight: 0.45 }),
         makeChannel("runner", "sparks", { exit: "match", weight: 1 }),
         makeChannel("runner", "sparks", { exit: "rest", weight: 1 }),
         makeChannel("sparks", "curtain", { exit: "match", weight: 1 }),
@@ -2293,7 +2410,7 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
         nodes,
         channels,
         id,
-        "Piercing carrier raising a wall of venomous dark flame along FLOW.",
+        "Piercing carrier raising a wall of venomous dark flame along FLOW and MATCH/REST.",
       );
     },
   ),
@@ -2394,20 +2511,48 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "static",
     "Circle of Displacement",
     PHYSICAL_LEXICON_ID,
-    "raycast(10m) -> area_polygon(3.8m) -> sense_hostile(timeout=5s) --MATCH--> teleport(16m)",
-    "Enchanted downrange sigil that warps hostiles stepping inside its radius to a displaced point.",
-    (id) =>
-      makeSensorGateGraph({
+    "raycast(10m) -> area_polygon(3.8m) -> 3 staggered sense_hostile(timeout=5s) --MATCH--> teleport(16m)",
+    "Enchanted downrange sigil with 3 staggered displacement charges warping multiple distinct hostiles out of its radius.",
+    (id) => {
+      const [w1, w2, w3] = dyadicWeights([1, 1, 1], 1);
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeConceptNode("aim", "raycast", { maxRange: 10 }, "mana"),
+        makeConceptNode("zone", "area_polygon", { sides: 0, radius: 3.8 }, "mana"),
+        makeConceptNode("watch_1", "sense_hostile", { minCount: 1, timeout: 5 }, "mana"),
+        makeConceptNode("delay_2", "hold", { duration: 0.14 }, "mana"),
+        makeConceptNode("watch_2", "sense_hostile", { minCount: 1, timeout: 5 }, "mana"),
+        makeConceptNode("delay_3", "hold", { duration: 0.28 }, "mana"),
+        makeConceptNode("watch_3", "sense_hostile", { minCount: 1, timeout: 5 }, "mana"),
+        makeConceptNode("warp_1", "teleport", { maxRange: 16 }, "mana"),
+        makeConceptNode("warp_2", "teleport", { maxRange: 16 }, "mana"),
+        makeConceptNode("warp_3", "teleport", { maxRange: 16 }, "mana"),
+        makeConceptNode("shimmer", "manifest", { rate: 0 }, "radiance"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "aim", { weight: 1 }),
+        makeChannel("aim", "zone", { exit: "match", weight: 1 }),
+        makeChannel("aim", "zone", { exit: "rest", weight: 1 }),
+        makeChannel("zone", "watch_1", { exit: "flow", weight: w1! }),
+        makeChannel("zone", "delay_2", { exit: "flow", weight: w2! }),
+        makeChannel("delay_2", "watch_2", { exit: "rest", weight: 1 }),
+        makeChannel("zone", "delay_3", { exit: "flow", weight: w3! }),
+        makeChannel("delay_3", "watch_3", { exit: "rest", weight: 1 }),
+        makeChannel("watch_1", "warp_1", { exit: "match", weight: 1 }),
+        makeChannel("watch_2", "warp_2", { exit: "match", weight: 1 }),
+        makeChannel("watch_3", "warp_3", { exit: "match", weight: 1 }),
+        makeChannel("watch_1", "shimmer", { exit: "rest", weight: 1 }),
+        makeChannel("watch_2", "shimmer", { exit: "rest", weight: 1 }),
+        makeChannel("watch_3", "shimmer", { exit: "rest", weight: 1 }),
+      ];
+      return directGraph(
+        PHYSICAL_LEXICON_ID,
+        nodes,
+        channels,
         id,
-        doc: "Downrange hostile-sensing displacement circle teleporting intruders.",
-        aimRange: 10,
-        areaRadius: 3.8,
-        sensor: "sense_hostile",
-        sensorParams: { minCount: 1, timeout: 5 },
-        sensorMeasure: "mana",
-        onMatch: [{ concept: "teleport", measure: "mana", params: { maxRange: 16 } }],
-        onRest: [{ concept: "manifest", measure: "radiance" }],
-      }),
+        "Downrange 3-charge staggered hostile-sensing displacement circle teleporting multiple distinct intruders out of the ward.",
+      );
+    },
   ),
   spell(
     "circle-of-fervour",
@@ -2456,13 +2601,13 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "static",
     "Circle of Buoyancy",
     PHYSICAL_LEXICON_ID,
-    "area_polygon(4.6m) -> levitate(mana, lift=32) + damp(mana, 0.7)",
-    "Antigravity suspension bubble lifting bodies, gold, and debris smoothly into the air.",
+    "raycast(12m) -> area_polygon(4.6m) -> levitate(mana, lift=32) + damp(mana, 0.7)",
+    "Downrange antigravity suspension bubble lifting targets, crates, and debris smoothly into the air.",
     (id) =>
-      makeAreaGraph({
+      makeAimedAreaGraph({
         id,
-        lexicon: PHYSICAL_LEXICON_ID,
-        doc: "Buoyant levitation bubble suspending bodies against gravity.",
+        doc: "Raycast-aimed buoyant levitation bubble suspending downrange bodies against gravity.",
+        maxRange: 12,
         shaper: "area_polygon",
         shaperParams: { sides: 0, radius: 4.6 },
         effects: [
@@ -2623,7 +2768,7 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "static",
     "Acid Cloud",
     ALCHEMY_LEXICON_ID,
-    "raycast(10m) -> area_polygon(4.6m) -> pulse_repeat(5) -> manifest(acid) + imbue(acid)",
+    "raycast(10m) -> area_polygon(4.2m) -> pulse_repeat(5) -> manifest(acid) + imbue(acid)",
     "Noxious green thunderhead downrange raining corrosive acid across floors and foes.",
     (id) =>
       makePeriodicZoneGraph({
@@ -2985,7 +3130,7 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "static",
     "Vacuum Field",
     ALCHEMY_LEXICON_ID,
-    "raycast(12m) -> area_polygon(6.0m) -> attract(kinetic, 95) + distill(water, purity=3.5)",
+    "raycast(12m) -> area_polygon(4.8m) -> attract(kinetic, 95) + distill(water, purity=3.5)",
     "Downrange intense suction field drawing loose liquids, powders, and bodies straight into its center.",
     (id) =>
       makeAimedAreaGraph({
@@ -3005,7 +3150,7 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "static",
     "Summon Friendly Fly",
     PHYSICAL_LEXICON_ID,
-    "bind_caster -> orbit(2.2m, 4.0s) -> area_polygon(4.5m) -> sense_ally --MATCH--> cohesion + barrier / REST radiance",
+    "bind_caster -> orbit(2.2m, 4.0s) --FLOW/MATCH/REST--> area_polygon(4.5m) -> sense_ally --MATCH--> cohesion + barrier / REST radiance",
     "Conjures a buzzing allied sentinel orbiting the caster and scanning 4.5m to mend or shield nearby allies.",
     (id) => {
       const [wMend, wGuard] = dyadicBudgetPair(0.55, 1);
@@ -3028,6 +3173,8 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
         makeChannel("in", "self", { weight: 1 }),
         makeChannel("self", "companion", { exit: "flow", weight: 1 }),
         makeChannel("companion", "scan", { exit: "flow", weight: 1 }),
+        makeChannel("companion", "scan", { exit: "match", weight: 1 }),
+        makeChannel("companion", "scan", { exit: "rest", weight: 1 }),
         makeChannel("scan", "check_ally", { exit: "flow", weight: 1 }),
         makeChannel("check_ally", "mend", { exit: "match", weight: wMend }),
         makeChannel("check_ally", "guard", { exit: "match", weight: wGuard }),
@@ -3196,19 +3343,21 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "modifier",
     "Earthquake Shot",
     PHYSICAL_LEXICON_ID,
-    "LIF pulse -> projectile --MATCH/REST--> seismic wave(kinetic, 7m) -> excavate(14) + stone rubble",
-    "Turns impact points into epicenters of localized cavern-crumbling earthquakes.",
+    "hold(0.02s) single pulse -> projectile --MATCH/REST--> seismic wave(mana, 7m) -> excavate(14) + kinetic + damage + launch",
+    "Turns impact points into epicenters of localized cavern-crumbling earthquakes that shatter walls.",
     (id) =>
       makeWaveSpellGraph({
         id,
-        doc: "Projectile-delivered seismic wave shattering rock around impact.",
+        doc: "Single-shot projectile-delivered seismic wave shattering rock walls around impact.",
         viaProjectile: { speed: 28, gravity: 4, radius: 0.18 },
         waveMeasure: "mana",
         expandSpeed: 13,
         maxRadius: 7.0,
         effects: [
-          { concept: "excavate", measure: "kinetic", params: { hardness: 14 }, weight: 0.6 },
-          { concept: "manifest", measure: "stone", weight: 0.4 },
+          { concept: "excavate", measure: "kinetic", params: { hardness: 14 }, weight: 0.45 },
+          { concept: "manifest", measure: "kinetic", weight: 0.2 },
+          { concept: "manifest", measure: "damage", weight: 0.2 },
+          { concept: "launch", measure: "kinetic", params: { impulseScale: 18 }, weight: 0.15 },
         ],
       }),
   ),
@@ -3303,7 +3452,7 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "modifier",
     "Damage Field",
     PHYSICAL_LEXICON_ID,
-    "LIF pulse -> slow piercing bolt --FLOW--> area_polygon(2.8m) -> continuous damage aura",
+    "LIF pulse -> slow piercing bolt --FLOW/MATCH/REST--> area_polygon(2.8m) -> damage aura",
     "Wraps a slow drifting projectile in a lethal 2.8m aura damaging everything it drifts past.",
     (id) => {
       const nodes: V1NodeDoc[] = [
@@ -3316,6 +3465,7 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
       const channels: V1ChannelDoc[] = [
         makeChannel("in", "lif", { weight: 1 }),
         makeChannel("lif", "carrier", { weight: 1 }),
+        makeChannel("carrier", "aura", { exit: "flow", weight: 0.4 }),
         makeChannel("carrier", "aura", { exit: "match", weight: 1 }),
         makeChannel("carrier", "aura", { exit: "rest", weight: 1 }),
         makeChannel("aura", "burn", { exit: "flow", weight: 1 }),
@@ -3325,7 +3475,7 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
         nodes,
         channels,
         id,
-        "Moving Damage Field aura pulsing lethal area damage at every pierced contact.",
+        "Moving Damage Field aura radiating lethal 2.8m damage along FLOW and pierced contacts.",
       );
     },
   ),
@@ -3366,7 +3516,7 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "modifier",
     "Matter Eater",
     PHYSICAL_LEXICON_ID,
-    "LIF pulse -> piercing carrier --FLOW--> area_polygon(2.0m) -> excavate(hardness=20)",
+    "LIF pulse -> piercing carrier --FLOW/MATCH/REST--> area_polygon(2.2m) -> excavate(hardness=20)",
     "Dissolves all solid terrain along a projectile's corridor with maximum hardness-20 excavation.",
     (id) => {
       const nodes: V1NodeDoc[] = [
@@ -3379,6 +3529,7 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
       const channels: V1ChannelDoc[] = [
         makeChannel("in", "lif", { weight: 1 }),
         makeChannel("lif", "eater", { weight: 1 }),
+        makeChannel("eater", "maw", { exit: "flow", weight: 0.35 }),
         makeChannel("eater", "maw", { exit: "match", weight: 1 }),
         makeChannel("eater", "maw", { exit: "rest", weight: 1 }),
         makeChannel("maw", "devour", { exit: "flow", weight: 1 }),
@@ -3388,7 +3539,7 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
         nodes,
         channels,
         id,
-        "Matter Eater boring a 2m-radius tunnel through hardness-20 bedrock.",
+        "Matter Eater boring a 2.2m-radius tunnel through hardness-20 bedrock along FLOW and impact.",
       );
     },
   ),
@@ -3463,59 +3614,86 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "modifier",
     "Critical On Bloody Enemies",
     ALCHEMY_LEXICON_ID,
-    "projectile --MATCH--> sense_vitality(0.65) -> MATCH heavy damage + blood / REST kinetic hit",
-    "Detects injured targets below 65% vitality to deliver a punishing arterial finisher.",
-    (id) =>
-      makeSensorGateGraph({
-        id,
-        doc: "Vitality-sensing finisher dealing amplified trauma to wounded foes.",
-        viaProjectile: { speed: 40, gravity: 1, radius: 0.14 },
-        sensor: "sense_vitality",
-        sensorParams: { hpRatio: 0.65, timeout: 0 },
-        sensorMeasure: "mana",
-        onMatch: [
-          { concept: "manifest", measure: "damage", weight: 0.75 },
-          { concept: "imbue", measure: "blood", params: { duration: 8 }, weight: 0.25 },
-        ],
-        onRest: [{ concept: "manifest", measure: "kinetic" }],
-      }),
-  ),
-  spell(
-    "explosion-on-slimy-enemies",
-    "modifier",
-    "Explosion On Slimy Enemies",
-    ALCHEMY_LEXICON_ID,
-    "LIF pulse -> projectile --MATCH--> sense_substance(slime) -> MATCH slime wave + weaken / REST imbue(slime)",
-    "Detects slime-coated targets and detonates a viscous weakening shockfront around them.",
+    "LIF pulse -> projectile --MATCH--> sense_substance(blood) (MATCH weaken 4x / REST imbue blood) + hold(0.08s) arterial damage",
+    "Detects blood-stained foes to inflict 4x arterial vulnerability before driving a punishing critical finisher.",
     (id) => {
-      const [wProbe, wHit] = dyadicBudgetPair(0.75, 1);
+      const [wProbe, wStrike] = dyadicBudgetPair(0.4, 1);
       const nodes: V1NodeDoc[] = [
         makeEntryNode("in", "mana"),
         makeLifNode("lif", "mana", 65, 6.0),
-        makeConceptNode("bolt", "projectile", { speed: 34, gravity: 2, radius: 0.16 }, "mana"),
-        makeConceptNode("probe", "sense_substance", { threshold: 0.3, timeout: 0 }, "slime"),
-        makeConceptNode("surge", "wave", { expandSpeed: 14, maxRadius: 4.5 }, "slime"),
-        makeConceptNode("fragile", "weaken", { factor: 2.6, upkeep: 16 }, "slime"),
-        makeConceptNode("slow", "damp", { factor: 0.15, upkeep: 16 }, "slime"),
-        makeConceptNode("coat", "imbue", { duration: 8 }, "slime"),
-        makeConceptNode("base_dmg", "manifest", { rate: 0 }, "damage"),
+        makeConceptNode("bolt", "projectile", { speed: 40, gravity: 1, radius: 0.14 }, "mana"),
+        makeConceptNode("probe", "sense_substance", { threshold: 0.3, timeout: 0 }, "blood"),
+        makeConceptNode("bleed_vuln", "weaken", { factor: 4.0, upkeep: 10 }, "blood"),
+        makeConceptNode("gash", "imbue", { duration: 8 }, "blood"),
+        makeConceptNode("wait", "hold", { duration: 0.08 }, "mana"),
+        makeConceptNode("zone", "area_polygon", { sides: 0, radius: 2.2 }, "mana"),
+        makeConceptNode("arterial", "manifest", { rate: 0 }, "damage"),
       ];
       const channels: V1ChannelDoc[] = [
         makeChannel("in", "lif", { weight: 1 }),
         makeChannel("lif", "bolt", { weight: 1 }),
         makeChannel("bolt", "probe", { exit: "match", weight: wProbe }),
-        makeChannel("bolt", "base_dmg", { exit: "match", weight: wHit }),
-        makeChannel("probe", "surge", { exit: "match", weight: 1 }),
-        makeChannel("surge", "fragile", { exit: "match", weight: 0.55 }),
-        makeChannel("surge", "slow", { exit: "match", weight: 0.45 }),
-        makeChannel("probe", "coat", { exit: "rest", weight: 1 }),
+        makeChannel("probe", "bleed_vuln", { exit: "match", weight: 1 }),
+        makeChannel("probe", "gash", { exit: "rest", weight: 1 }),
+        makeChannel("bolt", "wait", { exit: "match", weight: wStrike }),
+        makeChannel("wait", "zone", { exit: "rest", weight: 1 }),
+        makeChannel("zone", "arterial", { exit: "flow", weight: 1 }),
       ];
       return directGraph(
         ALCHEMY_LEXICON_ID,
         nodes,
         channels,
         id,
-        "Slime-sensing modifier triggering a radial slime-weakening shockwave.",
+        "Blood-sensing critical modifier applying 4x blood vulnerability before an amplified arterial damage finisher.",
+      );
+    },
+  ),
+  spell(
+    "explosion-on-slimy-enemies",
+    "modifier",
+    "Explosion On Slimy Enemies",
+    ALCHEMY_LEXICON_ID,
+    "LIF pulse -> projectile --MATCH--> sense_substance(slime) (MATCH 4.2m weaken 4x + excavate + damp / REST imbue slime) + hold(0.08s) blast damage & launch",
+    "Detects slime-coated targets to prime a 4x volatile blast zone before detonating explosive damage and kinetic shock.",
+    (id) => {
+      const [wProbe, wBlast] = dyadicBudgetPair(0.42, 1);
+      const [wWeak, wDig, wSlow] = dyadicWeights([0.45, 0.35, 0.2], 1);
+      const [wDmg, wKick] = dyadicBudgetPair(0.65, 1);
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeLifNode("lif", "mana", 65, 6.0),
+        makeConceptNode("bolt", "projectile", { speed: 34, gravity: 2, radius: 0.16 }, "mana"),
+        makeConceptNode("probe", "sense_substance", { threshold: 0.3, timeout: 0 }, "slime"),
+        makeConceptNode("slime_zone", "area_polygon", { sides: 0, radius: 4.2 }, "slime"),
+        makeConceptNode("fragile", "weaken", { factor: 4.0, upkeep: 8 }, "slime"),
+        makeConceptNode("crater", "excavate", { hardness: 14 }, "slime"),
+        makeConceptNode("mire", "damp", { factor: 0.2, upkeep: 10 }, "slime"),
+        makeConceptNode("coat", "imbue", { duration: 8 }, "slime"),
+        makeConceptNode("fuse", "hold", { duration: 0.08 }, "mana"),
+        makeConceptNode("blast_zone", "area_polygon", { sides: 0, radius: 4.2 }, "mana"),
+        makeConceptNode("blast_dmg", "manifest", { rate: 0 }, "damage"),
+        makeConceptNode("blast_kick", "launch", { impulseScale: 24 }, "kinetic"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "lif", { weight: 1 }),
+        makeChannel("lif", "bolt", { weight: 1 }),
+        makeChannel("bolt", "probe", { exit: "match", weight: wProbe }),
+        makeChannel("probe", "slime_zone", { exit: "match", weight: 1 }),
+        makeChannel("slime_zone", "fragile", { exit: "flow", weight: wWeak! }),
+        makeChannel("slime_zone", "crater", { exit: "flow", weight: wDig! }),
+        makeChannel("slime_zone", "mire", { exit: "flow", weight: wSlow! }),
+        makeChannel("probe", "coat", { exit: "rest", weight: 1 }),
+        makeChannel("bolt", "fuse", { exit: "match", weight: wBlast }),
+        makeChannel("fuse", "blast_zone", { exit: "rest", weight: 1 }),
+        makeChannel("blast_zone", "blast_dmg", { exit: "flow", weight: wDmg }),
+        makeChannel("blast_zone", "blast_kick", { exit: "flow", weight: wKick }),
+      ];
+      return directGraph(
+        ALCHEMY_LEXICON_ID,
+        nodes,
+        channels,
+        id,
+        "Slime-sensing explosive modifier priming 4x vulnerability and terrain excavation before detonating a radial blast.",
       );
     },
   ),
@@ -3797,24 +3975,34 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "modifier",
     "Chaos Larpa",
     PHYSICAL_LEXICON_ID,
-    "LIF pulse -> projectile --FLOW--> pulse_repeat(4) -> scatter(4, 2*pi) -> omni-directional copies",
-    "Continuously sprays erratic 360-degree projectile copies in every direction during flight.",
+    "hold(0.02s) -> piercing host --FLOW--> LIF(1.8) mid-flight 360-deg scatter(4) + staggered hold cascade copies",
+    "Continuously sprays erratic 360-degree projectile copies in every direction during flight and staggered collapse bursts.",
     (id) => {
+      const [wB0, wB1, wB2] = dyadicWeights([0.36, 0.34, 0.3], 1);
       const nodes: V1NodeDoc[] = [
         makeEntryNode("in", "mana"),
-        makeLifNode("lif", "mana", 65, 6.0),
-        makeConceptNode("host", "projectile", { speed: 18, gravity: 1, pierce: 4, radius: 0.2 }, "mana"),
-        makeConceptNode("ticks", "pulse_repeat", { count: 4, interval: 0.18 }, "mana"),
-        makeConceptNode("spray", "scatter", { count: 4, spreadAngle: 6.2832 }, "mana"),
-        makeConceptNode("copy", "projectile", { speed: 22, gravity: 4, radius: 0.12 }, "mana"),
+        makeConceptNode("gate", "hold", { duration: 0.02 }, "mana"),
+        makeConceptNode("host", "projectile", { speed: 16, gravity: 0.5, pierce: 6, radius: 0.45 }, "mana"),
+        makeLifNode("flight_lif", "mana", 1.8, 2.0),
+        makeConceptNode("delay_1", "hold", { duration: 0.16 }, "mana"),
+        makeConceptNode("delay_2", "hold", { duration: 0.32 }, "mana"),
+        makeConceptNode("spray", "scatter", { count: 4, spreadAngle: 2 * Math.PI }, "mana"),
+        makeConceptNode("copy", "projectile", { speed: 22, gravity: 4, radius: 0.14 }, "mana"),
         makeConceptNode("hit", "manifest", { rate: 0 }, "heat"),
       ];
       const channels: V1ChannelDoc[] = [
-        makeChannel("in", "lif", { weight: 1 }),
-        makeChannel("lif", "host", { weight: 1 }),
-        makeChannel("host", "ticks", { exit: "match", weight: 1 }),
-        makeChannel("host", "ticks", { exit: "rest", weight: 1 }),
-        makeChannel("ticks", "spray", { exit: "match", weight: 1 }),
+        makeChannel("in", "gate", { weight: 1 }),
+        makeChannel("gate", "host", { exit: "rest", weight: 1 }),
+        makeChannel("host", "flight_lif", { exit: "flow", weight: 1 }),
+        makeChannel("flight_lif", "spray", { weight: 1 }),
+        makeChannel("host", "spray", { exit: "match", weight: wB0! }),
+        makeChannel("host", "delay_1", { exit: "match", weight: wB1! }),
+        makeChannel("host", "delay_2", { exit: "match", weight: wB2! }),
+        makeChannel("host", "spray", { exit: "rest", weight: wB0! }),
+        makeChannel("host", "delay_1", { exit: "rest", weight: wB1! }),
+        makeChannel("host", "delay_2", { exit: "rest", weight: wB2! }),
+        makeChannel("delay_1", "spray", { exit: "rest", weight: 1 }),
+        makeChannel("delay_2", "spray", { exit: "rest", weight: 1 }),
         makeChannel("spray", "copy", { exit: "match", weight: 1 }),
         makeChannel("copy", "hit", { exit: "match", weight: 1 }),
       ];
@@ -3823,7 +4011,7 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
         nodes,
         channels,
         id,
-        "Chaos Larpa pulsing 4-way scattered sub-projectiles in mid-flight.",
+        "Chaos Larpa firing time-staggered 360-degree 4-way sub-projectiles via FLOW LIF and staggered hold bursts.",
       );
     },
   ),
@@ -3865,24 +4053,34 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "modifier",
     "Fireball Thrower",
     PHYSICAL_LEXICON_ID,
-    "LIF pulse -> projectile --FLOW--> pulse_repeat(5) -> scatter(2) -> heat lobbed fireballs",
-    "Turns a host projectile into a flying turret flinging twin fireballs sideways as it travels.",
+    "hold(0.02s) -> piercing host --FLOW--> LIF(1.8) mid-flight lateral scatter(2) + staggered hold fireball volleys",
+    "Turns a host projectile into a flying turret flinging staggered twin fireballs sideways as it travels.",
     (id) => {
+      const [wB0, wB1, wB2] = dyadicWeights([0.36, 0.34, 0.3], 1);
       const nodes: V1NodeDoc[] = [
         makeEntryNode("in", "mana"),
-        makeLifNode("lif", "mana", 65, 6.0),
-        makeConceptNode("host", "projectile", { speed: 16, gravity: 0.5, pierce: 4, radius: 0.22 }, "mana"),
-        makeConceptNode("salvo", "pulse_repeat", { count: 5, interval: 0.22 }, "mana"),
+        makeConceptNode("gate", "hold", { duration: 0.02 }, "mana"),
+        makeConceptNode("host", "projectile", { speed: 16, gravity: 0.4, pierce: 6, radius: 0.45 }, "mana"),
+        makeLifNode("volley_lif", "mana", 1.8, 2.0),
+        makeConceptNode("delay_1", "hold", { duration: 0.18 }, "mana"),
+        makeConceptNode("delay_2", "hold", { duration: 0.36 }, "mana"),
         makeConceptNode("sides", "scatter", { count: 2, spreadAngle: 1.8 }, "mana"),
-        makeConceptNode("fb", "projectile", { speed: 18, gravity: 8, radius: 0.2 }, "heat"),
+        makeConceptNode("fb", "projectile", { speed: 18, gravity: 6, radius: 0.2 }, "heat"),
         makeConceptNode("burn", "manifest", { rate: 0 }, "heat"),
       ];
       const channels: V1ChannelDoc[] = [
-        makeChannel("in", "lif", { weight: 1 }),
-        makeChannel("lif", "host", { weight: 1 }),
-        makeChannel("host", "salvo", { exit: "match", weight: 1 }),
-        makeChannel("host", "salvo", { exit: "rest", weight: 1 }),
-        makeChannel("salvo", "sides", { exit: "match", weight: 1 }),
+        makeChannel("in", "gate", { weight: 1 }),
+        makeChannel("gate", "host", { exit: "rest", weight: 1 }),
+        makeChannel("host", "volley_lif", { exit: "flow", weight: 1 }),
+        makeChannel("volley_lif", "sides", { weight: 1 }),
+        makeChannel("host", "sides", { exit: "match", weight: wB0! }),
+        makeChannel("host", "delay_1", { exit: "match", weight: wB1! }),
+        makeChannel("host", "delay_2", { exit: "match", weight: wB2! }),
+        makeChannel("host", "sides", { exit: "rest", weight: wB0! }),
+        makeChannel("host", "delay_1", { exit: "rest", weight: wB1! }),
+        makeChannel("host", "delay_2", { exit: "rest", weight: wB2! }),
+        makeChannel("delay_1", "sides", { exit: "rest", weight: 1 }),
+        makeChannel("delay_2", "sides", { exit: "rest", weight: 1 }),
         makeChannel("sides", "fb", { exit: "match", weight: 1 }),
         makeChannel("fb", "burn", { exit: "match", weight: 1 }),
       ];
@@ -3891,7 +4089,7 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
         nodes,
         channels,
         id,
-        "Moving Fireball Thrower pulsing twin lateral fireballs along contact points.",
+        "Moving Fireball Thrower flinging staggered twin lateral fireballs via FLOW LIF and hold cascades.",
       );
     },
   ),
@@ -3900,23 +4098,33 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "modifier",
     "Lightning Thrower",
     PHYSICAL_LEXICON_ID,
-    "LIF pulse -> piercing projectile --MATCH/REST--> pulse_repeat(4) -> chain(electric, 3 hops) arcs",
-    "Host projectile discharging periodic chaining lightning arcs in every direction during flight.",
+    "hold(0.02s) -> piercing host --FLOW--> LIF(1.8) mid-flight 3-hop electric chains + staggered hold discharges",
+    "Host projectile discharging staggered chaining lightning arcs in every direction during flight.",
     (id) => {
+      const [wB0, wB1, wB2] = dyadicWeights([0.36, 0.34, 0.3], 1);
       const nodes: V1NodeDoc[] = [
         makeEntryNode("in", "mana"),
-        makeLifNode("lif", "mana", 65, 6.0),
-        makeConceptNode("host", "projectile", { speed: 16, gravity: 0, pierce: 4, radius: 0.2 }, "mana"),
-        makeConceptNode("ticks", "pulse_repeat", { count: 4, interval: 0.24 }, "mana"),
+        makeConceptNode("gate", "hold", { duration: 0.02 }, "mana"),
+        makeConceptNode("host", "projectile", { speed: 16, gravity: 0, pierce: 6, radius: 0.45 }, "mana"),
+        makeLifNode("arc_lif", "mana", 1.8, 2.0),
+        makeConceptNode("delay_1", "hold", { duration: 0.18 }, "mana"),
+        makeConceptNode("delay_2", "hold", { duration: 0.36 }, "mana"),
         makeConceptNode("arcs", "chain", { maxHops: 3, jumpRange: 6.5 }, "electric"),
         makeConceptNode("zap", "manifest", { rate: 0 }, "electric"),
       ];
       const channels: V1ChannelDoc[] = [
-        makeChannel("in", "lif", { weight: 1 }),
-        makeChannel("lif", "host", { weight: 1 }),
-        makeChannel("host", "ticks", { exit: "match", weight: 1 }),
-        makeChannel("host", "ticks", { exit: "rest", weight: 1 }),
-        makeChannel("ticks", "arcs", { exit: "match", weight: 1 }),
+        makeChannel("in", "gate", { weight: 1 }),
+        makeChannel("gate", "host", { exit: "rest", weight: 1 }),
+        makeChannel("host", "arc_lif", { exit: "flow", weight: 1 }),
+        makeChannel("arc_lif", "arcs", { weight: 1 }),
+        makeChannel("host", "arcs", { exit: "match", weight: wB0! }),
+        makeChannel("host", "delay_1", { exit: "match", weight: wB1! }),
+        makeChannel("host", "delay_2", { exit: "match", weight: wB2! }),
+        makeChannel("host", "arcs", { exit: "rest", weight: wB0! }),
+        makeChannel("host", "delay_1", { exit: "rest", weight: wB1! }),
+        makeChannel("host", "delay_2", { exit: "rest", weight: wB2! }),
+        makeChannel("delay_1", "arcs", { exit: "rest", weight: 1 }),
+        makeChannel("delay_2", "arcs", { exit: "rest", weight: 1 }),
         makeChannel("arcs", "zap", { exit: "match", weight: 1 }),
       ];
       return directGraph(
@@ -3924,7 +4132,7 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
         nodes,
         channels,
         id,
-        "Flying Lightning Thrower pulsing 3-hop electric chains along FLOW.",
+        "Flying Lightning Thrower discharging staggered 3-hop electric chains along FLOW LIF and hold cascades.",
       );
     },
   ),
@@ -4014,17 +4222,17 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "modifier",
     "Lava To Blood",
     ALCHEMY_LEXICON_ID,
-    "raycast(10m) -> area_polygon(4.5m) -> sense_substance(mana) --MATCH--> transmute(blood) + imbue(blood) / REST blood",
-    "Senses active arcane thermal pockets downrange and converts them directly into harmless crimson blood.",
+    "raycast(10m) -> area_polygon(4.5m) -> sense_substance(lava) --MATCH--> transmute(blood) + imbue(blood) / REST blood",
+    "Senses molten lava pockets downrange and converts them directly into harmless crimson blood.",
     (id) =>
       makeSensorGateGraph({
         id,
-        doc: "Downrange transmutation cooling target pockets directly into blood on a single mana->blood hop.",
+        doc: "Downrange transmutation sensing lava pockets and converting them directly into crimson blood.",
         aimRange: 10,
         areaRadius: 4.5,
         sensor: "sense_substance",
         sensorParams: { threshold: 0.4, timeout: 0 },
-        sensorMeasure: "mana",
+        sensorMeasure: "lava",
         onMatch: [
           { concept: "transmute", measure: "blood", weight: 0.65 },
           { concept: "imbue", measure: "blood", params: { duration: 8 }, weight: 0.35 },
@@ -4037,19 +4245,18 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "modifier",
     "Ground To Sand",
     PHYSICAL_LEXICON_ID,
-    "raycast(12m) -> area_polygon(5.0m) -> excavate(14) + transmute(stone) + repel(kinetic)",
-    "Pulverizes hard masonry and bedrock downrange into loose crumbling gravel scattered outward.",
+    "raycast(12m) -> area_polygon(4.2m) -> transmute(kinetic -> sand) + repel(kinetic)",
+    "Pulverizes hard masonry and bedrock downrange into loose falling sand safely clear of the caster.",
     (id) =>
       makeAimedAreaGraph({
         id,
-        doc: "Downrange pulverizing Ground To Sand area breaking dense stone loose.",
+        doc: "Downrange pulverizing Ground To Sand transmuting dense stone walls into loose sand without self-damage.",
         maxRange: 12,
         shaper: "area_polygon",
-        shaperParams: { sides: 0, radius: 5.0 },
+        shaperParams: { sides: 0, radius: 4.2 },
         effects: [
-          { concept: "excavate", measure: "kinetic", params: { hardness: 14 }, weight: 0.45 },
-          { concept: "transmute", measure: "stone", weight: 0.3 },
-          { concept: "repel", measure: "kinetic", params: { strength: 40, upkeep: 16 }, weight: 0.25 },
+          { concept: "transmute", measure: "kinetic", weight: 0.75 },
+          { concept: "repel", measure: "kinetic", params: { strength: 35, upkeep: 14 }, weight: 0.25 },
         ],
       }),
   ),
@@ -4619,14 +4826,13 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "multicast",
     "Formation - Behind Your Back",
     PHYSICAL_LEXICON_ID,
-    "LIF pulse -> scatter(2, 2*pi rad) -> opposing 0-deg forward and 180-deg rear discharge",
+    "hold(0.02s) single pulse -> scatter(2, 2*pi rad) -> opposing 0-deg forward and 180-deg rear discharge",
     "Fires one bolt straight ahead and an identical counter-bolt directly behind your back.",
     (id) =>
-      makeBoltGraph({
+      makeSingleShotBoltGraph({
         id,
         lexicon: PHYSICAL_LEXICON_ID,
-        doc: "Opposing 0-degree forward and 180-degree rear Formation scatter.",
-        lif: { threshold: 65, leak: 6.0 },
+        doc: "Single-shot opposing 0-degree forward and 180-degree rear Formation scatter.",
         scatter: { count: 2, spreadAngle: 6.2832 },
         projectile: { speed: 36, gravity: 0, radius: 0.14 },
         payloads: [
@@ -4640,19 +4846,19 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "multicast",
     "Formation - Above And Below",
     PHYSICAL_LEXICON_ID,
-    "LIF pulse -> area_wall(5.2x0.8m) -> scatter(3, 2.1 rad) -> vertical flank spread",
-    "Splits casts outward across an orthogonal slab to clear ledges above and below.",
+    "hold(0.02s) single pulse -> area_wall(5.2x0.8m) -> scatter(3, 3.1416 rad) -> perpendicular -90deg / 0deg / +90deg spread",
+    "Splits casts perpendicularly above, forward, and below (-90deg, 0deg, +90deg) across an orthogonal slab.",
     (id) => {
       const nodes: V1NodeDoc[] = [
         makeEntryNode("in", "mana"),
-        makeLifNode("lif", "mana", 70, 6.0),
+        makeConceptNode("gate", "hold", { duration: 0.02 }, "mana"),
         makeConceptNode("slab", "area_wall", { width: 5.2, thickness: 0.8 }, "mana"),
-        makeConceptNode("fan", "scatter", { count: 3, spreadAngle: 2.1 }, "mana"),
+        makeConceptNode("fan", "scatter", { count: 3, spreadAngle: 3.1416 }, "mana"),
         makeConceptNode("bolt", "projectile", { speed: 32, gravity: 0, radius: 0.14 }, "mana"),
       ];
       const channels: V1ChannelDoc[] = [
-        makeChannel("in", "lif", { weight: 1 }),
-        makeChannel("lif", "slab", { weight: 1 }),
+        makeChannel("in", "gate", { weight: 1 }),
+        makeChannel("gate", "slab", { exit: "rest", weight: 1 }),
         makeChannel("slab", "fan", { exit: "flow", weight: 1 }),
         makeChannel("fan", "bolt", { exit: "match", weight: 1 }),
       ];
@@ -4672,7 +4878,7 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
         nodes,
         channels,
         id,
-        "Orthogonal slab three-way Formation - Above And Below.",
+        "Single-shot orthogonal -90deg/0deg/+90deg Formation - Above And Below.",
       );
     },
   ),
@@ -4681,19 +4887,19 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "multicast",
     "Formation - Trifurcated",
     PHYSICAL_LEXICON_ID,
-    "LIF pulse -> area_polygon(sides=3, r=2.6) -> scatter(3, 0.95 rad) -> triangular 3-prong lance",
+    "hold(0.02s) single pulse -> area_polygon(sides=3, r=2.6) -> scatter(3, 0.95 rad) -> triangular 3-prong lance",
     "Projects three evenly separated thermal bolts from an exact triangular locus.",
     (id) => {
       const nodes: V1NodeDoc[] = [
         makeEntryNode("in", "mana"),
-        makeLifNode("lif", "mana", 70, 6.0),
+        makeConceptNode("gate", "hold", { duration: 0.02 }, "mana"),
         makeConceptNode("tri", "area_polygon", { sides: 3, radius: 2.6 }, "mana"),
         makeConceptNode("fan", "scatter", { count: 3, spreadAngle: 0.95 }, "mana"),
         makeConceptNode("bolt", "projectile", { speed: 34, gravity: 0.5, radius: 0.14 }, "mana"),
       ];
       const channels: V1ChannelDoc[] = [
-        makeChannel("in", "lif", { weight: 1 }),
-        makeChannel("lif", "tri", { weight: 1 }),
+        makeChannel("in", "gate", { weight: 1 }),
+        makeChannel("gate", "tri", { exit: "rest", weight: 1 }),
         makeChannel("tri", "fan", { exit: "flow", weight: 1 }),
         makeChannel("fan", "bolt", { exit: "match", weight: 1 }),
       ];
@@ -4713,7 +4919,7 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
         nodes,
         channels,
         id,
-        "Exact 3-gon Formation - Trifurcated three-prong cast.",
+        "Single-shot exact 3-gon Formation - Trifurcated three-prong cast.",
       );
     },
   ),
@@ -4726,19 +4932,19 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "utility",
     "Small Teleport Bolt",
     PHYSICAL_LEXICON_ID,
-    "LIF pulse -> fast short-range blink dart(speed=62) --MATCH/REST--> teleport(maxRange=8)",
-    "Rapid snappy blink dart teleporting the caster instantaneously across short 8m gaps.",
+    "hold(0.02s) single pulse -> fast short-lived blink dart(speed=56, lifetime=0.15s) --MATCH/REST--> teleport(maxRange=14)",
+    "Rapid snappy short-range blink dart expiring around 8.4m and warping the caster directly to the bolt's exact endpoint.",
     (id) => {
       const nodes: V1NodeDoc[] = [
         makeEntryNode("in", "mana"),
-        makeLifNode("lif", "mana", 55, 6.0),
-        makeConceptNode("zip", "projectile", { speed: 62, gravity: 0, radius: 0.1 }, "mana"),
-        makeConceptNode("blink_hit", "teleport", { maxRange: 8 }, "mana"),
-        makeConceptNode("blink_end", "teleport", { maxRange: 8 }, "mana"),
+        makeConceptNode("gate", "hold", { duration: 0.02 }, "mana"),
+        makeConceptNode("zip", "projectile", { speed: 56, gravity: 0, radius: 0.1, lifetime: 0.15 }, "mana"),
+        makeConceptNode("blink_hit", "teleport", { maxRange: 14 }, "mana"),
+        makeConceptNode("blink_end", "teleport", { maxRange: 14 }, "mana"),
       ];
       const channels: V1ChannelDoc[] = [
-        makeChannel("in", "lif", { weight: 1 }),
-        makeChannel("lif", "zip", { weight: 1 }),
+        makeChannel("in", "gate", { weight: 1 }),
+        makeChannel("gate", "zip", { exit: "rest", weight: 1 }),
         makeChannel("zip", "blink_hit", { exit: "match", weight: 1 }),
         makeChannel("zip", "blink_end", { exit: "rest", weight: 1 }),
       ];
@@ -4747,7 +4953,7 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
         nodes,
         channels,
         id,
-        "High-speed short-range 8m instant blink dart Small Teleport Bolt.",
+        "High-speed short-lived ~8.4m single-pulse instant blink dart Small Teleport Bolt.",
       );
     },
   ),
@@ -4756,51 +4962,61 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "utility",
     "Homebringer Teleport Bolt",
     PHYSICAL_LEXICON_ID,
-    "LIF pulse -> electric bolt --MATCH--> tether(electric) + teleport(electric, 26m)",
-    "Hooks a distant enemy and warps them directly toward the caster's waiting kill zone.",
-    (id) =>
-      makeBoltGraph({
+    "hold(0.02s) single pulse -> electric bolt --MATCH--> sense_entity --MATCH--> tether(electric) + teleport(electric, 32m)",
+    "Hooks a struck enemy or physics body and warps them directly toward the caster without relocating the caster on wall misses.",
+    (id) => {
+      const [wTether, wPull] = dyadicBudgetPair(0.35, 1);
+      const nodes: V1NodeDoc[] = [
+        makeEntryNode("in", "mana"),
+        makeConceptNode("gate", "hold", { duration: 0.02 }, "mana"),
+        makeConceptNode("bolt", "projectile", { speed: 42, gravity: 0, radius: 0.16, lifetime: 0.65 }, "electric"),
+        makeConceptNode("lock", "sense_entity", { minCount: 1, timeout: 0 }, "electric"),
+        makeConceptNode("hook", "tether", { stiffness: 70, maxLength: 16, upkeep: 16 }, "electric"),
+        makeConceptNode("pull", "teleport", { maxRange: 32 }, "electric"),
+        makeConceptNode("miss_spark", "manifest", { rate: 0 }, "radiance"),
+      ];
+      const channels: V1ChannelDoc[] = [
+        makeChannel("in", "gate", { weight: 1 }),
+        makeChannel("gate", "bolt", { exit: "rest", weight: 1 }),
+        makeChannel("bolt", "lock", { exit: "match", weight: 1 }),
+        makeChannel("bolt", "miss_spark", { exit: "rest", weight: 1 }),
+        makeChannel("lock", "hook", { exit: "match", weight: wTether }),
+        makeChannel("lock", "pull", { exit: "match", weight: wPull }),
+        makeChannel("lock", "miss_spark", { exit: "rest", weight: 1 }),
+      ];
+      return directGraph(
+        PHYSICAL_LEXICON_ID,
+        nodes,
+        channels,
         id,
-        lexicon: PHYSICAL_LEXICON_ID,
-        doc: "Homebringer bolt tethering and relocating struck entities.",
-        lif: { threshold: 65, leak: 6.0 },
-        carrierMeasure: "electric",
-        projectile: { speed: 38, gravity: 0, radius: 0.16 },
-        payloads: [
-          {
-            concept: "tether",
-            measure: "electric",
-            params: { stiffness: 75, maxLength: 16, upkeep: 18 },
-            weight: 0.4,
-          },
-          { concept: "teleport", measure: "electric", params: { maxRange: 26 }, weight: 0.6 },
-        ],
-      }),
+        "Single-shot Homebringer bolt locking struck entities via sense_entity and pulling only them toward the caster.",
+      );
+    },
   ),
   spell(
     "teleporting-cast",
     "utility",
     "Teleporting Cast",
     PHYSICAL_LEXICON_ID,
-    "raycast(18m) --MATCH--> area_polygon(2.5m) -> sense_hostile -> area_polygon(2.5m) -> damage",
-    "Teleports a spell's manifest point instantaneously onto the nearest detected hostile downrange.",
+    "area_polygon(16m) -> sense_hostile(timeout=0) --MATCH--> area_polygon(2.5m) -> damage + radiance",
+    "Scans a 16m radius for the nearest hostile and teleports the strike's manifest locus directly onto them regardless of aim angle.",
     (id) => {
+      const [wDmg, wFlash] = dyadicBudgetPair(0.85, 1);
       const nodes: V1NodeDoc[] = [
         makeEntryNode("in", "mana"),
-        makeConceptNode("seek", "raycast", { maxRange: 18 }, "mana"),
-        makeConceptNode("scan", "area_polygon", { sides: 0, radius: 2.5 }, "mana"),
+        makeConceptNode("scan", "area_polygon", { sides: 0, radius: 16 }, "mana"),
         makeConceptNode("lock", "sense_hostile", { minCount: 1, timeout: 0 }, "mana"),
         makeConceptNode("zone", "area_polygon", { sides: 0, radius: 2.5 }, "mana"),
         makeConceptNode("strike", "manifest", { rate: 0 }, "damage"),
+        makeConceptNode("flash", "manifest", { rate: 0 }, "radiance"),
         makeConceptNode("ping", "manifest", { rate: 0 }, "radiance"),
       ];
       const channels: V1ChannelDoc[] = [
-        makeChannel("in", "seek", { weight: 1 }),
-        makeChannel("seek", "scan", { exit: "match", weight: 1 }),
-        makeChannel("seek", "ping", { exit: "rest", weight: 1 }),
+        makeChannel("in", "scan", { weight: 1 }),
         makeChannel("scan", "lock", { exit: "flow", weight: 1 }),
         makeChannel("lock", "zone", { exit: "match", weight: 1 }),
-        makeChannel("zone", "strike", { exit: "flow", weight: 1 }),
+        makeChannel("zone", "strike", { exit: "flow", weight: wDmg }),
+        makeChannel("zone", "flash", { exit: "flow", weight: wFlash }),
         makeChannel("lock", "ping", { exit: "rest", weight: 1 }),
       ];
       return directGraph(
@@ -4808,7 +5024,7 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
         nodes,
         channels,
         id,
-        "Hostile-seeking Teleporting Cast wrapping raycast impact in a 2.5m hostile probe before striking.",
+        "Wide-radius hostile-seeking Teleporting Cast locking the nearest foe within 16m and manifesting the strike directly on top of them.",
       );
     },
   ),
@@ -4817,27 +5033,27 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "utility",
     "Warp Cast",
     PHYSICAL_LEXICON_ID,
-    "raycast(26m) --MATCH/REST--> remote area_polygon(3.0m) -> radiance + launch",
-    "Projects a spell's origin instantaneously downrange up to 26 meters before manifesting its burst.",
+    "non-colliding scatter(1, 0, forwardDist=14m) --MATCH--> wave(mana, 8m) -> damage + launch + radiance",
+    "Warps a spell's origin 14 meters forward straight through intervening walls before unleashing a radial burst.",
     (id) => {
       const nodes: V1NodeDoc[] = [
         makeEntryNode("in", "mana"),
-        makeConceptNode("warp", "raycast", { maxRange: 26 }, "mana"),
-        makeConceptNode("zone", "area_polygon", { sides: 0, radius: 3.0 }, "mana"),
+        makeConceptNode("warp", "scatter", { count: 1, spreadAngle: 0, forwardDist: 14.0 }, "mana"),
+        makeConceptNode("burst", "wave", { expandSpeed: 18, maxRadius: 8.0 }, "mana"),
       ];
       const channels: V1ChannelDoc[] = [
         makeChannel("in", "warp", { weight: 1 }),
-        makeChannel("warp", "zone", { exit: "match", weight: 1 }),
-        makeChannel("warp", "zone", { exit: "rest", weight: 1 }),
+        makeChannel("warp", "burst", { exit: "match", weight: 1 }),
       ];
       wireEffects(
         nodes,
         channels,
-        "zone",
-        "flow",
+        "burst",
+        "match",
         [
-          { concept: "manifest", measure: "radiance", weight: 0.45 },
-          { concept: "launch", measure: "kinetic", params: { impulseScale: 20 }, weight: 0.55 },
+          { concept: "manifest", measure: "damage", weight: 0.45 },
+          { concept: "launch", measure: "kinetic", params: { impulseScale: 20 }, weight: 0.3 },
+          { concept: "manifest", measure: "radiance", weight: 0.25 },
         ],
         "out",
       );
@@ -4846,7 +5062,7 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
         nodes,
         channels,
         id,
-        "Long-range Warp Cast manifesting downrange on contact or at maxRange.",
+        "Non-colliding wall-bypassing 14m Warp Cast unleashing a radial wave beyond masonry barriers.",
       );
     },
   ),
@@ -4897,18 +5113,19 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "utility",
     "Summon Rock",
     ALCHEMY_LEXICON_ID,
-    "LIF pulse -> heavy rolling boulder(gravity=18, bounce=3) -> manifest(stone) + launch + alloy(stone)",
-    "Conjures a massive rolling stone boulder that crushes enemies down slopes.",
+    "LIF pulse -> heavy rolling boulder(gravity=6, bounce=1) -> area_polygon(2.4m) manifest(stone) + launch + alloy(stone)",
+    "Conjures a massive rolling stone boulder that crushes enemies down slopes and tempers stone on impact.",
     (id) =>
       makeBoltGraph({
         id,
         lexicon: ALCHEMY_LEXICON_ID,
-        doc: "Heavy rolling stone boulder crushing targets along slopes.",
+        doc: "Heavy rolling stone boulder crushing targets and tempering constructed stone.",
         lif: { threshold: 75, leak: 6.0 },
-        projectile: { speed: 12, gravity: 18, bounce: 3, radius: 0.48 },
+        projectile: { speed: 18, gravity: 6, bounce: 1, radius: 0.48 },
+        impactArea: { concept: "area_polygon", params: { sides: 0, radius: 2.4 } },
         payloads: [
-          { concept: "manifest", measure: "stone", weight: 0.4 },
-          { concept: "launch", measure: "kinetic", params: { impulseScale: 24 }, weight: 0.35 },
+          { concept: "manifest", measure: "stone", weight: 0.5 },
+          { concept: "launch", measure: "kinetic", params: { impulseScale: 24 }, weight: 0.25 },
           { concept: "alloy", measure: "stone", params: { temper: 5 }, weight: 0.25 },
         ],
       }),
@@ -5039,13 +5256,14 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "utility",
     "Spells To Nukes",
     ALCHEMY_LEXICON_ID,
-    "area_polygon(6.5m) -> sense_motion(4.0, 5s) --MATCH--> gunpowder + catalyze(heat, 7) + excavate(18)",
-    "Arms a 5s ward transforming fast projectiles within range into thermobaric detonations.",
+    "scatter(1, 0, 11.5m) -> area_polygon(4m) -> sense_motion(4.0, 5s) --MATCH--> gunpowder + catalyze(heat, 7) + excavate(18)",
+    "Projects a 5s downrange ward transforming fast projectiles into thermobaric detonations at safe standoff.",
     (id) =>
       makeSensorGateGraph({
         id,
-        doc: "Motion-sensed 5s Spells To Nukes catalyzing catastrophic blasts on fast projectiles.",
-        areaRadius: 6.5,
+        doc: "Motion-sensed 5s Spells To Nukes projected downrange to catalyze catastrophic blasts on fast projectiles safely away from caster.",
+        forwardDist: 11.5,
+        areaRadius: 4.0,
         sensor: "sense_motion",
         sensorParams: { minSpeed: 4.0, timeout: 5.0 },
         sensorMeasure: "mana",
@@ -5168,7 +5386,7 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "passive",
     "Summon Tiny Ghost",
     PHYSICAL_LEXICON_ID,
-    "bind_caster -> orbit(1.8m, 4.0s) --FLOW--> area_polygon(4.5m) -> sense_hostile -> homing dart",
+    "bind_caster -> orbit(1.8m, 4.0s) --FLOW/MATCH/REST--> area_polygon(4.5m) -> sense_hostile -> homing dart",
     "Conjures a loyal spectral familiar orbiting your shoulder and firing darts at hostiles within 4.5m.",
     (id) => {
       const [wDmg, wRad] = dyadicBudgetPair(0.6, 1);
@@ -5191,6 +5409,8 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
         makeChannel("in", "self", { weight: 1 }),
         makeChannel("self", "familiar", { exit: "flow", weight: 1 }),
         makeChannel("familiar", "scan", { exit: "flow", weight: 1 }),
+        makeChannel("familiar", "scan", { exit: "match", weight: 1 }),
+        makeChannel("familiar", "scan", { exit: "rest", weight: 1 }),
         makeChannel("scan", "watch", { exit: "flow", weight: 1 }),
         makeChannel("watch", "dart", { exit: "match", weight: 1 }),
         makeChannel("dart", "hit_dmg", { exit: "match", weight: wDmg }),
@@ -5232,7 +5452,7 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "passive",
     "Aegis Levitation Mantle",
     PHYSICAL_LEXICON_ID,
-    "bind_caster -> area_ring(0.8..2.5m) -> levitate(22) + barrier(80)",
+    "bind_caster -> area_polygon(disk, 2.5m) -> levitate(22) + barrier(80)",
     "Passive buoyant cloak counteracting gravity while buffering light glancing projectiles.",
     (id) =>
       makeAreaGraph({
@@ -5240,8 +5460,8 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
         lexicon: PHYSICAL_LEXICON_ID,
         doc: "Caster-bound levitation and micro-barrier mantle.",
         aim: { concept: "bind_caster" },
-        shaper: "area_ring",
-        shaperParams: { innerRadius: 0.8, outerRadius: 2.5 },
+        shaper: "area_polygon",
+        shaperParams: { sides: 0, radius: 2.5 },
         effects: [
           { concept: "levitate", measure: "mana", params: { lift: 22, upkeep: 12 }, weight: 0.5 },
           { concept: "barrier", measure: "mana", params: { strength: 80, upkeep: 12 }, weight: 0.5 },
@@ -5533,20 +5753,20 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "other",
     "Divide By 2",
     PHYSICAL_LEXICON_ID,
-    "LIF pulse -> scatter(2, 0.35 rad) -> split_echo(2, 0.82) -> 2x attenuated twin projectiles",
+    "hold(0.02s) single pulse -> scatter(2, 0.35 rad) -> split_echo(2, 0.82) -> 2x attenuated twin projectiles",
     "Splits incoming spell flux evenly into two echoed projectile instances.",
     (id) => {
       const nodes: V1NodeDoc[] = [
         makeEntryNode("in", "mana"),
-        makeLifNode("lif", "mana", 65, 6.0),
+        makeConceptNode("gate", "hold", { duration: 0.02 }, "mana"),
         makeConceptNode("div2", "scatter", { count: 2, spreadAngle: 0.35 }, "mana"),
         makeConceptNode("echo", "split_echo", { count: 2, decay: 0.82 }, "mana"),
         makeConceptNode("bolt", "projectile", { speed: 36, gravity: 1, radius: 0.13 }, "mana"),
         makeConceptNode("hit", "manifest", { rate: 0 }, "damage"),
       ];
       const channels: V1ChannelDoc[] = [
-        makeChannel("in", "lif", { weight: 1 }),
-        makeChannel("lif", "div2", { weight: 1 }),
+        makeChannel("in", "gate", { weight: 1 }),
+        makeChannel("gate", "div2", { exit: "rest", weight: 1 }),
         makeChannel("div2", "echo", { exit: "match", weight: 1 }),
         makeChannel("echo", "bolt", { exit: "match", weight: 1 }),
         makeChannel("bolt", "hit", { exit: "match", weight: 1 }),
@@ -5556,7 +5776,7 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
         nodes,
         channels,
         id,
-        "Two-way LIF-gated scatter + split_echo spell divider.",
+        "Single-shot two-way scatter + split_echo spell divider.",
       );
     },
   ),
@@ -5565,20 +5785,20 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "other",
     "Divide By 3",
     PHYSICAL_LEXICON_ID,
-    "LIF pulse -> scatter(3, 0.55 rad) -> split_echo(2, 0.78) -> 3x attenuated fanned bolts",
+    "hold(0.02s) single pulse -> scatter(3, 0.55 rad) -> split_echo(2, 0.78) -> 3x attenuated fanned bolts",
     "Fractions incoming spell energy across three echoed projectile copies.",
     (id) => {
       const nodes: V1NodeDoc[] = [
         makeEntryNode("in", "mana"),
-        makeLifNode("lif", "mana", 65, 6.0),
+        makeConceptNode("gate", "hold", { duration: 0.02 }, "mana"),
         makeConceptNode("div3", "scatter", { count: 3, spreadAngle: 0.55 }, "mana"),
         makeConceptNode("echo", "split_echo", { count: 2, decay: 0.78 }, "mana"),
         makeConceptNode("bolt", "projectile", { speed: 36, gravity: 1, radius: 0.12 }, "mana"),
         makeConceptNode("hit", "manifest", { rate: 0 }, "damage"),
       ];
       const channels: V1ChannelDoc[] = [
-        makeChannel("in", "lif", { weight: 1 }),
-        makeChannel("lif", "div3", { weight: 1 }),
+        makeChannel("in", "gate", { weight: 1 }),
+        makeChannel("gate", "div3", { exit: "rest", weight: 1 }),
         makeChannel("div3", "echo", { exit: "match", weight: 1 }),
         makeChannel("echo", "bolt", { exit: "match", weight: 1 }),
         makeChannel("bolt", "hit", { exit: "match", weight: 1 }),
@@ -5588,7 +5808,7 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
         nodes,
         channels,
         id,
-        "Three-way LIF-gated scatter + split_echo spell divider.",
+        "Single-shot three-way scatter + split_echo spell divider.",
       );
     },
   ),
@@ -5597,20 +5817,20 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "other",
     "Divide By 4",
     PHYSICAL_LEXICON_ID,
-    "LIF pulse -> scatter(4, 0.75 rad) -> split_echo(2, 0.74) -> 4x attenuated fanned bolts",
+    "hold(0.02s) single pulse -> scatter(4, 0.75 rad) -> split_echo(2, 0.74) -> 4x attenuated fanned bolts",
     "Divides spell energy across four simultaneous echoed projectile bursts.",
     (id) => {
       const nodes: V1NodeDoc[] = [
         makeEntryNode("in", "mana"),
-        makeLifNode("lif", "mana", 70, 6.0),
+        makeConceptNode("gate", "hold", { duration: 0.02 }, "mana"),
         makeConceptNode("div4", "scatter", { count: 4, spreadAngle: 0.75 }, "mana"),
         makeConceptNode("echo", "split_echo", { count: 2, decay: 0.74 }, "mana"),
         makeConceptNode("bolt", "projectile", { speed: 35, gravity: 1, radius: 0.12 }, "mana"),
         makeConceptNode("hit", "manifest", { rate: 0 }, "damage"),
       ];
       const channels: V1ChannelDoc[] = [
-        makeChannel("in", "lif", { weight: 1 }),
-        makeChannel("lif", "div4", { weight: 1 }),
+        makeChannel("in", "gate", { weight: 1 }),
+        makeChannel("gate", "div4", { exit: "rest", weight: 1 }),
         makeChannel("div4", "echo", { exit: "match", weight: 1 }),
         makeChannel("echo", "bolt", { exit: "match", weight: 1 }),
         makeChannel("bolt", "hit", { exit: "match", weight: 1 }),
@@ -5620,7 +5840,7 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
         nodes,
         channels,
         id,
-        "Four-way LIF-gated scatter + split_echo spell divider.",
+        "Single-shot four-way scatter + split_echo spell divider.",
       );
     },
   ),
@@ -5789,18 +6009,19 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
     "other",
     "Spell Duplication",
     PHYSICAL_LEXICON_ID,
-    "split_echo(4, 0.82) -> pulse_repeat(2) -> LIF(th=25, leak=6.0) nested bolt echo",
-    "Duplicates an entire nested spell subgraph across four decaying echoes and paired pulses.",
+    "hold(0.02s) -> split_echo(4, 0.82) -> paired nested bolt echoes (immediate + hold 0.14s)",
+    "Duplicates an entire nested spell subgraph across four decaying geometric echoes and paired staggered volleys.",
     (id) => {
+      const [wFirst, wSecond] = dyadicBudgetPair(0.55, 1);
       const dupSub = makeSubgraph(
         [
-          makeLifNode("gate", "mana", 25, 6.0),
+          makeEntryNode("in", "mana"),
           makeConceptNode("bolt", "projectile", { speed: 40, gravity: 0.5, radius: 0.13 }, "mana"),
           makeConceptNode("dmg", "manifest", { rate: 0 }, "damage"),
           makeConceptNode("glow", "manifest", { rate: 0 }, "radiance"),
         ],
         [
-          makeChannel("gate", "bolt", { weight: 1 }),
+          makeChannel("in", "bolt", { weight: 1 }),
           makeChannel("bolt", "dmg", { exit: "match", weight: 0.65 }),
           makeChannel("bolt", "glow", { exit: "match", weight: 0.35 }),
         ],
@@ -5811,17 +6032,23 @@ export const EXTRA_NOITA_PRESETS: readonly PresetEntry[] = [
         { dup_bolt: dupSub },
         [
           makeEntryNode("in", "mana"),
+          makeConceptNode("gate", "hold", { duration: 0.02 }, "mana"),
           makeConceptNode("echo", "split_echo", { count: 4, decay: 0.82 }, "mana"),
-          makeConceptNode("rep", "pulse_repeat", { count: 2, interval: 0.1 }, "mana"),
+          makeConceptNode("pair_delay", "hold", { duration: 0.14 }, "mana"),
         ],
-        [{ graph: "dup_bolt", name: "copy" }],
         [
-          makeChannel("in", "echo", { weight: 1 }),
-          makeChannel("echo", "rep", { exit: "match", weight: 1 }),
-          makeChannel("rep", instEnd("copy", "gate"), { exit: "match", weight: 1 }),
+          { graph: "dup_bolt", name: "copy_a" },
+          { graph: "dup_bolt", name: "copy_b" },
+        ],
+        [
+          makeChannel("in", "gate", { weight: 1 }),
+          makeChannel("gate", "echo", { exit: "rest", weight: 1 }),
+          makeChannel("echo", instEnd("copy_a", "in"), { exit: "match", weight: wFirst }),
+          makeChannel("echo", "pair_delay", { exit: "match", weight: wSecond }),
+          makeChannel("pair_delay", instEnd("copy_b", "in"), { exit: "rest", weight: 1 }),
         ],
         id,
-        "Recursive Spell Duplication chaining split_echo and pulse_repeat into a crisp LIF-gated bolt.",
+        "Recursive Spell Duplication chaining split_echo(4, 0.82) into paired staggered nested bolt instances preserving geometric decay.",
       );
     },
   ),

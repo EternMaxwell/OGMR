@@ -131,7 +131,7 @@ function buildFireboltFixture(): V1GraphDoc {
       makeConceptNode(
         "fan",
         "scatter",
-        { count: 6, spreadAngle: 6.28318, forwardDist: 0 },
+        { count: 6, spreadAngle: 2 * Math.PI, forwardDist: 0 },
         "mana",
       ),
       makeConceptNode(
@@ -210,7 +210,7 @@ function buildBeamVsBoltFixture(): V1GraphDoc {
     PHYSICAL_LEXICON_ID,
     [
       makeEntryNode("in", "mana"),
-      makeLifNode("lif", "mana", 40, 6.0),
+      makeLifNode("lif", "mana", 18, 3.5),
       makeConceptNode(
         "bolt",
         "projectile",
@@ -248,7 +248,7 @@ function buildShieldRecoilFixture(): V1GraphDoc {
       makeConceptNode("caster", "bind_caster", undefined, "mana"),
       makeConceptNode("dome", "area_polygon", { sides: 0, radius: 3.0 }, "mana"),
       makeConceptNode("shield", "barrier", { strength: 70, upkeep: 10 }, "mana"),
-      makeConceptNode("watch", "sense_motion", { minSpeed: 1.0, timeout: 5 }, "mana"),
+      makeConceptNode("watch", "sense_motion", { minSpeed: 2.8, timeout: 5 }, "mana"),
       makeConceptNode("cone", "area_cone", { angle: 1.1, range: 5.5 }, "mana"),
       makeConceptNode("kick", "launch", { impulseScale: 12 }, "kinetic"),
       makeConceptNode("push", "repel", { strength: 30, upkeep: 8 }, "kinetic"),
@@ -468,8 +468,8 @@ function buildSocialRumorDebateFixture(): V1GraphDoc {
 }
 
 function buildOccultBloodlineWardFixture(): V1GraphDoc {
-  const [wLine, wSanctum] = dyadicBudgetPair(0.55, 1);
-  const [wWard, wCons] = dyadicWeights([0.6, 0.4], 1);
+  const [wLine, wSanctum] = dyadicBudgetPair(0.65, 1);
+  const [wWard, wCons, wBless] = dyadicWeights([0.45, 0.35, 0.2], 1);
   return directGraph(
     OCCULT_LEXICON_ID,
     [
@@ -484,20 +484,25 @@ function buildOccultBloodlineWardFixture(): V1GraphDoc {
       makeConceptNode("curse", "channel", undefined, "hex"),
       makeConceptNode("echo", "channel", undefined, "resonance"),
       makeConceptNode("hall", "scope_sanctum", undefined, "spirit"),
-      makeConceptNode("aegis", "ward", { strength: 55, upkeep: 10 }, "faith"),
+      makeConceptNode("aegis", "ward", { strength: 7, upkeep: 16 }, "faith"),
+      makeConceptNode("retaliate", "channel", undefined, "spirit"),
       makeConceptNode("altar", "consecrate", { strength: 2.0, upkeep: 8 }, "faith"),
+      makeConceptNode("bless", "channel", undefined, "faith"),
     ],
     [
       makeChannel("in", "walk", { weight: wLine }),
       makeChannel("walk", "scry", { exit: "match", weight: 1 }),
+      makeChannel("walk", "echo", { exit: "rest", weight: 1 }),
       makeChannel("scry", "curse", { exit: "match", weight: 1 }),
       makeChannel("scry", "echo", { exit: "rest", weight: 1 }),
       makeChannel("in", "hall", { weight: wSanctum }),
       makeChannel("hall", "aegis", { exit: "flow", weight: wWard! }),
+      makeChannel("aegis", "retaliate", { exit: "rest", weight: 1 }),
       makeChannel("hall", "altar", { exit: "flow", weight: wCons! }),
+      makeChannel("hall", "bless", { exit: "flow", weight: wBless! }),
     ],
     "fixture:occult-bloodline-ward",
-    "0D occult rite traversing bloodline ties to hex while simultaneously warding and consecrating the sanctum",
+    "0D occult rite traversing bloodline ties to test a consecrated sanctum ward to shatter and backlash",
   );
 }
 

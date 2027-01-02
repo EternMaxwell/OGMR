@@ -57,6 +57,7 @@ export const DiagnosticCode = {
   CONSUMED_CLAMPED: 3,
   MATCH_GAIN_CLAMPED: 4,
   ACTIVATION_LIMIT_HIT: 5,
+  UNHANDLED_LOCUS: 6,
 } as const;
 export type DiagnosticCode = (typeof DiagnosticCode)[keyof typeof DiagnosticCode];
 
@@ -85,21 +86,46 @@ export const ValidationErrorCode = {
   INVALID_PARAM_COUNT: 8,
   INVALID_EXIT_KIND: 9,
   UNRESOLVED_CONCEPT: 10,
+  UNHANDLED_IN_MEASURE: 11,
+  UNHANDLED_OUT_CONCEPT: 12,
+  UNHANDLED_OUT_NONE: 13,
 } as const;
 export type ValidationErrorCode =
   (typeof ValidationErrorCode)[keyof typeof ValidationErrorCode];
+
+export const AdapterStrictFlags = {
+  NONE: 0,
+  IN: 1,
+  OUT_CONCEPT: 2,
+  OUT_CONCEPT_EXACT: 4,
+  OUT_NONE: 8,
+  LOCUS_TOTAL: 16,
+  DEFAULT: 3,
+  ALL: 31,
+} as const;
+export type AdapterStrictFlags =
+  (typeof AdapterStrictFlags)[keyof typeof AdapterStrictFlags];
+
+export const UnhandledLocusPolicy = {
+  REST: 0,
+  OUT_NONE: 1,
+} as const;
+export type UnhandledLocusPolicy =
+  (typeof UnhandledLocusPolicy)[keyof typeof UnhandledLocusPolicy];
 
 export type MeasureId = number;
 export type ConceptId = number;
 export type NodeId = number;
 export type InstanceId = number;
 export type ChannelId = bigint;
+export type LocusTag = number;
 
 export const MEASURE_ID_NONE: MeasureId = 0;
 export const CONCEPT_ID_NONE: ConceptId = 0;
 export const NODE_ID_NONE: NodeId = 0;
 export const INSTANCE_ID_NONE: InstanceId = 0;
 export const CHANNEL_ID_NONE: ChannelId = 0n;
+export const LOCUS_TAG_ANY: LocusTag = 0;
 
 /* ========================================================================= */
 /* 2. Public Interfaces, Version & Structured Errors                         */
@@ -431,6 +457,34 @@ export type CancelResidualFn<W = unknown> = (
   info: CancelResidualInfo,
 ) => void;
 
+export type ClassifyLocusFn<W = unknown> = (
+  world: W,
+  locus: Uint8Array,
+) => LocusTag;
+
+export interface InHandler<W = unknown> {
+  readonly open?: InChannelOpenFn<W> | null;
+  readonly step: InChannelStepFn<W>;
+  readonly close?: InChannelCloseFn<W> | null;
+}
+
+export interface OutHandler<W = unknown> {
+  readonly open?: OutChannelOpenFn<W> | null;
+  readonly pulse: OutChannelPulseFn<W>;
+  readonly stream: OutChannelStreamFn<W>;
+  readonly close?: OutChannelCloseFn<W> | null;
+}
+
+export interface OutConceptHandler<W = unknown> extends OutHandler<W> {
+  readonly open: OutChannelOpenFn<W>;
+  readonly close: OutChannelCloseFn<W>;
+}
+
+export interface OutNoneHandler<W = unknown> extends OutHandler<W> {
+  readonly open?: null;
+  readonly close?: null;
+}
+
 /* ========================================================================= */
 /* 3. Native Addon Loading & Internal Handle Registry                        */
 /* ========================================================================= */
@@ -584,11 +638,45 @@ interface OgmrNativeAddon {
     builder: NativeHandle,
     fn: CancelResidualFn<never> | null,
   ): void;
+  adapterBuilderSetStrictFlags(
+    builder: NativeHandle,
+    strictFlags: number,
+  ): void;
+  adapterBuilderSetUnhandledLocusPolicy(
+    builder: NativeHandle,
+    policy: UnhandledLocusPolicy,
+  ): void;
+  adapterBuilderSetClassifyLocus(
+    builder: NativeHandle,
+    fn: ClassifyLocusFn<never> | null,
+  ): void;
+  adapterBuilderSetInHandler(
+    builder: NativeHandle,
+    locusTag: LocusTag,
+    measureId: MeasureId,
+    handler: InHandler<never> | null,
+  ): void;
+  adapterBuilderSetOutHandler(
+    builder: NativeHandle,
+    locusTag: LocusTag,
+    measureId: MeasureId,
+    conceptId: ConceptId,
+    handler: OutHandler<never> | null,
+  ): void;
+  adapterBuilderSetMergeLociForLocus(
+    builder: NativeHandle,
+    locusTag: LocusTag,
+    fn: MergeLociFn<never> | null,
+  ): void;
   adapterBuilderClear(builder: NativeHandle): void;
   adapterBuilderBuild(builder: NativeHandle, keepAlive?: unknown): NativeHandle;
   adapterBuilderRelease(builder: NativeHandle): void;
 
   adapterAddRef(adapter: NativeHandle): void;
+  adapterValidateGraph(
+    adapter: NativeHandle,
+    graph: NativeHandle,
+  ): ValidationError | null;
   adapterRelease(adapter: NativeHandle): void;
 
   executionCreate(
@@ -642,6 +730,10 @@ interface AdapterCallbackBag<W> {
   mergeLoci?: MergeLociFn<W> | null;
   diagnostic?: DiagnosticFn<W> | null;
   cancelResidual?: CancelResidualFn<W> | null;
+  classifyLocus?: ClassifyLocusFn<W> | null;
+  inHandlers?: Map<string, InHandler<W>>;
+  outHandlers?: Map<string, OutHandler<W>>;
+  mergeLociForLocus?: Map<LocusTag, MergeLociFn<W>>;
 }
 
 function requireHandle(instance: object, typeName: string): NativeHandle {
@@ -990,6 +1082,25 @@ export class Adapter<W = unknown> {
     }
   }
 
+  /**
+   * Pure read-only pre-flight check running the exact static graph coverage
+   * validation performed by `new Execution(graph, adapter)`.
+   *
+   * Returns `null` when `graph` is executable and fully covered under this
+   * adapter's configured `strictFlags`, `classifyLocus`, and
+   * `unhandledLocusPolicy`, or a structured `ValidationError` when static
+   * validation fails (`EMPTY_GRAPH`, `UNHANDLED_IN_MEASURE`,
+   * `UNHANDLED_OUT_CONCEPT`, or `UNHANDLED_OUT_NONE`). Throws `OgmrError`
+   * (`Status.INVALID_ARGUMENT`) on invalid arguments such as cross-Context
+   * or released handles.
+   */
+  validateGraph(graph: Graph): ValidationError | null {
+    return addon.adapterValidateGraph(
+      requireHandle(this, "Adapter"),
+      requireHandle(graph, "Graph"),
+    );
+  }
+
   release(): void {
     addon.adapterRelease(requireHandle(this, "Adapter"));
     if (this._ownedRefs > 0) {
@@ -1105,6 +1216,117 @@ export class AdapterBuilder<W = unknown> {
     return this;
   }
 
+  setStrictFlags(strictFlags: number): this {
+    addon.adapterBuilderSetStrictFlags(
+      requireHandle(this, "AdapterBuilder"),
+      strictFlags,
+    );
+    return this;
+  }
+
+  setUnhandledLocusPolicy(policy: UnhandledLocusPolicy): this {
+    addon.adapterBuilderSetUnhandledLocusPolicy(
+      requireHandle(this, "AdapterBuilder"),
+      policy,
+    );
+    return this;
+  }
+
+  setClassifyLocus(fn: ClassifyLocusFn<W> | null): this {
+    addon.adapterBuilderSetClassifyLocus(
+      requireHandle(this, "AdapterBuilder"),
+      fn as ClassifyLocusFn<never> | null,
+    );
+    this._callbacks.classifyLocus = fn;
+    return this;
+  }
+
+  setInHandler(
+    locusTag: LocusTag,
+    measureId: MeasureId,
+    handler: InHandler<W> | null,
+  ): this {
+    const key = `${locusTag}:${measureId}`;
+    if (handler == null) {
+      addon.adapterBuilderSetInHandler(
+        requireHandle(this, "AdapterBuilder"),
+        locusTag,
+        measureId,
+        null,
+      );
+      this._callbacks.inHandlers?.delete(key);
+      return this;
+    }
+    const snapshot =
+      typeof handler === "object"
+        ? ({
+            open: handler.open,
+            step: handler.step,
+            close: handler.close,
+          } as InHandler<W>)
+        : handler;
+    addon.adapterBuilderSetInHandler(
+      requireHandle(this, "AdapterBuilder"),
+      locusTag,
+      measureId,
+      snapshot as InHandler<never>,
+    );
+    (this._callbacks.inHandlers ??= new Map()).set(key, snapshot);
+    return this;
+  }
+
+  setOutHandler(
+    locusTag: LocusTag,
+    measureId: MeasureId,
+    conceptId: ConceptId,
+    handler: OutHandler<W> | null,
+  ): this {
+    const key = `${locusTag}:${measureId}:${conceptId}`;
+    if (handler == null) {
+      addon.adapterBuilderSetOutHandler(
+        requireHandle(this, "AdapterBuilder"),
+        locusTag,
+        measureId,
+        conceptId,
+        null,
+      );
+      this._callbacks.outHandlers?.delete(key);
+      return this;
+    }
+    const snapshot =
+      typeof handler === "object"
+        ? ({
+            open: handler.open,
+            pulse: handler.pulse,
+            stream: handler.stream,
+            close: handler.close,
+          } as OutHandler<W>)
+        : handler;
+    addon.adapterBuilderSetOutHandler(
+      requireHandle(this, "AdapterBuilder"),
+      locusTag,
+      measureId,
+      conceptId,
+      snapshot as OutHandler<never>,
+    );
+    (this._callbacks.outHandlers ??= new Map()).set(key, snapshot);
+    return this;
+  }
+
+  setMergeLociForLocus(locusTag: LocusTag, fn: MergeLociFn<W> | null): this {
+    addon.adapterBuilderSetMergeLociForLocus(
+      requireHandle(this, "AdapterBuilder"),
+      locusTag,
+      fn as MergeLociFn<never> | null,
+    );
+    if (fn == null) {
+      this._callbacks.mergeLociForLocus?.delete(locusTag);
+    } else {
+      (this._callbacks.mergeLociForLocus ??= new Map()).set(locusTag, fn);
+    }
+    return this;
+  }
+
   clear(): this {
     addon.adapterBuilderClear(requireHandle(this, "AdapterBuilder"));
     this._callbacks = {};
@@ -1117,11 +1339,21 @@ export class AdapterBuilder<W = unknown> {
       this._callbacks,
     );
     const adapter = new Adapter<W>(INTERNAL_CTOR, handle);
+    const snapshot: AdapterCallbackBag<W> = {
+      ...this._callbacks,
+      inHandlers: this._callbacks.inHandlers
+        ? new Map(this._callbacks.inHandlers)
+        : undefined,
+      outHandlers: this._callbacks.outHandlers
+        ? new Map(this._callbacks.outHandlers)
+        : undefined,
+      mergeLociForLocus: this._callbacks.mergeLociForLocus
+        ? new Map(this._callbacks.mergeLociForLocus)
+        : undefined,
+    };
     adapterCallbacks.set(
       adapter,
-      Object.freeze({ ...this._callbacks }) as Readonly<
-        AdapterCallbackBag<unknown>
-      >,
+      Object.freeze(snapshot) as Readonly<AdapterCallbackBag<unknown>>,
     );
     return adapter;
   }

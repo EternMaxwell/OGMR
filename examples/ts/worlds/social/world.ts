@@ -139,6 +139,7 @@ interface ActiveInstitutionRecord {
   ownerRunId?: number;
   edgeDeltas: Array<{ edgeId: number; delta: number }>;
   createdEdgeIds: number[];
+  pactPairKey?: string;
 }
 
 export interface SocialExpressResult {
@@ -278,6 +279,10 @@ export class SocialWorld {
   readonly eventLog: SocialEventLogEntry[] = [];
   t = 0;
 
+  private readonly pactPairOwners = new Map<
+    string,
+    { owners: Set<number>; edgeIds: [number, number] }
+  >();
   private nextEdgeId = 1;
   private extraCount = 0;
 
@@ -307,18 +312,18 @@ export class SocialWorld {
 
     // Guild (merchants, dock brokers & tavern -- includes swing brokers)
     add('tavern', 'Tavern Keeper', 'Gossip Hub', 'guild', 30, [0.16, 0.56], {
-      attention: 28, rumor: stage ? 24 : 10, influence: 24, morale: 52, solidarity: 44, grievance: 16,
+      attention: stage ? 42 : 24, rumor: stage ? 24 : 10, fear: stage ? 20 : 6, influence: 24, morale: 52, solidarity: 44, grievance: 16,
     });
     add('broker', 'Harbour Broker', 'Swing Trade Envoy', 'guild', 26, [0.30, 0.34], {
-      trust: 48, reputation: 42, influence: 36, legitimacy: 38, grievance: 14,
+      trust: 48, reputation: 42, fear: stage ? 14 : 6, influence: 36, legitimacy: 38, grievance: 14,
     });
-    add('guildmaster', 'Guildmaster', 'Council Voice', 'guild', 76, [0.32, 0.72], {
+    add('guildmaster', 'Guildmaster', 'Council Voice', 'guild', 76, [0.30, 0.68], {
       trust: 52, reputation: 58, influence: 54, legitimacy: 55, solidarity: 62,
     });
 
     // Court (nobles, heralds & judges)
     add('herald', 'Town Herald', 'Public Crier', 'court', 36, [0.54, 0.22], {
-      attention: 42, influence: 40, reputation: 38, legitimacy: 46, rumor: 8,
+      attention: stage ? 45 : 32, fear: stage ? 16 : 6, influence: 40, reputation: 38, legitimacy: 46, rumor: 8,
     });
     add('magistrate', 'Magistrate', 'High Judge', 'court', 80, [0.74, 0.24], {
       trust: 54, reputation: 66, influence: 62, legitimacy: 74, solidarity: 50, scandal: stage ? 18 : 6,
@@ -329,13 +334,13 @@ export class SocialWorld {
 
     // Watch (city guards & censors)
     add('captain', 'Watch Captain', 'City Guard', 'watch', 72, [0.56, 0.50], {
-      trust: 46, fear: stage ? 22 : 8, influence: 42, morale: 58, legitimacy: 56, solidarity: 60,
+      trust: 46, fear: 8, influence: 42, morale: 58, legitimacy: 56, solidarity: 60,
     });
     add('censor', 'Chief Censor', 'Info Warden', 'watch', 74, [0.74, 0.62], {
       trust: 34, attention: 32, influence: 46, distrust: 24, legitimacy: 48,
     });
-    add('patrol', 'Dock Patrol', 'Swing Street Watch', 'watch', 30, [0.46, 0.68], {
-      trust: 34, fear: stage ? 19 : 12, influence: 20, morale: 40, grievance: 22,
+    add('patrol', 'Dock Patrol', 'Swing Street Watch', 'watch', 30, [0.50, 0.68], {
+      trust: 34, fear: 8, influence: 20, morale: 40, grievance: 22,
     });
 
     // Shadow (underground informants & pamphleteers)
@@ -571,6 +576,7 @@ export class SocialWorld {
 
     const edgeDeltas: Array<{ edgeId: number; delta: number }> = [];
     const createdEdgeIds: number[] = [];
+    let pactPairKey: string | undefined;
 
     if (kind === 'censor') {
       const cStrength = clamp(strength, 0.05, 1);
@@ -585,8 +591,11 @@ export class SocialWorld {
         if (a) a.amplify.set(channelId, factor);
       }
     } else if (kind === 'forge_pact') {
+      const canonicalPairKey = (a: string, b: string): string => (a < b ? `${a}\0${b}` : `${b}\0${a}`);
       const hasEdge = (a: string, b: string): boolean =>
         this.edges.some((e) => e.active && e.from === a && e.to === b);
+      const hasPact = (a: string, b: string): boolean =>
+        this.pactPairOwners.has(canonicalPairKey(a, b));
 
       const pool: string[] = [];
       const pushPool = (id: string | undefined) => {
@@ -599,7 +608,7 @@ export class SocialWorld {
       let fromId: string | undefined;
       let toId: string | undefined;
 
-      // 1. Honor explicit unlinked pair immediately (e.g. direct edge-scoped pact).
+      // 1. Honor explicit pair immediately if unlinked or not yet bound by a pact.
       if (
         spec.fromId &&
         spec.toId &&
@@ -612,11 +621,13 @@ export class SocialWorld {
         toId = spec.toId;
       }
 
-      // 2. Otherwise prefer the best unlinked cross-faction pair in scope, then any unlinked pair in scope.
+      // 2. Otherwise prefer unlinked cross-faction -> unlinked any -> unpacted cross -> unpacted any.
       if (!fromId || !toId) {
         const searchPool = pool.length >= 2 ? pool : this.actorList().map((a) => a.id);
         let unlinkedCross: [string, string] | null = null;
         let unlinkedAny: [string, string] | null = null;
+        let unpactedCross: [string, string] | null = null;
+        let unpactedAny: [string, string] | null = null;
         let linkedCross: [string, string] | null = null;
         let linkedAny: [string, string] | null = null;
 
@@ -630,8 +641,11 @@ export class SocialWorld {
             if (!b) continue;
             const cross = a.faction !== b.faction;
             const linked = hasEdge(aId, bId);
+            const pacted = hasPact(aId, bId);
             if (!linked && cross && !unlinkedCross) unlinkedCross = [aId, bId];
             else if (!linked && !unlinkedAny) unlinkedAny = [aId, bId];
+            else if (!pacted && cross && !unpactedCross) unpactedCross = [aId, bId];
+            else if (!pacted && !unpactedAny) unpactedAny = [aId, bId];
             else if (linked && cross && !linkedCross) linkedCross = [aId, bId];
             else if (linked && !linkedAny) linkedAny = [aId, bId];
           }
@@ -641,6 +655,8 @@ export class SocialWorld {
         const chosen =
           unlinkedCross ??
           unlinkedAny ??
+          unpactedCross ??
+          unpactedAny ??
           (spec.fromId &&
           spec.toId &&
           spec.fromId !== spec.toId &&
@@ -658,45 +674,57 @@ export class SocialWorld {
       }
 
       if (fromId && toId && fromId !== toId && this.actors.has(fromId) && this.actors.has(toId)) {
-        const pactTrust = clamp(Math.max(0.55, 0.35 + strength * 0.5), 0.55, 0.98);
-        const existingFwd = this.edges.find(
-          (e) => e.from === fromId && e.to === toId && e.active && e.kind !== 'pact',
-        );
-        const existingRev = this.edges.find(
-          (e) => e.from === toId && e.to === fromId && e.active && e.kind !== 'pact',
-        );
-        if (existingFwd && existingRev) {
-          const d1 = clamp(existingFwd.trust + 0.2 * strength, 0, 1) - existingFwd.trust;
-          const d2 = clamp(existingRev.trust + 0.2 * strength, 0, 1) - existingRev.trust;
-          existingFwd.trust += d1;
-          existingRev.trust += d2;
-          edgeDeltas.push({ edgeId: existingFwd.id, delta: d1 }, { edgeId: existingRev.id, delta: d2 });
-        }
+        const pKey = canonicalPairKey(fromId, toId);
+        pactPairKey = pKey;
+        const existingPact = this.pactPairOwners.get(pKey);
+        if (existingPact) {
+          // Deduplicate canonical unordered pair: join owner refcount instead of adding duplicate pact edges.
+          existingPact.owners.add(channelId);
+        } else {
+          const pactTrust = clamp(Math.max(0.55, 0.35 + strength * 0.5), 0.55, 0.98);
+          const existingFwd = this.edges.find(
+            (e) => e.from === fromId && e.to === toId && e.active && e.kind !== 'pact',
+          );
+          const existingRev = this.edges.find(
+            (e) => e.from === toId && e.to === fromId && e.active && e.kind !== 'pact',
+          );
+          if (existingFwd && existingRev) {
+            const d1 = clamp(existingFwd.trust + 0.2 * strength, 0, 1) - existingFwd.trust;
+            const d2 = clamp(existingRev.trust + 0.2 * strength, 0, 1) - existingRev.trust;
+            existingFwd.trust += d1;
+            existingRev.trust += d2;
+            edgeDeltas.push({ edgeId: existingFwd.id, delta: d1 }, { edgeId: existingRev.id, delta: d2 });
+          }
 
-        // Always materialize a real reversible bidirectional `kind: 'pact'` bond cleaned up on cancel/close.
-        const e1: SocialEdge = {
-          id: this.nextEdgeId++,
-          from: fromId,
-          to: toId,
-          trust: pactTrust,
-          baseTrust: pactTrust,
-          kind: 'pact',
-          active: true,
-          temporaryChannelId: channelId,
-        };
-        const e2: SocialEdge = {
-          id: this.nextEdgeId++,
-          from: toId,
-          to: fromId,
-          trust: pactTrust,
-          baseTrust: pactTrust,
-          kind: 'pact',
-          active: true,
-          temporaryChannelId: channelId,
-        };
-        this.edges.push(e1, e2);
-        createdEdgeIds.push(e1.id, e2.id);
-        this.logEvent(fromId, 'PACT FORGED!', '#22c55e');
+          // Materialize ONE reversible bidirectional `kind: 'pact'` bond per unordered actor pair.
+          const [aId, bId] = fromId < toId ? [fromId, toId] : [toId, fromId];
+          const e1: SocialEdge = {
+            id: this.nextEdgeId++,
+            from: aId,
+            to: bId,
+            trust: pactTrust,
+            baseTrust: pactTrust,
+            kind: 'pact',
+            active: true,
+            temporaryChannelId: channelId,
+          };
+          const e2: SocialEdge = {
+            id: this.nextEdgeId++,
+            from: bId,
+            to: aId,
+            trust: pactTrust,
+            baseTrust: pactTrust,
+            kind: 'pact',
+            active: true,
+            temporaryChannelId: channelId,
+          };
+          this.edges.push(e1, e2);
+          this.pactPairOwners.set(pKey, {
+            owners: new Set([channelId]),
+            edgeIds: [e1.id, e2.id],
+          });
+          this.logEvent(fromId, 'PACT FORGED!', '#22c55e');
+        }
       }
     } else if (kind === 'ostracize') {
       const targetSet = new Set(actorIds);
@@ -744,6 +772,7 @@ export class SocialWorld {
       ...(spec.ownerRunId !== undefined ? { ownerRunId: spec.ownerRunId } : {}),
       edgeDeltas,
       createdEdgeIds,
+      ...(pactPairKey !== undefined ? { pactPairKey } : {}),
     };
     this.institutions.set(channelId, rec);
     this.syncActorInstitutionFlags();
@@ -765,11 +794,22 @@ export class SocialWorld {
       }
     }
 
-    if (rec.createdEdgeIds.length > 0) {
-      const removeSet = new Set(rec.createdEdgeIds);
+    const removeSet = new Set(rec.createdEdgeIds);
+    if (rec.pactPairKey !== undefined) {
+      const entry = this.pactPairOwners.get(rec.pactPairKey);
+      if (entry) {
+        entry.owners.delete(channelId);
+        if (entry.owners.size === 0) {
+          this.pactPairOwners.delete(rec.pactPairKey);
+          removeSet.add(entry.edgeIds[0]);
+          removeSet.add(entry.edgeIds[1]);
+        }
+      }
+    }
+    if (removeSet.size > 0) {
       for (let i = this.edges.length - 1; i >= 0; i--) {
         const e = this.edges[i]!;
-        if (removeSet.has(e.id) || e.temporaryChannelId === channelId) {
+        if (removeSet.has(e.id)) {
           this.edges.splice(i, 1);
         }
       }
@@ -1082,8 +1122,9 @@ export class SocialWorld {
       const a = this.actors.get(id);
       if (!a) continue;
       valid.push(a.id);
+      if (a.ostracized >= 0.5) continue;
       const score = a.stats.influence + a.stats.reputation + a.stats.legitimacy - a.stats.scandal * 0.5;
-      if (score > bestScore) {
+      if (score >= 120 && score > bestScore) {
         bestScore = score;
         leader = a;
       }
@@ -1150,6 +1191,7 @@ export class SocialWorld {
       a.stats.rumor *= 0.6;
       a.stats.scandal *= 0.65;
       a.stats.distrust *= 0.7;
+      a.stats.attention *= 0.65;
       a.stats.trust = clamp(a.stats.trust + 8, 0, 100);
       a.stats.morale = clamp(a.stats.morale + 6, 0, 100);
     }

@@ -12,6 +12,8 @@
  *   impact energy, recording broken channel IDs), and Hooke's-law damped spring tethers.
  * - Strictly honest absorption accounting across all 20 spatial/alchemy measures.
  */
+import type { SpatialLocusData } from '../../kits/locus.ts';
+import { pointInSpatialLocus } from '../../kits/physical-shapes.ts';
 import { clamp } from '../../kits/util.ts';
 
 export const SPECIFIC_HEAT = 500; // J/(kg K) reference constant
@@ -154,6 +156,8 @@ export interface RigidBody {
   frost: number;
   wet: number;
   oiled: number;
+  blood: number;
+  poison: number;
   charge: number;
   acidCoat: number;
   burning: number;
@@ -186,9 +190,11 @@ export interface RigidField {
   x: number;
   y: number;
   radius: number;
+  innerRadius?: number;
   strength: number;
   dirX?: number;
   dirY?: number;
+  locus?: SpatialLocusData;
 }
 
 export interface RigidBarrier {
@@ -203,6 +209,7 @@ export interface RigidBarrier {
   entityId?: number;
   x2?: number;
   y2?: number;
+  locus?: SpatialLocusData;
 }
 
 export interface RigidTether {
@@ -301,6 +308,70 @@ function measureToRigidMat(m: string): RigidMaterial | null {
   }
 }
 
+function cloneLocus(loc: SpatialLocusData): SpatialLocusData {
+  return {
+    ...loc,
+    pos: [loc.pos[0], loc.pos[1], loc.pos[2]],
+    forward: [loc.forward[0], loc.forward[1], loc.forward[2]],
+    normal: [loc.normal[0], loc.normal[1], loc.normal[2]],
+    ...(loc.shape ? { shape: { ...loc.shape } } : {}),
+    ...(loc.pairPos ? { pairPos: [loc.pairPos[0], loc.pairPos[1], loc.pairPos[2]] } : {}),
+  };
+}
+
+function isNonDiskShape(loc: SpatialLocusData | undefined): boolean {
+  const s = loc?.shape;
+  if (!s || s.kind === 'point') return false;
+  if (s.kind === 'polygon') {
+    const sides = Math.floor(s.sides);
+    return sides >= 3 && sides < 16;
+  }
+  return true;
+}
+
+function pointInConeSectorRigid(
+  bar: RigidBarrier,
+  x: number,
+  y: number,
+  radiusPad = 0,
+  angleTol = 0.08,
+): boolean {
+  const shape = bar.locus?.shape;
+  if (!bar.locus || shape?.kind !== 'cone') return false;
+  const dx = x - bar.x;
+  const dy = y - bar.y;
+  const d = Math.hypot(dx, dy);
+  if (d > shape.range + radiusPad + 1e-6) return false;
+  if (d <= 0.15) return false;
+  const fx = bar.locus.forward[0];
+  const fy = bar.locus.forward[1];
+  const fl = Math.hypot(fx, fy) || 1;
+  const cosTheta = clamp((dx * (fx / fl) + dy * (fy / fl)) / d, -1, 1);
+  const halfAngle = clamp(shape.angle * 0.5, 0, Math.PI);
+  return Math.acos(cosTheta) <= halfAngle + angleTol;
+}
+
+function barrierDistRigid(bar: RigidBarrier, x: number, y: number): number {
+  if (bar.x2 !== undefined && bar.y2 !== undefined) {
+    const [cx, cy] = closestPointOnSegment(x, y, bar.x, bar.y, bar.x2, bar.y2);
+    return Math.hypot(x - cx, y - cy);
+  }
+  return Math.hypot(bar.x - x, bar.y - y);
+}
+
+function pointInBarrierShapeRigid(bar: RigidBarrier, x: number, y: number, pad = 0): boolean {
+  if (bar.x2 !== undefined && bar.y2 !== undefined) {
+    return barrierDistRigid(bar, x, y) <= Math.max(0.16, bar.radius) + pad;
+  }
+  if (bar.locus?.shape?.kind === 'cone') {
+    return pointInConeSectorRigid(bar, x, y, pad, pad > 0 ? 0.12 : 0.02);
+  }
+  if (isNonDiskShape(bar.locus) && bar.locus) {
+    return pointInSpatialLocus([x, y, 0], bar.locus, 2, pad).inside;
+  }
+  return Math.hypot(x - bar.x, y - bar.y) <= bar.radius + pad;
+}
+
 function closestPointOnSegment(
   px: number,
   py: number,
@@ -378,6 +449,8 @@ export class RigidWorld {
       frost: mat === 'ice' ? 40 : 0,
       wet: 0,
       oiled: mat === 'oil_barrel' ? 40 : 0,
+      blood: 0,
+      poison: 0,
       charge: 0,
       acidCoat: 0,
       burning: 0,
@@ -526,16 +599,52 @@ export class RigidWorld {
   /* Fields, Barriers & Tethers Registry                                     */
   /* ----------------------------------------------------------------------- */
 
+  private fieldContainsPoint(
+    f: RigidField,
+    x: number,
+    y: number,
+    pad = 0,
+  ): { inside: boolean; dist: number; falloff: number } {
+    const dx = x - f.x;
+    const dy = y - f.y;
+    const d = Math.hypot(dx, dy);
+    if (isNonDiskShape(f.locus) && f.locus) {
+      const c = pointInSpatialLocus([x, y, 0], f.locus, 2, pad);
+      return {
+        inside: c.inside,
+        dist: c.dist,
+        falloff: clamp(c.falloff, 0.2, 1),
+      };
+    }
+    const innerR = f.innerRadius ?? 0;
+    const inside = d <= f.radius + pad && !(innerR > 1e-6 && d < innerR);
+    return {
+      inside,
+      dist: d,
+      falloff: clamp(1 - d / (f.radius + pad + 0.5), 0.2, 1),
+    };
+  }
+
   setField(id: number, spec: Omit<RigidField, 'id'>): void {
+    const radius = Math.max(0.2, spec.radius);
+    const innerRadius = Math.max(0, Math.min(spec.innerRadius ?? 0, radius));
+    const locus = spec.locus
+      ? {
+          ...cloneLocus(spec.locus),
+          pos: [spec.x, spec.y, spec.locus.pos[2]] as [number, number, number],
+        }
+      : undefined;
     this.fields.set(id, {
       id,
       kind: spec.kind,
       x: spec.x,
       y: spec.y,
-      radius: Math.max(0.2, spec.radius),
+      radius,
+      ...(innerRadius > 0 ? { innerRadius } : {}),
       strength: Number.isFinite(spec.strength) ? spec.strength : 1,
       ...(spec.dirX !== undefined ? { dirX: spec.dirX } : {}),
       ...(spec.dirY !== undefined ? { dirY: spec.dirY } : {}),
+      ...(locus ? { locus } : {}),
     });
   }
 
@@ -555,13 +664,24 @@ export class RigidWorld {
     const maxHp = Math.max(hp, spec.maxHp ?? hp);
     const channelId = spec.channelId ?? id;
     const element = spec.element ?? 'arcane';
+    const isWall = spec.x2 !== undefined && spec.y2 !== undefined;
     let x = spec.x;
     let y = spec.y;
     const body = spec.entityId !== undefined ? this.getBody(spec.entityId) : undefined;
-    if (body && body.alive) {
+    if (body && body.alive && !isWall) {
       x = body.x;
       y = body.y;
     }
+    const locus = spec.locus
+      ? {
+          ...cloneLocus(spec.locus),
+          pos: [
+            isWall ? 0.5 * (x + spec.x2!) : x,
+            isWall ? 0.5 * (y + spec.y2!) : y,
+            spec.locus.pos[2],
+          ] as [number, number, number],
+        }
+      : undefined;
     this.barriers.set(id, {
       id,
       channelId,
@@ -574,6 +694,7 @@ export class RigidWorld {
       ...(spec.entityId !== undefined ? { entityId: spec.entityId } : {}),
       ...(spec.x2 !== undefined ? { x2: spec.x2 } : {}),
       ...(spec.y2 !== undefined ? { y2: spec.y2 } : {}),
+      ...(locus ? { locus } : {}),
     });
     if (body && body.alive) this.syncBodyBarrierTotals(body);
   }
@@ -683,7 +804,7 @@ export class RigidWorld {
       if (Math.hypot(x - z.x, y - z.y) <= z.r) f += z.value;
     }
     for (const fld of this.fields.values()) {
-      if (fld.kind === 'levitate' && Math.hypot(x - fld.x, y - fld.y) <= fld.radius) {
+      if (fld.kind === 'levitate' && this.fieldContainsPoint(fld, x, y, 0).inside) {
         f -= fld.strength;
       }
     }
@@ -915,9 +1036,9 @@ export class RigidWorld {
     for (const f of this.fields.values()) {
       if (f.kind !== 'weaken' && f.kind !== 'anchor' && f.kind !== 'cloak') continue;
       for (const b of liveAll) {
-        const d = Math.hypot(b.x - f.x, b.y - f.y);
-        if (d > f.radius + b.r) continue;
-        const fall = clamp(1 - d / (f.radius + b.r + 0.5), 0.25, 1);
+        const cont = this.fieldContainsPoint(f, b.x, b.y, b.r);
+        if (!cont.inside) continue;
+        const fall = Math.max(0.25, cont.falloff);
         if (f.kind === 'weaken') b.vulnerability += Math.max(0.1, f.strength) * 0.6 * fall;
         else if (f.kind === 'anchor') b.anchored = clamp(b.anchored + Math.max(0.5, f.strength) * fall, 0, 1);
         else if (f.kind === 'cloak') b.cloaked = clamp(b.cloaked + Math.max(0.6, f.strength) * fall, 0, 1);
@@ -939,11 +1060,14 @@ export class RigidWorld {
           } else {
             bar.x = owner.x;
             bar.y = owner.y;
+            if (bar.locus) {
+              bar.locus = { ...bar.locus, pos: [owner.x, owner.y, bar.locus.pos[2]] };
+            }
           }
         }
       }
 
-      // Apply spring tethers
+      // Apply spring tethers (pulling elastic rope / grapple)
       for (const tether of this.tethers.values()) {
         const ba = tether.aBodyId !== undefined ? this.getBody(tether.aBodyId) : undefined;
         const bb = tether.bBodyId !== undefined ? this.getBody(tether.bBodyId) : undefined;
@@ -957,13 +1081,14 @@ export class RigidWorld {
         const dy = by - ay;
         const d = Math.hypot(dx, dy);
         if (d < 1e-6) continue;
+        const stretch = d - tether.restLength;
+        if (stretch <= 0) continue;
         const nx = dx / d;
         const ny = dy / d;
-        const stretch = d - tether.restLength;
         const rvx = (bb ? bb.vx : 0) - (ba ? ba.vx : 0);
         const rvy = (bb ? bb.vy : 0) - (ba ? ba.vy : 0);
         const vAlong = rvx * nx + rvy * ny;
-        const force = clamp(tether.stiffness * stretch + tether.damping * vAlong, -1200, 1200);
+        const force = clamp(tether.stiffness * stretch + tether.damping * vAlong, 0, 1400);
         if (ba && !ba.fixed && ba.anchored < 0.95) {
           const invM = (1 - ba.anchored * 0.85) / Math.max(0.25, ba.m);
           ba.vx += nx * force * invM * h;
@@ -991,11 +1116,12 @@ export class RigidWorld {
 
         // Kinematic persistent fields
         for (const f of this.fields.values()) {
+          const cont = this.fieldContainsPoint(f, b.x, b.y, b.r);
+          if (!cont.inside) continue;
           const dx = b.x - f.x;
           const dy = b.y - f.y;
-          const d = Math.hypot(dx, dy);
-          if (d > f.radius + b.r) continue;
-          const fall = clamp(1 - d / (f.radius + b.r + 0.5), 0.2, 1);
+          const d = cont.dist;
+          const fall = cont.falloff;
           switch (f.kind) {
             case 'attract': {
               if (d > 0.1) {
@@ -1125,6 +1251,9 @@ export class RigidWorld {
           }
         }
       } else {
+        if (isNonDiskShape(bar.locus) && !pointInBarrierShapeRigid(bar, b.x, b.y, b.r)) {
+          continue;
+        }
         const dx = b.x - bar.x;
         const dy = b.y - bar.y;
         const d = Math.hypot(dx, dy);
@@ -1369,8 +1498,40 @@ export class RigidWorld {
       b.burning *= Math.exp(-0.22 * dt);
       b.wet *= Math.exp(-0.07 * dt);
       b.oiled *= Math.exp(-0.04 * dt);
+      b.blood *= Math.exp(-0.07 * dt);
+      b.poison *= Math.exp(-0.09 * dt);
       b.charge *= Math.exp(-0.55 * dt);
     }
+  }
+
+  private interceptBarriersAt(
+    x: number,
+    y: number,
+    radius: number,
+    budget: number,
+    ignoreBodyId?: number,
+    dmgScale = 1.0,
+  ): number {
+    if (!(budget > 0) || !(dmgScale > 0)) return 0;
+    let used = 0;
+    for (const bar of [...this.barriers.values()]) {
+      if (used >= budget) break;
+      if (bar.entityId !== undefined && ignoreBodyId !== undefined && bar.entityId === ignoreBodyId) {
+        continue;
+      }
+      const hit =
+        bar.x2 !== undefined && bar.y2 !== undefined
+          ? barrierDistRigid(bar, x, y) <= Math.max(0.2, bar.radius) + Math.max(0.5, radius)
+          : bar.locus?.shape?.kind === 'cone'
+            ? pointInConeSectorRigid(bar, x, y, radius + 0.2, 0.12)
+            : isNonDiskShape(bar.locus) && bar.locus
+              ? pointInSpatialLocus([x, y, 0], bar.locus, 2, radius + 0.2).inside
+              : Math.hypot(bar.x - x, bar.y - y) <= bar.radius + radius + 0.2;
+      if (!hit) continue;
+      const res = this.damageBarrier(bar.id, (budget - used) * dmgScale);
+      used += Math.min(budget - used, res.absorbed / dmgScale);
+    }
+    return Math.min(budget, used);
   }
 
   /* ----------------------------------------------------------------------- */
@@ -1416,27 +1577,23 @@ export class RigidWorld {
 
     // 1. Direct Damage
     if (m === 'damage') {
-      let absorbed = 0;
+      let absorbed = this.interceptBarriersAt(x, y, r, amount, opts.ignoreBodyId, 1.5);
       const scale = 6.5;
-      const shares = distributeTo(targets, amount);
-      targets.forEach(({ b }, i) => {
-        const s = shares[i]!;
-        const used = this.applyDamageToBody(b, s * scale, x, y) / scale;
-        if (used > 0) {
-          absorbed += Math.min(s, used);
-          hitBodies.push(b.id);
-        }
-      });
+      const remBodies = Math.max(0, amount - absorbed);
+      if (remBodies > 0 && targets.length > 0) {
+        const shares = distributeTo(targets, remBodies);
+        targets.forEach(({ b }, i) => {
+          const s = shares[i]!;
+          const used = this.applyDamageToBody(b, s * scale, x, y) / scale;
+          if (used > 0) {
+            absorbed += Math.min(s, used);
+            hitBodies.push(b.id);
+          }
+        });
+      }
       const rem = Math.max(0, amount - absorbed);
       if (rem > 0) {
-        for (const bar of [...this.barriers.values()]) {
-          if (absorbed >= amount) break;
-          if (bar.entityId !== undefined) continue;
-          if (Math.hypot(bar.x - x, bar.y - y) <= r + bar.radius) {
-            const res = this.damageBarrier(bar.id, (amount - absorbed) * scale);
-            absorbed += res.absorbed / scale;
-          }
-        }
+        absorbed += this.interceptBarriersAt(x, y, r, rem, opts.ignoreBodyId, scale);
       }
       return done(absorbed);
     }
@@ -1462,7 +1619,7 @@ export class RigidWorld {
         for (const bar of this.barriers.values()) {
           if (absorbed >= amount) break;
           if (bar.hp >= bar.maxHp) continue;
-          if (Math.hypot(bar.x - x, bar.y - y) <= r + bar.radius) {
+          if (barrierDistRigid(bar, x, y) <= r + bar.radius) {
             const room = bar.maxHp - bar.hp;
             const addHp = Math.min(room, (amount - absorbed) * repairScale);
             bar.hp += addHp;
@@ -1483,7 +1640,7 @@ export class RigidWorld {
       for (const bar of this.barriers.values()) {
         if (absorbed >= amount) break;
         if (bar.hp >= bar.maxHp) continue;
-        if (Math.hypot(bar.x - x, bar.y - y) <= r + bar.radius) {
+        if (barrierDistRigid(bar, x, y) <= r + bar.radius) {
           const addHp = Math.min(bar.maxHp - bar.hp, amount - absorbed);
           bar.hp += addHp;
           if (bar.entityId !== undefined) {
@@ -1513,92 +1670,104 @@ export class RigidWorld {
       return done(absorbed);
     }
 
-    // 4. Kinetic (real velocity impulses)
+    // 4. Kinetic (barriers intercept first + real velocity impulses)
     if (m === 'kinetic') {
-      let absorbed = 0;
+      let absorbed = this.interceptBarriersAt(x, y, r, amount, opts.ignoreBodyId, 1.0);
+      const rem = Math.max(0, amount - absorbed);
       const movable = targets.filter(({ b }) => !b.fixed);
-      const shares = distributeTo(movable, amount);
-      movable.forEach(({ b }, i) => {
-        const s = shares[i]!;
-        const dx = opts.dirX !== undefined ? opts.dirX : b.x - x;
-        const dy = opts.dirY !== undefined ? opts.dirY : b.y - y;
-        const dl = Math.hypot(dx, dy);
-        const nx = dl > 1e-5 ? dx / dl : 0;
-        const ny = dl > 1e-5 ? dy / dl : 1;
-        const dv = Math.sqrt((2 * s * 18) / Math.max(0.5, b.m)) * (1 - b.anchored * 0.85);
-        b.vx = clamp(b.vx + nx * dv, -MAX_SPEED, MAX_SPEED);
-        b.vy = clamp(b.vy + ny * dv, -MAX_SPEED, MAX_SPEED);
-        absorbed += s * (1 - b.anchored * 0.5);
-        hitBodies.push(b.id);
-      });
+      if (rem > 0 && movable.length > 0) {
+        const shares = distributeTo(movable, rem);
+        movable.forEach(({ b }, i) => {
+          const s = shares[i]!;
+          const dx = opts.dirX !== undefined ? opts.dirX : b.x - x;
+          const dy = opts.dirY !== undefined ? opts.dirY : b.y - y;
+          const dl = Math.hypot(dx, dy);
+          const nx = dl > 1e-5 ? dx / dl : 0;
+          const ny = dl > 1e-5 ? dy / dl : 1;
+          const dv = Math.sqrt((2 * s * 18) / Math.max(0.5, b.m)) * (1 - b.anchored * 0.85);
+          b.vx = clamp(b.vx + nx * dv, -MAX_SPEED, MAX_SPEED);
+          b.vy = clamp(b.vy + ny * dv, -MAX_SPEED, MAX_SPEED);
+          absorbed += s * (1 - b.anchored * 0.5);
+          hitBodies.push(b.id);
+        });
+      }
       return done(absorbed);
     }
 
-    // 5. Heat
+    // 5. Heat (barriers intercept first + thermodynamics)
     if (m === 'heat') {
-      let absorbed = 0;
-      const shares = distributeTo(targets, amount);
-      targets.forEach(({ b }, i) => {
-        const s = shares[i]!;
-        const spec = MATERIAL_SPECS[b.mat];
-        const cap = Math.max(100, b.m * spec.specificHeat);
-        const room = Math.max(0, 1600 - b.temp);
-        const dT = Math.min(room, (s * 42000) / cap);
-        b.temp += dT;
-        b.frost = Math.max(0, b.frost - s * 0.9);
-        const used = dT > 0 ? Math.min(s, (dT * cap) / 42000) : 0;
-        if (used > 0) {
-          absorbed += used;
-          hitBodies.push(b.id);
-        }
-        if (b.mat === 'powder_keg' && b.temp > 150) this.detonateKeg(b);
-      });
+      let absorbed = this.interceptBarriersAt(x, y, r, amount, opts.ignoreBodyId, 1.0);
+      const rem = Math.max(0, amount - absorbed);
+      if (rem > 0 && targets.length > 0) {
+        const shares = distributeTo(targets, rem);
+        targets.forEach(({ b }, i) => {
+          const s = shares[i]!;
+          const spec = MATERIAL_SPECS[b.mat];
+          const cap = Math.max(100, b.m * spec.specificHeat);
+          const room = Math.max(0, 1600 - b.temp);
+          const dT = Math.min(room, (s * 42000) / cap);
+          b.temp += dT;
+          b.frost = Math.max(0, b.frost - s * 0.9);
+          const used = dT > 0 ? Math.min(s, (dT * cap) / 42000) : 0;
+          if (used > 0) {
+            absorbed += used;
+            hitBodies.push(b.id);
+          }
+          if (b.mat === 'powder_keg' && b.temp > 150) this.detonateKeg(b);
+        });
+      }
       return done(absorbed);
     }
 
-    // 6. Frost
+    // 6. Frost (barriers intercept first + cooling)
     if (m === 'frost') {
-      let absorbed = 0;
-      const shares = distributeTo(targets, amount);
-      targets.forEach(({ b }, i) => {
-        const s = shares[i]!;
-        const spec = MATERIAL_SPECS[b.mat];
-        const cap = Math.max(100, b.m * spec.specificHeat);
-        const room = Math.max(0, b.temp - -180);
-        const dT = Math.min(room, (s * 38000) / cap);
-        b.temp -= dT;
-        const prevF = b.frost;
-        b.frost = clamp(b.frost + s * 1.1, 0, 100);
-        b.burning = Math.max(0, b.burning - s * 1.2);
-        b.vx *= 0.82;
-        b.vy *= 0.82;
-        const used = Math.min(s, Math.max((dT * cap) / 38000, b.frost - prevF));
-        if (used > 0) {
-          absorbed += used;
-          hitBodies.push(b.id);
-        }
-      });
+      let absorbed = this.interceptBarriersAt(x, y, r, amount, opts.ignoreBodyId, 0.9);
+      const rem = Math.max(0, amount - absorbed);
+      if (rem > 0 && targets.length > 0) {
+        const shares = distributeTo(targets, rem);
+        targets.forEach(({ b }, i) => {
+          const s = shares[i]!;
+          const spec = MATERIAL_SPECS[b.mat];
+          const cap = Math.max(100, b.m * spec.specificHeat);
+          const room = Math.max(0, b.temp - -180);
+          const dT = Math.min(room, (s * 38000) / cap);
+          b.temp -= dT;
+          const prevF = b.frost;
+          b.frost = clamp(b.frost + s * 1.1, 0, 100);
+          b.burning = Math.max(0, b.burning - s * 1.2);
+          b.vx *= 0.82;
+          b.vy *= 0.82;
+          const used = Math.min(s, Math.max((dT * cap) / 38000, b.frost - prevF));
+          if (used > 0) {
+            absorbed += used;
+            hitBodies.push(b.id);
+          }
+        });
+      }
       return done(absorbed);
     }
 
-    // 7. Electric
+    // 7. Electric (barriers intercept first + shock)
     if (m === 'electric') {
-      let absorbed = 0;
-      const shares = distributeTo(targets, amount);
-      targets.forEach(({ b }, i) => {
-        const s = shares[i]!;
-        const cond = Math.max(b.conductivity, b.wet * 0.012, 0.2);
-        const prevC = b.charge;
-        b.charge = clamp(b.charge + s * (0.9 + cond), 0, 100);
-        b.temp = clamp(b.temp + s * 2.4 * cond, -180, 1600);
-        const dmgUsed = this.applyDamageToBody(b, s * 4.5 * (0.6 + cond), x, y) / (4.5 * (0.6 + cond));
-        const used = Math.min(s, Math.max(dmgUsed, b.charge - prevC));
-        if (used > 0) {
-          absorbed += used;
-          hitBodies.push(b.id);
-        }
-        if (b.alive && b.mat === 'powder_keg' && b.charge > 40) this.detonateKeg(b);
-      });
+      let absorbed = this.interceptBarriersAt(x, y, r, amount, opts.ignoreBodyId, 1.1);
+      const rem = Math.max(0, amount - absorbed);
+      if (rem > 0 && targets.length > 0) {
+        const shares = distributeTo(targets, rem);
+        targets.forEach(({ b }, i) => {
+          const s = shares[i]!;
+          const cond = Math.max(b.conductivity, b.wet * 0.012, 0.2);
+          const prevC = b.charge;
+          b.charge = clamp(b.charge + s * (0.9 + cond), 0, 100);
+          b.temp = clamp(b.temp + s * 2.4 * cond, -180, 1600);
+          const dmgUsed = this.applyDamageToBody(b, s * 4.5 * (0.6 + cond), x, y) / (4.5 * (0.6 + cond));
+          const used = Math.min(s, Math.max(dmgUsed, b.charge - prevC));
+          if (used > 0) {
+            absorbed += used;
+            hitBodies.push(b.id);
+          }
+          if (b.alive && b.mat === 'powder_keg' && b.charge > 40) this.detonateKeg(b);
+        });
+      }
       return done(absorbed);
     }
 
@@ -1622,45 +1791,53 @@ export class RigidWorld {
       return done(absorbed);
     }
 
-    // 9. Coatings & Fluids (`water`, `acid`, `poison`, `blood`, `lava`, `oil`)
+    // 9. Coatings & Fluids (`water`, `acid`, `poison`, `blood`, `lava`)
     if (m === 'water' || m === 'acid' || m === 'poison' || m === 'blood' || m === 'lava') {
-      let absorbed = 0;
-      const shares = distributeTo(targets, amount);
-      targets.forEach(({ b }, i) => {
-        const s = shares[i]!;
-        let used = 0;
-        if (m === 'water') {
-          const prevW = b.wet;
-          const prevT = b.temp;
-          b.wet = clamp(b.wet + s * 1.2, 0, 100);
-          b.burning = Math.max(0, b.burning - s * 1.5);
-          if (b.temp > AMBIENT_TEMP) {
-            b.temp = Math.max(AMBIENT_TEMP, b.temp - s * 3.5);
+      let absorbed =
+        m === 'acid' || m === 'lava'
+          ? this.interceptBarriersAt(x, y, r, amount, opts.ignoreBodyId, 1.0)
+          : 0;
+      const remAfterBar = Math.max(0, amount - absorbed);
+      if (remAfterBar > 0 && targets.length > 0) {
+        const shares = distributeTo(targets, remAfterBar);
+        targets.forEach(({ b }, i) => {
+          const s = shares[i]!;
+          let used = 0;
+          if (m === 'water') {
+            const prevW = b.wet;
+            const prevT = b.temp;
+            b.wet = clamp(b.wet + s * 1.2, 0, 100);
+            b.burning = Math.max(0, b.burning - s * 1.5);
+            if (b.temp > AMBIENT_TEMP) {
+              b.temp = Math.max(AMBIENT_TEMP, b.temp - s * 3.5);
+            }
+            used = Math.min(s, (b.wet - prevW) + (prevT - b.temp) * 0.25);
+          } else if (m === 'acid') {
+            const prevA = b.acidCoat;
+            b.acidCoat = clamp(b.acidCoat + s * 1.2, 0, 100);
+            const dmgUsed = this.applyDamageToBody(b, s * 5.0, x, y) / 5.0;
+            used = Math.min(s, Math.max(dmgUsed, b.acidCoat - prevA));
+          } else if (m === 'poison') {
+            const prevP = b.poison;
+            b.poison = clamp(b.poison + s * 1.1, 0, 100);
+            const dmgUsed = this.applyDamageToBody(b, s * 2.5, x, y) / 2.5;
+            used = Math.min(s, Math.max(dmgUsed, b.poison - prevP));
+          } else if (m === 'blood') {
+            const prevB = b.blood;
+            b.blood = clamp(b.blood + s * 1.05, 0, 100);
+            used = Math.min(s, b.blood - prevB);
+          } else if (m === 'lava') {
+            const prevT = b.temp;
+            b.temp = clamp(b.temp + s * 11, -180, 1600);
+            const dmgUsed = this.applyDamageToBody(b, s * 5.5, x, y) / 5.5;
+            used = Math.min(s, Math.max(dmgUsed, (b.temp - prevT) * 0.1));
           }
-          used = Math.min(s, (b.wet - prevW) + (prevT - b.temp) * 0.25);
-        } else if (m === 'acid') {
-          const prevA = b.acidCoat;
-          b.acidCoat = clamp(b.acidCoat + s * 1.2, 0, 100);
-          const dmgUsed = this.applyDamageToBody(b, s * 5.0, x, y) / 5.0;
-          used = Math.min(s, Math.max(dmgUsed, b.acidCoat - prevA));
-        } else if (m === 'poison') {
-          const dmgUsed = this.applyDamageToBody(b, s * 2.5, x, y) / 2.5;
-          used = Math.min(s, dmgUsed);
-        } else if (m === 'blood') {
-          const prevW = b.wet;
-          b.wet = clamp(b.wet + s * 0.9, 0, 100);
-          used = Math.min(s, b.wet - prevW);
-        } else if (m === 'lava') {
-          const prevT = b.temp;
-          b.temp = clamp(b.temp + s * 11, -180, 1600);
-          const dmgUsed = this.applyDamageToBody(b, s * 5.5, x, y) / 5.5;
-          used = Math.min(s, Math.max(dmgUsed, (b.temp - prevT) * 0.1));
-        }
-        if (used > 0) {
-          absorbed += used;
-          hitBodies.push(b.id);
-        }
-      });
+          if (used > 0) {
+            absorbed += used;
+            hitBodies.push(b.id);
+          }
+        });
+      }
       // Lava dropped in open space forms a molten stone slag body
       if (m === 'lava' && amount - absorbed >= 24 && this.live().length < MAX_BODIES) {
         const rem = amount - absorbed;
@@ -1729,8 +1906,173 @@ export class RigidWorld {
     targetMat: RigidMaterial | string,
     budget: number,
   ): { absorbed: number; converted: number } {
-    const mat = measureToRigidMat(normalizeMeasure(targetMat));
-    if (!mat || !(budget > 0) || !(radius > 0)) return { absorbed: 0, converted: 0 };
+    const normTarget = normalizeMeasure(targetMat);
+    if (!(budget > 0) || !(radius > 0)) return { absorbed: 0, converted: 0 };
+
+    if (normTarget === 'acid') {
+      const targets = this.live()
+        .filter((b) => b.acidCoat < 95 && Math.hypot(b.x - x, b.y - y) <= radius + b.r)
+        .sort((a, b) => Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y));
+      const costPerBody = 22;
+      let absorbed = 0;
+      let converted = 0;
+      for (const b of targets) {
+        if (absorbed + costPerBody * 0.4 > budget) break;
+        if (!b.alive) continue;
+        const spent = Math.min(costPerBody, budget - absorbed);
+        b.acidCoat = clamp(b.acidCoat + 70, 0, 100);
+        b.wet = Math.max(0, b.wet - 40);
+        b.oiled = Math.max(0, b.oiled - 40);
+        b.vulnerability = Math.max(b.vulnerability, 1 + b.acidCoat * 0.015);
+        this.applyDamageToBody(b, spent * 1.6, x, y);
+        this.reactionCount++;
+        this.pushCallout(b.x, b.y + b.r, 'CORRODE!', '#a3e635');
+        absorbed += spent;
+        converted++;
+      }
+      return { absorbed: Math.min(budget, absorbed), converted };
+    }
+
+    if (normTarget === 'water') {
+      const targets = this.live()
+        .filter((b) => (b.wet < 95 || b.mat === 'ice' || b.burning > 5) && Math.hypot(b.x - x, b.y - y) <= radius + b.r)
+        .sort((a, b) => Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y));
+      const costPerBody = 22;
+      let absorbed = 0;
+      let converted = 0;
+      for (const b of targets) {
+        if (absorbed + costPerBody * 0.4 > budget) break;
+        if (!b.alive) continue;
+        const spent = Math.min(costPerBody, budget - absorbed);
+        b.wet = clamp(b.wet + 70, 0, 100);
+        b.burning = 0;
+        b.oiled = Math.max(0, b.oiled - 40);
+        b.frost = Math.max(0, b.frost - 40);
+        if (b.mat === 'ice') {
+          b.temp = Math.max(b.temp, AMBIENT_TEMP + 10);
+        } else if (b.temp > AMBIENT_TEMP) {
+          b.temp = Math.max(AMBIENT_TEMP, b.temp - 240);
+        }
+        this.reactionCount++;
+        this.pushCallout(b.x, b.y + b.r, 'DRENCH!', '#38bdf8');
+        absorbed += spent;
+        converted++;
+      }
+      return { absorbed: Math.min(budget, absorbed), converted };
+    }
+
+    if (normTarget === 'lava') {
+      const targets = this.live()
+        .filter((b) => (b.temp < 700 || b.mat !== 'stone') && Math.hypot(b.x - x, b.y - y) <= radius + b.r)
+        .sort((a, b) => Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y));
+      const costPerBody = 24;
+      let absorbed = 0;
+      let converted = 0;
+      const stoneSpec = MATERIAL_SPECS.stone;
+      for (const b of targets) {
+        if (absorbed + costPerBody * 0.4 > budget) break;
+        if (!b.alive) continue;
+        const spent = Math.min(costPerBody, budget - absorbed);
+        if (b.mat === 'powder_keg') {
+          b.temp = clamp(b.temp + 420, -180, 1600);
+          this.detonateKeg(b);
+          absorbed += spent;
+          converted++;
+          continue;
+        }
+        if (b.mat !== 'metal' && b.mat !== 'stone') {
+          const frac = clamp(b.integrity / Math.max(1, b.maxIntegrity), 0.1, 1);
+          const massRatio = stoneSpec.density / Math.max(0.1, b.density);
+          b.mat = 'stone';
+          b.density = stoneSpec.density;
+          b.restitution = stoneSpec.restitution;
+          b.friction = stoneSpec.friction;
+          b.conductivity = stoneSpec.conductivity;
+          b.flammability = stoneSpec.flammability;
+          b.meltingPoint = stoneSpec.meltingPoint;
+          b.m = Math.max(0.4, b.m * massRatio);
+          b.maxIntegrity = Math.max(12, b.m * stoneSpec.integrityPerKg);
+          b.integrity = b.maxIntegrity * frac;
+        }
+        b.temp = clamp(Math.max(b.temp + 420, 850), -180, 1600);
+        b.wet = 0;
+        b.frost = 0;
+        b.burning = clamp(b.burning + 45, 0, 100);
+        this.reactionCount++;
+        this.pushCallout(b.x, b.y + b.r, 'MOLTEN!', '#f97316');
+        absorbed += spent;
+        converted++;
+      }
+      return { absorbed: Math.min(budget, absorbed), converted };
+    }
+
+    if (normTarget === 'blood') {
+      const targets = this.live()
+        .filter((b) => b.blood < 95 && Math.hypot(b.x - x, b.y - y) <= radius + b.r)
+        .sort((a, b) => Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y));
+      const costPerBody = 22;
+      let absorbed = 0;
+      let converted = 0;
+      for (const b of targets) {
+        if (absorbed + costPerBody * 0.4 > budget) break;
+        if (!b.alive) continue;
+        const spent = Math.min(costPerBody, budget - absorbed);
+        b.blood = clamp(b.blood + 75, 0, 100);
+        b.burning = Math.max(0, b.burning - 35);
+        b.oiled = Math.max(0, b.oiled - 30);
+        if (b.temp > 200) b.temp = Math.max(AMBIENT_TEMP + 20, b.temp - 350);
+        this.reactionCount++;
+        this.pushCallout(b.x, b.y + b.r, 'BLOOD!', '#dc2626');
+        absorbed += spent;
+        converted++;
+      }
+      return { absorbed: Math.min(budget, absorbed), converted };
+    }
+
+    if (normTarget === 'poison') {
+      const targets = this.live()
+        .filter((b) => b.poison < 95 && Math.hypot(b.x - x, b.y - y) <= radius + b.r)
+        .sort((a, b) => Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y));
+      const costPerBody = 22;
+      let absorbed = 0;
+      let converted = 0;
+      for (const b of targets) {
+        if (absorbed + costPerBody * 0.4 > budget) break;
+        if (!b.alive) continue;
+        const spent = Math.min(costPerBody, budget - absorbed);
+        b.poison = clamp(b.poison + 75, 0, 100);
+        b.wet = Math.max(0, b.wet - 30);
+        b.vulnerability = Math.max(b.vulnerability, 1.2);
+        this.applyDamageToBody(b, spent * 0.9, x, y);
+        this.reactionCount++;
+        this.pushCallout(b.x, b.y + b.r, 'TOXIC!', '#22c55e');
+        absorbed += spent;
+        converted++;
+      }
+      return { absorbed: Math.min(budget, absorbed), converted };
+    }
+
+    if (normTarget === 'kinetic' || normTarget === 'sand') {
+      // Pulverize solid stone/ice/wood bodies into fragile rubble
+      const targets = this.live()
+        .filter((b) => !b.fixed && Math.hypot(b.x - x, b.y - y) <= radius + b.r)
+        .sort((a, b) => Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y));
+      const costPerBody = 22;
+      let absorbed = 0;
+      let converted = 0;
+      for (const b of targets) {
+        if (absorbed + costPerBody * 0.4 > budget) break;
+        if (!b.alive) continue;
+        const spent = Math.min(costPerBody, budget - absorbed);
+        this.applyDamageToBody(b, spent * 6.0, x, y);
+        absorbed += spent;
+        converted++;
+      }
+      return { absorbed: Math.min(budget, absorbed), converted };
+    }
+
+    const mat = measureToRigidMat(normTarget);
+    if (!mat) return { absorbed: 0, converted: 0 };
 
     const targets = this.live()
       .filter((b) => b.mat !== mat && Math.hypot(b.x - x, b.y - y) <= radius + b.r)
@@ -1824,7 +2166,7 @@ export class RigidWorld {
     // 2. Dispel barriers
     for (const bar of [...this.barriers.values()]) {
       if (rem <= 1e-6) break;
-      if (Math.hypot(bar.x - x, bar.y - y) <= radius + bar.radius) {
+      if (barrierDistRigid(bar, x, y) <= radius + bar.radius) {
         const res = this.damageBarrier(bar.id, rem);
         if (res.absorbed > 0) {
           rem -= res.absorbed;
@@ -1860,6 +2202,8 @@ export class RigidWorld {
       const delta =
         Math.min(b.charge, rem) +
         Math.min(b.acidCoat, rem) +
+        Math.min(b.poison, rem) +
+        Math.min(b.blood, rem) +
         Math.min(b.burning, rem) +
         Math.min(b.frost, rem);
       if (delta <= 0) continue;
@@ -1867,6 +2211,8 @@ export class RigidWorld {
       const frac = clamp(take / delta, 0, 1);
       b.charge *= 1 - frac;
       b.acidCoat *= 1 - frac;
+      b.poison *= 1 - frac;
+      b.blood *= 1 - frac;
       b.burning *= 1 - frac;
       b.frost *= 1 - frac;
       rem -= take;
@@ -2046,10 +2392,51 @@ export class RigidWorld {
       return { dist: t, nx: hx / hl, ny: hy / hl };
     };
 
-    // Spatial barriers (both circular domes and wall segments)
+    // Spatial barriers (circular domes, shaped cones/polygons/rings, and wall segments)
     for (const bar of this.barriers.values()) {
       if (bar.entityId !== undefined && bar.entityId === ignoreBodyId) continue;
       if (bar.x2 === undefined || bar.y2 === undefined) {
+        if (isNonDiskShape(bar.locus) && bar.locus) {
+          const isCone = bar.locus.shape?.kind === 'cone';
+          const isRing = bar.locus.shape?.kind === 'ring';
+          const originOut = isRing
+            ? Math.hypot(ox - bar.x, oy - bar.y) > bar.radius
+            : !pointInBarrierShapeRigid(bar, ox, oy, 0);
+          if (!originOut) continue;
+          const fx = ox - bar.x;
+          const fy = oy - bar.y;
+          const B = 2 * (fx * ux + fy * uy);
+          const C = fx * fx + fy * fy - (bar.radius + 0.1) * (bar.radius + 0.1);
+          const disc = B * B - 4 * C;
+          if (disc < 0) continue;
+          const sqrtD = Math.sqrt(disc);
+          const tEnter = Math.max(0, (-B - sqrtD) * 0.5);
+          const tExit = Math.min(maxRange, (-B + sqrtD) * 0.5);
+          if (tExit < tEnter) continue;
+          const steps = Math.max(1, Math.ceil((tExit - tEnter) / 0.06));
+          for (let i = 0; i <= steps; i++) {
+            const t = tEnter + ((tExit - tEnter) * i) / steps;
+            const px = ox + ux * t;
+            const py = oy + uy * t;
+            if (isCone && Math.hypot(px - bar.x, py - bar.y) <= 0.2) continue;
+            if (pointInBarrierShapeRigid(bar, px, py, 0)) {
+              const hx = px - bar.x;
+              const hy = py - bar.y;
+              const hl = Math.hypot(hx, hy) || 1;
+              consider({
+                kind: 'barrier',
+                x: px,
+                y: py,
+                nx: hx / hl,
+                ny: hy / hl,
+                dist: t,
+                barrierId: bar.id,
+              });
+              break;
+            }
+          }
+          continue;
+        }
         const res = hitCircle(bar.x, bar.y, bar.radius, false);
         if (res) {
           consider({
@@ -2136,8 +2523,13 @@ export class RigidWorld {
           if (b.mat === 'slime_cube') total += b.m;
           break;
         case 'water':
-        case 'blood':
           total += b.wet;
+          break;
+        case 'blood':
+          total += b.blood;
+          break;
+        case 'poison':
+          total += b.poison;
           break;
         case 'acid':
           total += b.acidCoat;

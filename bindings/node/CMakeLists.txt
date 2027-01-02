@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(ogmr_node VERSION 1.0.0 LANGUAGES C CXX)
+project(ogmr_node VERSION 1.1.0 LANGUAGES C CXX)
 
 # --------------------------------------------------------------------------- #
 # 1. Platform Tag Detection & Public Cache Options                            #
@@ -150,7 +150,7 @@ if(_ogmr_provider_req STREQUAL "AUTO")
            OR NOT "$ENV{OGMR_DIR}" STREQUAL ""
            OR CMAKE_PREFIX_PATH
            OR NOT "$ENV{CMAKE_PREFIX_PATH}" STREQUAL "")
-            find_package(OGMR 1.0 CONFIG QUIET)
+            find_package(OGMR 1.1 CONFIG QUIET)
             if(OGMR_FOUND)
                 set(_ogmr_resolved_provider "PACKAGE")
             endif()
@@ -179,11 +179,11 @@ if(_ogmr_resolved_provider STREQUAL "EXISTING")
     endif()
 elseif(_ogmr_resolved_provider STREQUAL "PACKAGE")
     if(NOT OGMR_FOUND)
-        find_package(OGMR 1.0 CONFIG REQUIRED)
+        find_package(OGMR 1.1 CONFIG REQUIRED)
     endif()
     if(NOT TARGET OGMR::ogmr)
         message(FATAL_ERROR
-            "find_package(OGMR 1.0 CONFIG) succeeded but did not define target 'OGMR::ogmr'.")
+            "find_package(OGMR 1.1 CONFIG) succeeded but did not define target 'OGMR::ogmr'.")
     endif()
     set(OGMR_NODE_TARGET OGMR::ogmr)
 elseif(_ogmr_resolved_provider STREQUAL "SOURCE")

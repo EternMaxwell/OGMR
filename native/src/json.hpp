@@ -3,6 +3,8 @@
 #include "graph.hpp"
 #include "lexicon.hpp"
 
+#include <cstdint>
+
 namespace ogmr::detail {
 
 OgmrStatus lexiconBuilderLoadJson(OgmrLexiconBuilderImpl& builder,

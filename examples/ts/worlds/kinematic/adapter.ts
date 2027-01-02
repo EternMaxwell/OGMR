@@ -67,7 +67,9 @@ function toWorldMeasure(measure: string): string {
   return measure === 'electric' ? 'electricity' : measure;
 }
 
-function toTransmuteMaterial(measure: string): KinMaterial | null {
+function toTransmuteMaterial(
+  measure: string,
+): KinMaterial | 'acid' | 'oil' | 'water' | 'lava' | 'poison' | 'blood' | 'slime' | null {
   switch (measure) {
     case 'stone':
       return 'stone';
@@ -75,8 +77,24 @@ function toTransmuteMaterial(measure: string): KinMaterial | null {
       return 'metal';
     case 'ice':
       return 'ice';
+    case 'wood':
+      return 'wood';
     case 'gunpowder':
       return 'explosive';
+    case 'acid':
+      return 'acid';
+    case 'oil':
+      return 'oil';
+    case 'water':
+      return 'water';
+    case 'lava':
+      return 'lava';
+    case 'poison':
+      return 'poison';
+    case 'blood':
+      return 'blood';
+    case 'slime':
+      return 'slime';
     default:
       return null;
   }
@@ -151,6 +169,31 @@ export function createKinematicDriver(world: KinematicWorld): SpatialWorldDriver
       }
     }
     return out;
+  };
+
+  const liftGroundProjectedLocus = (
+    locus: SpatialLocusData,
+    fallbackRadius: number,
+  ): { locus: SpatialLocusData; center: Vec3; radius: number } => {
+    const r = Math.max(0.5, locusEffectiveRadius(locus, fallbackRadius));
+    const shape = locus.shape;
+    let verticalHalf = r;
+    if (shape?.kind === 'wall') {
+      verticalHalf = Math.max(0.5, shape.width * 0.5);
+    } else if (shape?.kind === 'polygon') {
+      const sides = Math.floor(shape.sides);
+      verticalHalf = sides >= 3 && sides < 16 ? Math.max(0.5, shape.radius * 0.5) : Math.max(0.5, shape.radius);
+    } else if (shape?.kind === 'cone') {
+      verticalHalf = 0.5;
+    }
+
+    const pos: [number, number, number] = [locus.pos[0], locus.pos[1], locus.pos[2]];
+    if (pos[2] <= 0.1 && locus.tag !== 'caster') {
+      pos[2] = Math.max(pos[2], verticalHalf);
+    }
+    const lifted: SpatialLocusData =
+      pos[2] !== locus.pos[2] ? { ...locus, pos } : locus;
+    return { locus: lifted, center: pos, radius: r };
   };
 
   const getEntities = (): SpatialEntitySnapshot[] => world.alive().map(toSnapshot);
@@ -262,6 +305,12 @@ export function createKinematicDriver(world: KinematicWorld): SpatialWorldDriver
           break;
         case 'acid':
           val = p.acidCoat;
+          break;
+        case 'poison':
+          val = p.poison;
+          break;
+        case 'blood':
+          val = p.blood;
           break;
         case 'kinetic':
           val = 0.5 * p.mass * (p.vel[0] ** 2 + p.vel[1] ** 2 + p.vel[2] ** 2);
@@ -407,7 +456,26 @@ export function createKinematicDriver(world: KinematicWorld): SpatialWorldDriver
     if (!mat || !(amount > 0) || !Number.isFinite(amount)) {
       return { absorbed: 0, converted: 0, hitPos: [locus.pos[0], locus.pos[1], locus.pos[2]] };
     }
-    const candidates = pointsInLocus(locus).filter(({ p }) => p.mat !== mat);
+    const candidates = pointsInLocus(locus).filter(({ p }) => {
+      switch (mat) {
+        case 'oil':
+          return p.oiled < 95;
+        case 'acid':
+          return p.acidCoat < 95;
+        case 'water':
+          return p.wet < 95 || p.burning > 2;
+        case 'lava':
+          return p.burning < 95 || p.temp < 1180;
+        case 'poison':
+          return p.poison < 95;
+        case 'blood':
+          return p.blood < 95;
+        case 'slime':
+          return p.imbued !== 'slime' || p.imbuePower < 95;
+        default:
+          return p.mat !== mat;
+      }
+    });
     if (candidates.length === 0) {
       return { absorbed: 0, converted: 0, hitPos: [locus.pos[0], locus.pos[1], locus.pos[2]] };
     }
@@ -454,44 +522,58 @@ export function createKinematicDriver(world: KinematicWorld): SpatialWorldDriver
     let hitPos: Vec3 = [locus.pos[0], locus.pos[1], locus.pos[2]];
 
     for (const [id, f] of [...world.fields.entries()]) {
-      if (rem < 5) break;
+      if (rem <= 1e-6) break;
+      if (f.locus?.tag === 'caster') continue;
+      if (locus.sourceId !== undefined && f.locus?.sourceId === locus.sourceId) continue;
       if (pointInSpatialLocus(f.center, locus, 3, f.radius).inside) {
-        world.removeField(id);
-        fieldKinds.delete(id);
-        const spent = Math.min(rem, 15);
-        rem -= spent;
-        rawAbsorbed += spent;
-        dispelled++;
-        hitPos = [f.center[0], f.center[1], f.center[2]];
+        const cost = Math.max(12, Math.abs(f.strength) * 18);
+        if (rem >= cost * 0.5) {
+          world.removeField(id);
+          fieldKinds.delete(id);
+          const spent = Math.min(rem, cost);
+          rem -= spent;
+          rawAbsorbed += spent;
+          dispelled++;
+          hitPos = [f.center[0], f.center[1], f.center[2]];
+        }
       }
     }
     for (const [id, b] of [...world.barriers.entries()]) {
-      if (rem < 5) break;
+      if (rem <= 1e-6) break;
+      if (!b.alive || b.hp <= 0) continue;
+      if (b.locus?.tag === 'caster') continue;
+      if (locus.sourceId !== undefined && b.locus?.sourceId === locus.sourceId) continue;
+      if (b.ownerId !== undefined && locus.sourceId !== undefined && String(b.ownerId) === locus.sourceId) {
+        continue;
+      }
       if (pointInSpatialLocus(b.center, locus, 3, b.radius).inside) {
-        world.removeBarrier(id);
-        const spent = Math.min(rem, 15);
-        rem -= spent;
-        rawAbsorbed += spent;
-        dispelled++;
-        hitPos = [b.center[0], b.center[1], b.center[2]];
+        const res = world.damageBarrier(id, rem);
+        if (res.absorbed > 0) {
+          rem -= res.absorbed;
+          rawAbsorbed += res.absorbed;
+          if (res.broken) dispelled++;
+          hitPos = [b.center[0], b.center[1], b.center[2]];
+        }
       }
     }
     for (const [id, t] of [...world.tethers.entries()]) {
       if (rem < 5) break;
       const a = world.pointById(t.aId);
-      if (a && pointInSpatialLocus(a.pos, locus, 3, a.r).inside) {
+      const hitA = a !== undefined && pointInSpatialLocus(a.pos, locus, 3, a.r).inside;
+      const hitAnchor = t.anchor !== undefined && pointInSpatialLocus(t.anchor, locus, 3, 0.5).inside;
+      if (hitA || hitAnchor) {
         world.removeTether(id);
         tetherMeta.delete(id);
         const spent = Math.min(rem, 12);
         rem -= spent;
         rawAbsorbed += spent;
         dispelled++;
-        hitPos = posOf(a);
+        hitPos = hitA && a ? posOf(a) : t.anchor ? [t.anchor[0], t.anchor[1], t.anchor[2]] : hitPos;
       }
     }
     for (const { p } of pointsInLocus(locus)) {
       if (rem <= 0) break;
-      const dirt = p.burning + p.frost + p.oiled + p.charge + p.acidCoat + p.imbuePower;
+      const dirt = p.burning + p.frost + p.oiled + p.charge + p.acidCoat + p.poison + p.blood + p.imbuePower;
       if (dirt <= 0) continue;
       const ratio = clamp((rem * 3) / dirt, 0, 1);
       p.burning *= 1 - ratio;
@@ -499,6 +581,8 @@ export function createKinematicDriver(world: KinematicWorld): SpatialWorldDriver
       p.oiled *= 1 - ratio;
       p.charge *= 1 - ratio;
       p.acidCoat *= 1 - ratio;
+      p.poison *= 1 - ratio;
+      p.blood *= 1 - ratio;
       p.imbuePower *= 1 - ratio;
       if (p.imbuePower < 1) p.imbued = null;
       const spent = Math.min(rem, (dirt * ratio) / 3);
@@ -512,7 +596,8 @@ export function createKinematicDriver(world: KinematicWorld): SpatialWorldDriver
   };
 
   const applyImbue: SpatialWorldDriver['applyImbue'] = (locus, reagent, amount, _duration) => {
-    if (!(amount > 0) || !KINEMATIC_NATIVE_MEASURES.has(reagent)) {
+    const allowed = KINEMATIC_NATIVE_MEASURES.has(reagent) || reagent === 'poison' || reagent === 'blood';
+    if (!(amount > 0) || !allowed) {
       return { absorbed: 0, count: 0, hitPos: [locus.pos[0], locus.pos[1], locus.pos[2]] };
     }
     const targets = pointsInLocus(locus);
@@ -527,13 +612,9 @@ export function createKinematicDriver(world: KinematicWorld): SpatialWorldDriver
     let hitPos: Vec3 = [locus.pos[0], locus.pos[1], locus.pos[2]];
 
     for (const { p } of targets) {
-      const base = p.imbued === wm ? p.imbuePower : 0;
-      const room = Math.max(0, 100 - base);
-      const gain = Math.min(room, share * 2);
-      if (gain > 0) {
-        p.imbued = wm;
-        p.imbuePower = clamp(base + gain, 0, 100);
-        absorbed += gain / 2;
+      const used = world.imbuePoint(p, wm, share);
+      if (used > 0) {
+        absorbed += used;
         count++;
         if (hitEntityId === undefined) {
           hitEntityId = String(p.id);
@@ -549,7 +630,7 @@ export function createKinematicDriver(world: KinematicWorld): SpatialWorldDriver
     };
   };
 
-  const applyCatalyze: SpatialWorldDriver['applyCatalyze'] = (locus, _measure, amount, boost) => {
+  const applyCatalyze: SpatialWorldDriver['applyCatalyze'] = (locus, measure, amount, boost) => {
     if (!(amount > 0) || !Number.isFinite(amount)) {
       return { absorbed: 0, reactions: 0, hitPos: [locus.pos[0], locus.pos[1], locus.pos[2]] };
     }
@@ -561,7 +642,7 @@ export function createKinematicDriver(world: KinematicWorld): SpatialWorldDriver
 
     for (const { p } of pointsInLocus(locus)) {
       if (rem <= 0.5 || !p.alive) break;
-      const res = world.catalyze(p.pos, p.r + 0.1, rem);
+      const res = world.catalyze(p.pos, p.r + 0.1, rem, measure);
       if (res.absorbed > 0) {
         rawAbsorbed += res.absorbed;
         rem -= res.absorbed;
@@ -573,10 +654,12 @@ export function createKinematicDriver(world: KinematicWorld): SpatialWorldDriver
   };
 
   const applyDistill: SpatialWorldDriver['applyDistill'] = (locus, measure, amount, purity) => {
-    if (!(amount > 0) || !KINEMATIC_NATIVE_MEASURES.has(measure)) {
+    const allowed = KINEMATIC_NATIVE_MEASURES.has(measure) || measure === 'poison' || measure === 'blood';
+    if (!(amount > 0) || !allowed) {
       return { absorbed: 0, refined: 0, hitPos: [locus.pos[0], locus.pos[1], locus.pos[2]] };
     }
     const pScale = clamp(purity, 0.25, 5.0);
+    const wm = toWorldMeasure(measure);
     let rem = amount;
     let absorbed = 0;
     let refined = 0;
@@ -591,18 +674,42 @@ export function createKinematicDriver(world: KinematicWorld): SpatialWorldDriver
             ? 'oiled'
             : measure === 'acid'
               ? 'acidCoat'
-              : null;
-      if (!field) continue;
-      const cur = p[field];
-      if (cur <= 1 || cur >= 99.5) continue;
-      const gain = Math.min(100 - cur, rem * pScale);
-      if (gain > 0.1) {
-        p[field] = cur + gain;
-        const spent = Math.min(rem, gain / pScale);
-        rem -= spent;
-        absorbed += spent;
-        refined++;
-        hitPos = posOf(p);
+              : measure === 'poison'
+                ? 'poison'
+                : measure === 'blood'
+                  ? 'blood'
+                  : measure === 'heat' || measure === 'lava'
+                    ? 'burning'
+                    : measure === 'frost' || measure === 'ice'
+                      ? 'frost'
+                      : measure === 'electric'
+                        ? 'charge'
+                        : null;
+      if (field) {
+        const cur = p[field];
+        if (cur > 1 && cur < 99.5) {
+          const gain = Math.min(100 - cur, rem * pScale);
+          if (gain > 0.1) {
+            p[field] = cur + gain;
+            const spent = Math.min(rem, gain / pScale);
+            rem -= spent;
+            absorbed += spent;
+            refined++;
+            hitPos = posOf(p);
+            continue;
+          }
+        }
+      }
+      if (p.imbued === wm && p.imbuePower > 1 && p.imbuePower < 99.5) {
+        const gain = Math.min(100 - p.imbuePower, rem * pScale);
+        if (gain > 0.1) {
+          p.imbuePower += gain;
+          const spent = Math.min(rem, gain / pScale);
+          rem -= spent;
+          absorbed += spent;
+          refined++;
+          hitPos = posOf(p);
+        }
       }
     }
     return { absorbed: clamp(absorbed, 0, amount), refined, hitPos };
@@ -692,15 +799,25 @@ export function createKinematicDriver(world: KinematicWorld): SpatialWorldDriver
       return { absorbed: 0, swapped: false, posA: [0, 0, 0], posB: [0, 0, 0] };
     }
     const alive = world.alive();
-    const a = (sourceEntityId !== undefined ? livePointById(sourceEntityId) : undefined) ?? alive[0];
+    let a = sourceEntityId !== undefined ? livePointById(sourceEntityId) : undefined;
+    let b = targetEntityId !== undefined ? livePointById(targetEntityId) : undefined;
+    if (!a && b) {
+      a =
+        alive
+          .filter((x) => x.id !== b!.id && !x.anchored && dist(x.pos, b!.pos) <= maxRange)
+          .sort((x, y) => dist(x.pos, b!.pos) - dist(y.pos, b!.pos))[0] ??
+        alive.find((x) => x.id !== b!.id);
+    } else if (!a) {
+      a = alive.find((x) => !x.anchored) ?? alive[0];
+    }
     if (!a) {
       return { absorbed: 0, swapped: false, posA: [0, 0, 0], posB: [0, 0, 0] };
     }
-    const b =
-      (targetEntityId !== undefined ? livePointById(targetEntityId) : undefined) ??
-      alive
-        .filter((x) => x.id !== a.id && dist(x.pos, a.pos) <= maxRange)
-        .sort((x, y) => dist(x.pos, a.pos) - dist(y.pos, a.pos))[0];
+    if (!b) {
+      b = alive
+        .filter((x) => x.id !== a!.id && !x.anchored && dist(x.pos, a!.pos) <= maxRange)
+        .sort((x, y) => dist(x.pos, a!.pos) - dist(y.pos, a!.pos))[0];
+    }
 
     if (!b || a.id === b.id) {
       return { absorbed: 0, swapped: false, posA: posOf(a), posB: b ? posOf(b) : posOf(a) };
@@ -765,12 +882,26 @@ export function createKinematicDriver(world: KinematicWorld): SpatialWorldDriver
 
   const setBarrier: SpatialWorldDriver['setBarrier'] = (channelId, locus, measure, strength) => {
     const owner = livePointById(locus.entityId);
+    if (owner) {
+      const center = posOf(owner);
+      const r = Math.max(0.5, locusEffectiveRadius(locus, 1.4));
+      world.setBarrier(channelId, {
+        center,
+        radius: r,
+        hp: Math.max(1, strength),
+        measure: toWorldMeasure(measure),
+        ownerId: owner.id,
+        locus: { ...locus, pos: center },
+      });
+      return;
+    }
+    const { locus: adjLocus, center, radius } = liftGroundProjectedLocus(locus, 1.4);
     world.setBarrier(channelId, {
-      center: owner ? posOf(owner) : locus.pos,
-      radius: Math.max(0.5, locusEffectiveRadius(locus, 1.4)),
+      center,
+      radius,
       hp: Math.max(1, strength),
       measure: toWorldMeasure(measure),
-      ...(owner ? { ownerId: owner.id } : {}),
+      locus: adjLocus,
     });
   };
 
@@ -778,8 +909,15 @@ export function createKinematicDriver(world: KinematicWorld): SpatialWorldDriver
     const bar = world.barriers.get(channelId);
     if (!bar || !bar.alive) return; // Never resurrect a shattered barrier.
     if (bar.ownerId === undefined) {
-      bar.center = [locus.pos[0], locus.pos[1], locus.pos[2]];
-      bar.radius = Math.max(0.5, locusEffectiveRadius(locus, bar.radius));
+      const { locus: adjLocus, center, radius } = liftGroundProjectedLocus(locus, bar.radius);
+      bar.center = [center[0], center[1], center[2]];
+      bar.radius = radius;
+      bar.locus = adjLocus;
+    } else {
+      const owner = world.pointById(bar.ownerId);
+      const center = owner ? posOf(owner) : bar.center;
+      bar.center = [center[0], center[1], center[2]];
+      bar.locus = { ...locus, pos: [center[0], center[1], center[2]] };
     }
     if (strength > bar.maxHp) bar.maxHp = strength;
     bar.hp = Math.min(bar.hp, bar.maxHp);
@@ -793,14 +931,15 @@ export function createKinematicDriver(world: KinematicWorld): SpatialWorldDriver
 
   const setField: SpatialWorldDriver['setField'] = (channelId, kind, locus, _measure, value) => {
     fieldKinds.set(channelId, kind);
+    const { locus: adjLocus, center, radius } = liftGroundProjectedLocus(locus, 2.4);
     world.setField(channelId, {
       kind,
-      center: locus.pos,
-      radius: Math.max(0.5, locusEffectiveRadius(locus, 2.4)),
+      center,
+      radius,
       strength: calibrateFieldStrength(kind, value, world.g),
-      forward: locus.forward,
-      axis: locus.normal,
-      locus,
+      forward: adjLocus.forward,
+      axis: adjLocus.normal,
+      locus: adjLocus,
     });
   };
 
@@ -808,12 +947,13 @@ export function createKinematicDriver(world: KinematicWorld): SpatialWorldDriver
     const kind = fieldKinds.get(channelId);
     const existing = world.fields.get(channelId);
     if (!kind || !existing) return;
-    existing.center = [locus.pos[0], locus.pos[1], locus.pos[2]];
-    existing.radius = Math.max(0.5, locusEffectiveRadius(locus, existing.radius));
+    const { locus: adjLocus, center, radius } = liftGroundProjectedLocus(locus, existing.radius);
+    existing.center = [center[0], center[1], center[2]];
+    existing.radius = radius;
     existing.strength = calibrateFieldStrength(kind, value, world.g);
-    existing.forward = [locus.forward[0], locus.forward[1], locus.forward[2]];
-    existing.axis = [locus.normal[0], locus.normal[1], locus.normal[2]];
-    existing.locus = locus;
+    existing.forward = [adjLocus.forward[0], adjLocus.forward[1], adjLocus.forward[2]];
+    existing.axis = [adjLocus.normal[0], adjLocus.normal[1], adjLocus.normal[2]];
+    existing.locus = adjLocus;
   };
 
   const removeField = (channelId: number): void => {
@@ -831,34 +971,54 @@ export function createKinematicDriver(world: KinematicWorld): SpatialWorldDriver
     stiffness,
     maxLength,
   ) => {
-    const a =
-      livePointById(fromEntityId) ??
-      world
+    let b = livePointById(toEntityId);
+    let a = livePointById(fromEntityId);
+    if (!a) {
+      a = world
         .alive()
-        .filter((p) => dist(p.pos, fromPos) <= 2.0 + p.r)
+        .filter((p) => p.id !== b?.id && dist(p.pos, fromPos) <= 2.0 + p.r)
         .sort((x, y) => dist(x.pos, fromPos) - dist(y.pos, fromPos))[0];
-    if (!a) return;
-    const b =
-      livePointById(toEntityId) ??
-      world
+    }
+    if (!b) {
+      b = world
         .alive()
-        .filter((p) => p.id !== a.id && dist(p.pos, toPos) <= 2.0 + p.r)
+        .filter((p) => p.id !== a?.id && dist(p.pos, toPos) <= 2.0 + p.r)
         .sort((x, y) => dist(x.pos, toPos) - dist(y.pos, toPos))[0];
+    }
 
-    const posB: Vec3 = b ? posOf(b) : toPos;
-    const restLen = clamp(dist(a.pos, posB) * 0.85, 0.25, Math.max(0.5, maxLength));
-    world.setTether(channelId, {
-      aId: a.id,
-      ...(b ? { bId: b.id } : { anchor: toPos }),
-      restLength: restLen,
-      stiffness: Math.max(0.5, stiffness * 6),
-      damping: Math.sqrt(Math.max(1, stiffness)) * 4,
-    });
-    tetherMeta.set(channelId, {
-      aId: a.id,
-      ...(b ? { bId: b.id } : { anchor: [toPos[0], toPos[1], toPos[2]] }),
-      maxLength: Math.max(0.5, maxLength),
-    });
+    if (a) {
+      const posB: Vec3 = b ? posOf(b) : toPos;
+      const span = dist(a.pos, posB);
+      const restLen = clamp(Math.min(span * 0.35, 1.8), 0.25, Math.max(0.5, maxLength));
+      world.setTether(channelId, {
+        aId: a.id,
+        ...(b ? { bId: b.id } : { anchor: toPos }),
+        restLength: restLen,
+        stiffness: Math.max(0.5, stiffness * 6),
+        damping: Math.sqrt(Math.max(1, stiffness)) * 4,
+      });
+      tetherMeta.set(channelId, {
+        aId: a.id,
+        ...(b ? { bId: b.id } : { anchor: [toPos[0], toPos[1], toPos[2]] }),
+        maxLength: Math.max(0.5, maxLength),
+      });
+    } else if (b) {
+      // Fixed-point fromPos -> toEnt tether (e.g. caster grapple / hookbolt in non-RPG 3D world).
+      const span = dist(b.pos, fromPos);
+      const restLen = clamp(Math.min(span * 0.35, 1.8), 0.25, Math.max(0.5, maxLength));
+      world.setTether(channelId, {
+        aId: b.id,
+        anchor: fromPos,
+        restLength: restLen,
+        stiffness: Math.max(0.5, stiffness * 6),
+        damping: Math.sqrt(Math.max(1, stiffness)) * 4,
+      });
+      tetherMeta.set(channelId, {
+        aId: b.id,
+        anchor: [fromPos[0], fromPos[1], fromPos[2]],
+        maxLength: Math.max(0.5, maxLength),
+      });
+    }
   };
 
   const removeTether = (channelId: number): void => {

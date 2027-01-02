@@ -60,6 +60,7 @@ let sessionId = null;
 let evtSource = null;
 let latestFrame = null;
 let currentWorld = params.get('world') || 'rpg';
+let lastSpatialWorld = (currentWorld === 'social' || currentWorld === 'occult') ? 'rpg' : currentWorld;
 let currentPresetId = null;
 let currentPresetTitle = 'spark-bolt';
 let activeCategory = 'featured';
@@ -67,10 +68,23 @@ let modalAction = 'replace'; // 'replace' | 'append' | 'replace-def'
 let modalInsertPos = null;
 let currentGraph = null;
 let budget = 300;
+let userCustomizedBudget = false;
 let activeActorId = null;
 let activeAimPreset = null;
 let inspectTimer = null;
 let inspectSeq = 0;
+
+// Cached DOM signatures to prevent redundant innerHTML thrashing
+let lastWorldUiHint = '';
+let lastWorldUiKeySig = '';
+let lastWorldUiActionsSig = '';
+const hudHtmlCache = {
+  ledger: '',
+  fluxBar: '',
+  fluxLegend: '',
+  metrics: '',
+  events: '',
+};
 
 // Interactive 3D perspective camera state (`panel.is3d === true`)
 const DEFAULT_CAM3D = { yaw: -0.62, pitch: 0.42, zoom: 1.0, pan: [0, 0, 0] };
@@ -210,9 +224,26 @@ function preferredWorldForLexicon(lexId, domain = null) {
   if (lexId === 'ogmr.social.v1' || domain === 'social') return 'social';
   if (lexId === 'ogmr.occult.v1' || domain === 'occult') return 'occult';
   if (lexId === 'ogmr.physical.v1' || lexId === 'ogmr.alchemy.v1' || domain === 'spatial') {
-    return currentWorld === 'social' || currentWorld === 'occult' ? 'rpg' : currentWorld;
+    return currentWorld === 'social' || currentWorld === 'occult' ? lastSpatialWorld : currentWorld;
   }
   return currentWorld;
+}
+
+function areLexiconsMergeCompatible(graphLexId, incomingLexId) {
+  const gLex = graphLexId || getWorldLexiconId(currentWorld);
+  const iLex = incomingLexId || gLex;
+  if (!iLex || iLex === 'ogmr.core.v1' || gLex === iLex) return true;
+  if (iLex === 'ogmr.physical.v1' && gLex === 'ogmr.alchemy.v1') return true;
+  return false;
+}
+
+function isPresetCompatibleWithWorld(entry, worldId) {
+  if (!entry) return false;
+  if (entry.lexicon) return isLexiconCompatibleWithWorld(entry.lexicon, worldId);
+  const dom = entry.domain;
+  if (worldId === 'social') return dom === 'social' || entry.kind === 'social';
+  if (worldId === 'occult') return dom === 'occult' || entry.kind === 'occult';
+  return dom !== 'social' && dom !== 'occult' && entry.kind !== 'social' && entry.kind !== 'occult';
 }
 
 function getDefaultPresetIdForWorld(worldId) {
@@ -349,7 +380,7 @@ const editor = new BlueprintEditor({
   onNotify: notify,
   onScopeChange: () => syncModalActionUI(),
   onLexiconChange: (nextLexId) => {
-    activeLexiconId = nextLexId || getWorldLexiconId(currentWorld);
+    syncActiveLexicon(nextLexId || getWorldLexiconId(currentWorld));
     scheduleInspect();
   },
   onOpenPresetPicker: (opts) => openPresetModal(opts),
@@ -578,7 +609,7 @@ function syncBudgetUI(nextBudget) {
   budget = clamped;
   const slider = $('budget-slider');
   if (slider) {
-    if (clamped > Number(slider.max || 1000)) slider.max = String(clamped);
+    slider.max = String(Math.max(1000, clamped));
     slider.value = String(clamped);
   }
   const valEl = $('budget-val');
@@ -605,9 +636,8 @@ function computeMoveVector() {
 
   if (isCurrentWorld3d()) {
     const vert = (keysHeld.has('e') ? 1 : 0) - (keysHeld.has('q') ? 1 : 0);
-    const pr3d = panelRects.find((p) => p.panel.is3d);
-    const forwardXY = pr3d?.g?.camBasis?.forwardXY ?? [-Math.sin(cam3d.yaw), Math.cos(cam3d.yaw)];
-    const rightXY = pr3d?.g?.camBasis?.rightXY ?? [Math.cos(cam3d.yaw), Math.sin(cam3d.yaw)];
+    const forwardXY = [-Math.sin(cam3d.yaw), Math.cos(cam3d.yaw)];
+    const rightXY = [Math.cos(cam3d.yaw), Math.sin(cam3d.yaw)];
     let dx = fwd * forwardXY[0] + str * rightXY[0];
     let dy = fwd * forwardXY[1] + str * rightXY[1];
     let dz = vert;
@@ -664,6 +694,9 @@ async function switchLiveWorld(targetWorld, { autoLoadPreset = false, silent = f
   if (!targetWorld || targetWorld === currentWorld) return false;
   resetMoveInput(true);
   currentWorld = targetWorld;
+  if (targetWorld !== 'social' && targetWorld !== 'occult') {
+    lastSpatialWorld = targetWorld;
+  }
   for (const x of $('world-tabs').querySelectorAll('.world-tab')) {
     x.classList.toggle('active', x.dataset.world === targetWorld);
   }
@@ -691,6 +724,9 @@ async function switchLiveWorld(targetWorld, { autoLoadPreset = false, silent = f
       return true;
     }
     syncActiveLexicon(getWorldLexiconId(targetWorld));
+  } else if (!currentGraph?.lexicon) {
+    syncActiveLexicon(getWorldLexiconId(targetWorld));
+    editor.render();
   }
   await runInspect();
   return true;
@@ -768,11 +804,11 @@ async function loadPresetById(id, { skipWorldAutoSwitch = false } = {}) {
     }
   }
 
-  // Sync preset authored Flux budget (from preset response or catalogue metadata)
-  const presetBudget = (typeof data.budget === 'number' && data.budget > 0)
-    ? data.budget
-    : (typeof metaEntry?.budget === 'number' && metaEntry.budget > 0 ? metaEntry.budget : null);
-  if (presetBudget !== null) {
+  // Sync preset authored Flux budget only when user has not manually customized the Flux slider
+  if (!userCustomizedBudget) {
+    const presetBudget = (typeof data.budget === 'number' && data.budget > 0)
+      ? data.budget
+      : (typeof metaEntry?.budget === 'number' && metaEntry.budget > 0 ? metaEntry.budget : 300);
     syncBudgetUI(presetBudget);
   }
 
@@ -808,6 +844,12 @@ async function insertPresetById(id, { atPos = null, keepOpen = false } = {}) {
   const data = await fetchPresetGraph(id);
   if (!data?.graph) return;
   if (!currentGraph) return loadPresetById(id);
+  const curLex = currentGraph.lexicon || getWorldLexiconId(currentWorld);
+  const incLex = data.graph.lexicon || data.lexicon || curLex;
+  if (!areLexiconsMergeCompatible(curLex, incLex)) {
+    notify(`Cannot insert "${data.title}" (${incLex}) into ${curLex} graph — switch lexicon or Open as a new Graph.`);
+    return;
+  }
   const ok = editor.insertPresetIntoGraph(data.graph, {
     title: data.title,
     atPos: atPos ?? modalInsertPos,
@@ -833,6 +875,13 @@ async function replaceScopeWithPresetById(id) {
       await switchLiveWorld(neededWorld, { autoLoadPreset: false, silent: true });
     }
     syncActiveLexicon(targetLex);
+  } else {
+    const curLex = currentGraph.lexicon || getWorldLexiconId(currentWorld);
+    const incLex = data.graph.lexicon || data.lexicon || curLex;
+    if (!areLexiconsMergeCompatible(curLex, incLex)) {
+      notify(`Cannot load "${data.title}" (${incLex}) into ${curLex} subgraph scope — switch graph lexicon first.`);
+      return;
+    }
   }
   const ok = editor.replaceActiveScopeWithPreset(data.graph, {
     title: data.title,
@@ -845,11 +894,13 @@ async function replaceScopeWithPresetById(id) {
 }
 
 function stepPreset(delta) {
-  const list = getPresets();
-  if (!list.length) return;
+  const all = getPresets();
+  if (!all.length) return;
+  const compatible = all.filter((e) => isPresetCompatibleWithWorld(e, currentWorld));
+  const list = compatible.length > 0 ? compatible : all;
   const i = list.findIndex((e) => e.id === currentPresetId);
   const next = list[((i < 0 ? 0 : i) + delta + list.length) % list.length];
-  if (next) loadPresetById(next.id);
+  if (next) loadPresetById(next.id, { skipWorldAutoSwitch: true });
 }
 
 async function compileCardsToBlueprint(cardsStr, { append = false } = {}) {
@@ -859,15 +910,26 @@ async function compileCardsToBlueprint(cardsStr, { append = false } = {}) {
   if (!res.ok) return notify('Could not compile wand cards');
   const data = await res.json();
   if (!data?.graph) return notify('Wand compiler returned empty graph');
+  const dropped = Array.isArray(data.dropped) ? data.dropped.filter(Boolean) : [];
+  const targetLex = data.graph.lexicon || data.lexicon || 'ogmr.alchemy.v1';
+
   if (append && currentGraph) {
+    const curLex = currentGraph.lexicon || getWorldLexiconId(currentWorld);
+    if (!areLexiconsMergeCompatible(curLex, targetLex)) {
+      notify(`Cannot append Noita wand (${targetLex}) into ${curLex} graph — open it as a new Graph or switch to alchemy.`);
+      return;
+    }
     editor.insertPresetIntoGraph(data.graph, { title: `wand: ${cleaned}`, atPos: modalInsertPos });
     modalInsertPos = null;
     syncModalActionUI();
     closePresetModal();
     await runInspect();
+    if (dropped.length > 0) {
+      notify(`Appended wand — warning: ignored unrecognized card(s): ${dropped.join(', ')}`);
+    }
     return;
   }
-  const targetLex = data.graph.lexicon || data.lexicon || 'ogmr.alchemy.v1';
+
   const neededWorld = preferredWorldForLexicon(targetLex, 'spatial');
   if (neededWorld && neededWorld !== currentWorld) {
     await switchLiveWorld(neededWorld, { autoLoadPreset: false, silent: true });
@@ -881,7 +943,11 @@ async function compileCardsToBlueprint(cardsStr, { append = false } = {}) {
   syncModalActionUI();
   closePresetModal();
   await runInspect();
-  notify('Compiled Noita wand cards into OGMR v1.0.0 Graph!');
+  if (dropped.length > 0) {
+    notify(`Compiled wand — warning: ignored unrecognized card(s): ${dropped.join(', ')}`);
+  } else {
+    notify('Compiled Noita wand cards into OGMR Graph!');
+  }
 }
 
 // ---- World UI, Conservation Ledger & Diagnostics ----
@@ -902,32 +968,57 @@ function buildWorldTabs() {
   }
 }
 
+function setHtmlIfChanged(id, cacheKey, html) {
+  if (hudHtmlCache[cacheKey] === html) return;
+  hudHtmlCache[cacheKey] = html;
+  const el = $(id);
+  if (el) el.innerHTML = html;
+}
+
 function syncWorldUI() {
   if (!latestFrame) return;
   const is0d = latestFrame.domain === 'graph-0d';
   const is3d = latestFrame.domain === 'spatial-3d' || (latestFrame.panels ?? []).some((p) => p.is3d);
   $('world-stage')?.classList.toggle('is-3d', is3d);
-  $('hud-hint').textContent = is0d
+
+  const hintText = is0d
     ? 'Click node to cast · Right-Click set origin · Hover inspect · Space cast'
     : is3d
       ? 'WASD/QE move · Left-Click 3D aim+cast · Right-Drag orbit · Mid/Shift+Right pan · Wheel zoom · R reset'
       : 'WASD move · Mouse aim · Left-Click cast · Shift+Click spawn · Space cast';
+  if (hintText !== lastWorldUiHint) {
+    lastWorldUiHint = hintText;
+    $('hud-hint').textContent = hintText;
+  }
 
-  $('world-key').innerHTML = (latestFrame.key ?? [])
-    .map(([col, lbl]) => `<span><i style="background:${esc(col)}"></i>${esc(lbl)}</span>`)
-    .join('');
+  const keyEntries = latestFrame.key ?? [];
+  const keySig = `${latestFrame.world}|${JSON.stringify(keyEntries)}`;
+  if (keySig !== lastWorldUiKeySig) {
+    lastWorldUiKeySig = keySig;
+    $('world-key').innerHTML = keyEntries
+      .map(([col, lbl]) => `<span><i style="background:${esc(col)}"></i>${esc(lbl)}</span>`)
+      .join('');
+  }
 
   const actions = latestFrame.actions ?? [];
-  $('world-actions').innerHTML = '<span class="label">Actions:</span>'
-    + actions.map((a) => `<button class="btn-sm" data-wact="${esc(a.id)}" title="${esc(a.description ?? '')}">${esc(a.label)}</button>`).join('')
-    + '<button class="btn-sm btn-danger" id="btn-cancel-all" style="margin-left:auto" title="Cancel all active executions &amp; revoke fields">Cancel Active</button>';
+  const actionsSig = `${latestFrame.world}|${JSON.stringify(actions)}`;
+  if (actionsSig !== lastWorldUiActionsSig) {
+    lastWorldUiActionsSig = actionsSig;
+    $('world-actions').innerHTML = '<span class="label">Actions:</span>'
+      + actions.map((a) => `<button class="btn-sm" data-wact="${esc(a.id)}" title="${esc(a.description ?? '')}">${esc(a.label)}</button>`).join('')
+      + '<button class="btn-sm btn-danger" id="btn-cancel-all" style="margin-left:auto" title="Cancel all active executions &amp; revoke fields">Cancel Active</button>';
 
-  for (const b of $('world-actions').querySelectorAll('[data-wact]')) {
-    b.onclick = () => sendControl({ action: 'world-action', id: b.dataset.wact });
+    for (const b of $('world-actions').querySelectorAll('[data-wact]')) {
+      b.onclick = () => sendControl({ action: 'world-action', id: b.dataset.wact });
+    }
+    $('world-actions').querySelector('#btn-cancel-all').onclick = () => sendControl({ action: 'cancel-all' });
   }
-  $('world-actions').querySelector('#btn-cancel-all').onclick = () => sendControl({ action: 'cancel-all' });
 
-  $('btn-pause').textContent = latestFrame.paused ? '▶ Play' : '⏸ Pause';
+  const pauseLabel = latestFrame.paused ? '▶ Play' : '⏸ Pause';
+  const pauseBtn = $('btn-pause');
+  if (pauseBtn && pauseBtn.textContent !== pauseLabel) {
+    pauseBtn.textContent = pauseLabel;
+  }
 }
 
 function updateLiveHud() {
@@ -981,7 +1072,7 @@ function updateLiveHud() {
     .map(([m, v]) => `<span class="cl-item"><i style="display:inline-block;width:7px;height:7px;border-radius:50%;background:${conceptColor(m)}"></i>${esc(m)} <b>${v.toFixed(1)}</b></span>`)
     .join('');
 
-  $('conservation-ledger').innerHTML = `
+  const ledgerHtml = `
     <span class="cl-item">Inflow <b>${inflowTotal.toFixed(1)}</b></span>
     <span class="cl-item">Absorbed <b>${absorbedTotal.toFixed(1)}</b></span>
     <span class="cl-item">Unhandled <b>${unhandledTotal.toFixed(1)}</b></span>
@@ -991,6 +1082,7 @@ function updateLiveHud() {
     <span class="cl-item ${diagCls}">Diagnostics <b>${diagnostics}</b></span>
     ${measureChips}
   `;
+  setHtmlIfChanged('conservation-ledger', 'ledger', ledgerHtml);
 
   // Stacked per-measure flux bar
   const segs = [];
@@ -1011,16 +1103,18 @@ function updateLiveHud() {
   if (dissTotal > 0.05) segs.push({ label: 'dissipated (conversion loss)', val: dissTotal, col: '#475569' });
 
   const sum = segs.reduce((a, s) => a + s.val, 0);
-  $('flux-bar').innerHTML = sum > 0
+  const fluxBarHtml = sum > 0
     ? segs.map((s) => `<div style="width:${(100 * s.val) / sum}%;background:${s.col}" title="${esc(s.label)}: ${s.val.toFixed(1)}"></div>`).join('')
     : '';
-  $('flux-legend').innerHTML = sum > 0
+  const fluxLegendHtml = sum > 0
     ? segs.map((s) => `<span><i style="background:${s.col}"></i>${esc(s.label)} <b>${s.val.toFixed(1)}</b></span>`).join('')
     : '<span style="color:var(--muted)">Cast a Graph (Click canvas or press Space) to observe live open-system conservation.</span>';
+  setHtmlIfChanged('flux-bar', 'fluxBar', fluxBarHtml);
+  setHtmlIfChanged('flux-legend', 'fluxLegend', fluxLegendHtml);
 
   // World Metrics Grid with baseline deltas
   const base = f.baselineMetrics ?? {};
-  $('metrics-grid').innerHTML = Object.entries(f.metrics ?? {}).map(([k, v]) => {
+  const metricsHtml = Object.entries(f.metrics ?? {}).map(([k, v]) => {
     const b = base[k] ?? v;
     const d = v - b;
     const dStr = Math.abs(d) > 0.05
@@ -1028,11 +1122,13 @@ function updateLiveHud() {
       : '';
     return `<div class="metric-box"><div class="mk">${esc(k)}</div><div class="mv">${Number.isInteger(v) ? v : v.toFixed(1)}${dStr}</div></div>`;
   }).join('');
+  setHtmlIfChanged('metrics-grid', 'metrics', metricsHtml);
 
   // Live Events Log
-  $('event-list').innerHTML = [...(f.events ?? [])].reverse().map((e) =>
+  const eventsHtml = [...(f.events ?? [])].reverse().map((e) =>
     `<div class="event-line"><span class="et">${(e.t ?? 0).toFixed(2)}s</span><span class="ek">${esc(e.type)}</span><span>${e.instance !== undefined ? `I${esc(e.instance)}${e.node !== undefined ? `:#${esc(e.node)}` : ''} ` : ''}${esc(e.detail)}</span></div>`,
   ).join('') || '<div style="color:var(--muted)">No events yet. Cast a Graph!</div>';
+  setHtmlIfChanged('event-list', 'events', eventsHtml);
 }
 
 function updateCompatibilityBanner(info) {
@@ -1190,6 +1286,7 @@ function renderWorldCanvas(now) {
       castActorId: latestFrame.caster?.actorId,
       hoverActorId,
       nodeOffsets: p.isGraph && graphNodeOffsets.size > 0 ? graphNodeOffsets : null,
+      modifiers: latestFrame.view?.modifiers ?? null,
       cam: cam3d,
       now,
     });
@@ -1357,12 +1454,18 @@ canvas.addEventListener('mousemove', (ev) => {
     hoverActorId = hit.node?.id ?? null;
     if (hit.node) {
       tooltipEl.style.display = 'block';
-      tooltipEl.style.left = `${Math.max(8, Math.min(canvas.clientWidth - 170, hit.cx + 14))}px`;
+      tooltipEl.style.left = `${Math.max(8, Math.min(canvas.clientWidth - 180, hit.cx + 14))}px`;
       tooltipEl.style.top = `${Math.max(8, hit.cy - 20)}px`;
+      const statRows = (hit.node.stats?.length ? hit.node.stats : (hit.node.bars ?? [])).slice(0, 9);
       tooltipEl.innerHTML = `
         <div style="font-weight:700;color:${esc(hit.node.color)}">${esc(hit.node.name)}</div>
         <div style="font-size:10px;color:var(--muted);margin-bottom:4px">${esc(hit.node.role)} · ${esc(hit.node.group)}</div>
-        ${(hit.node.bars ?? []).map((b) => `<div style="display:flex;justify-content:space-between;gap:8px"><span>${esc(b.label)}</span><b style="color:${esc(b.color)}">${b.value.toFixed(1)}</b></div>`).join('')}
+        ${statRows.map((b) => {
+          const d = typeof b.delta === 'number' && Math.abs(b.delta) >= 0.2
+            ? ` <span style="font-size:9px;opacity:.85;color:${b.delta > 0 ? '#6ee7b7' : '#fda4af'}">${b.delta > 0 ? '+' : ''}${b.delta.toFixed(1)}</span>`
+            : '';
+          return `<div style="display:flex;justify-content:space-between;gap:8px"><span>${esc(b.label)}</span><b style="color:${esc(b.color)}">${b.value.toFixed(1)}${d}</b></div>`;
+        }).join('')}
         ${(hit.node.halos ?? []).map((h) => `<div style="font-size:10px;color:${esc(h.color)};margin-top:2px">● ${esc(h.label)}</div>`).join('')}
       `;
     } else {
@@ -1371,6 +1474,7 @@ canvas.addEventListener('mousemove', (ev) => {
   } else if (hit.is3d) {
     hoverActorId = null;
     mouseWorld = null;
+    activeAimPreset = null;
     mouse3d = { panelIdx: hit.panelIdx, ...hit.pick };
     updateSpatialTooltip(hit, hit.pick && hit.pick.hitKind !== 'plane' ? hit.pick : null);
     const now = performance.now();
@@ -1381,6 +1485,7 @@ canvas.addEventListener('mousemove', (ev) => {
   } else {
     hoverActorId = null;
     mouse3d = null;
+    activeAimPreset = null;
     mouseWorld = { panelIdx: hit.panelIdx, u: hit.u, v: hit.v };
     updateSpatialTooltip(hit, hit.hoverEntity);
     const now = performance.now();
@@ -1437,9 +1542,20 @@ canvas.addEventListener('mousedown', (ev) => {
     }
     if (ev.button !== 0) return;
     if (ev.shiftKey) {
-      sendControl({ action: 'spawn', pos: hit.pos3d, u: hit.u, v: hit.v, panel: hit.panelIdx });
+      let spawnPos = hit.pos3d;
+      if (hit.pick && hit.pick.hitKind !== 'plane' && Array.isArray(hit.pick.normal)) {
+        const spawnRadius = currentWorld === 'voxel3d' ? 0.55 : currentWorld === 'rapier3d' ? 0.34 : 0.38;
+        const n = hit.pick.normal;
+        spawnPos = [
+          hit.pos3d[0] + n[0] * spawnRadius,
+          hit.pos3d[1] + n[1] * spawnRadius,
+          hit.pos3d[2] + n[2] * spawnRadius,
+        ];
+      }
+      sendControl({ action: 'spawn', pos: spawnPos, u: hit.u, v: hit.v, panel: hit.panelIdx });
       return;
     }
+    activeAimPreset = null;
     liveCast({ aimPos: hit.pos3d, panelIdx: hit.panelIdx });
     return;
   }
@@ -1482,6 +1598,7 @@ canvas.addEventListener('mousedown', (ev) => {
     sendControl({ action: 'spawn', u: hit.u, v: hit.v, panel: hit.panelIdx });
     return;
   }
+  activeAimPreset = null;
   liveCast({ aimPos: [hit.u, hit.v], panelIdx: hit.panelIdx });
 });
 
@@ -1742,7 +1859,7 @@ function renderPresetPreview(e) {
   const box = $('preset-preview');
   if (!box) return;
   if (!e) {
-    box.innerHTML = '<div class="pp-desc">Hover any preset to inspect its lexicon, Noita mapping, OGMR v1.0.0 graph shape, and mechanics.</div>';
+    box.innerHTML = '<div class="pp-desc">Hover any preset to inspect its lexicon, Noita mapping, OGMR graph shape, and mechanics.</div>';
     return;
   }
   const st = e.stats
@@ -1842,6 +1959,7 @@ function renderPresetList() {
 function bindStudioControls() {
   // Top bar
   $('budget-slider').oninput = () => {
+    userCustomizedBudget = true;
     budget = Number($('budget-slider').value);
     $('budget-val').textContent = String(budget);
   };
@@ -1850,6 +1968,8 @@ function bindStudioControls() {
   $('speed-select').onchange = () => sendControl({ action: 'speed', value: Number($('speed-select').value) });
   $('btn-reset').onclick = () => {
     resetMoveInput(true);
+    activeActorId = null;
+    activeAimPreset = null;
     graphNodeOffsets.clear();
     sendControl({ action: 'reset' });
   };

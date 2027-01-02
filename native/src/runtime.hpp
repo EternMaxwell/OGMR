@@ -1,10 +1,13 @@
 #pragma once
 
+#include "adapter.hpp"
 #include "graph.hpp"
 
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <limits>
 #include <new>
@@ -13,79 +16,6 @@
 #include <utility>
 
 struct OgmrExecutionImpl;
-
-struct OgmrAdapterImpl : public ogmr::detail::RefCounted<OgmrAdapterImpl> {
-    ogmr::detail::IntrusivePtr<OgmrContextImpl> context;
-    OgmrInChannelOpenFn    inChannelOpen    = nullptr;
-    OgmrInChannelStepFn    inChannelStep    = nullptr;
-    OgmrInChannelCloseFn   inChannelClose   = nullptr;
-    OgmrOutChannelOpenFn   outChannelOpen   = nullptr;
-    OgmrOutChannelPulseFn  outChannelPulse  = nullptr;
-    OgmrOutChannelStreamFn outChannelStream = nullptr;
-    OgmrOutChannelCloseFn  outChannelClose  = nullptr;
-    OgmrMergeLociFn        mergeLoci        = nullptr;
-    OgmrDiagnosticFn       onDiagnostic     = nullptr;
-    OgmrCancelResidualFn   cancelResidual   = nullptr;
-
-    OgmrAdapterImpl(ogmr::detail::AllocState a,
-                    ogmr::detail::IntrusivePtr<OgmrContextImpl> ctx,
-                    OgmrInChannelOpenFn inChannelOpenFn,
-                    OgmrInChannelStepFn inChannelStepFn,
-                    OgmrInChannelCloseFn inChannelCloseFn,
-                    OgmrOutChannelOpenFn outChannelOpenFn,
-                    OgmrOutChannelPulseFn outChannelPulseFn,
-                    OgmrOutChannelStreamFn outChannelStreamFn,
-                    OgmrOutChannelCloseFn outChannelCloseFn,
-                    OgmrMergeLociFn mergeFn,
-                    OgmrDiagnosticFn diagFn,
-                    OgmrCancelResidualFn cancelResidualFn) noexcept
-        : RefCounted(a),
-          context(std::move(ctx)),
-          inChannelOpen(inChannelOpenFn),
-          inChannelStep(inChannelStepFn),
-          inChannelClose(inChannelCloseFn),
-          outChannelOpen(outChannelOpenFn),
-          outChannelPulse(outChannelPulseFn),
-          outChannelStream(outChannelStreamFn),
-          outChannelClose(outChannelCloseFn),
-          mergeLoci(mergeFn),
-          onDiagnostic(diagFn),
-          cancelResidual(cancelResidualFn) {}
-};
-
-struct OgmrAdapterBuilderImpl : public ogmr::detail::RefCounted<OgmrAdapterBuilderImpl> {
-    uint32_t activeOpDepth = 0;
-    ogmr::detail::IntrusivePtr<OgmrContextImpl> context;
-    OgmrInChannelOpenFn    inChannelOpen    = nullptr;
-    OgmrInChannelStepFn    inChannelStep    = nullptr;
-    OgmrInChannelCloseFn   inChannelClose   = nullptr;
-    OgmrOutChannelOpenFn   outChannelOpen   = nullptr;
-    OgmrOutChannelPulseFn  outChannelPulse  = nullptr;
-    OgmrOutChannelStreamFn outChannelStream = nullptr;
-    OgmrOutChannelCloseFn  outChannelClose  = nullptr;
-    OgmrMergeLociFn        mergeLoci        = nullptr;
-    OgmrDiagnosticFn       onDiagnostic     = nullptr;
-    OgmrCancelResidualFn   cancelResidual   = nullptr;
-
-    OgmrAdapterBuilderImpl(ogmr::detail::AllocState a,
-                           ogmr::detail::IntrusivePtr<OgmrContextImpl> ctx) noexcept
-        : RefCounted(a), context(std::move(ctx)) {}
-
-    void clear() noexcept {
-        inChannelOpen    = nullptr;
-        inChannelStep    = nullptr;
-        inChannelClose   = nullptr;
-        outChannelOpen   = nullptr;
-        outChannelPulse  = nullptr;
-        outChannelStream = nullptr;
-        outChannelClose  = nullptr;
-        mergeLoci        = nullptr;
-        onDiagnostic     = nullptr;
-        cancelResidual   = nullptr;
-    }
-
-    OgmrStatus build(ogmr::detail::IntrusivePtr<OgmrAdapterImpl>& outAdapter) const;
-};
 
 struct MatchReportItem {
     ogmr::detail::AlignedLocusBuf hitLocus;
@@ -1272,6 +1202,7 @@ struct IntBufState {
 };
 
 struct InChState {
+    const OgmrInHandler* handler = nullptr; // Pinned in the retained immutable adapter.
     OgmrChannelId channelId = OGMR_CHANNEL_ID_NONE;
     uint32_t streamKeyIdx = 0;
     uint32_t targetNode = 0;
@@ -1291,6 +1222,7 @@ struct InChState {
 };
 
 struct OutChState {
+    const OgmrOutHandler* handler = nullptr;
     OgmrChannelId channelId = OGMR_CHANNEL_ID_NONE;
     uint32_t nodeIdx = 0;
     uint32_t measureIdx = 0;
@@ -1658,45 +1590,49 @@ private:
     };
 
     // Guarded callback dispatchers
+    uint32_t classify(OgmrBytesView locus);
+    const OgmrOutHandler* resolveNone(uint32_t measureIdx, const ogmr::detail::AlignedLocusBuf& locus);
+    ogmr::detail::AlignedLocusBuf dispatchMerge(uint32_t count, const OgmrLocusMergeEntry* entries,
+                                               const ogmr::detail::AlignedLocusBuf& defaultMax);
     void emitDiagnostic(OgmrDiagnosticCode code, OgmrChannelId channelId, double reported, double clamped);
-    OpenReplyLocal dispatchOpenIn(OgmrChannelId channelId, uint32_t entryIndex, uint32_t entryCount,
+    OpenReplyLocal dispatchOpenIn(const OgmrInHandler& handler, OgmrChannelId channelId, uint32_t entryIndex, uint32_t entryCount,
                                   uint32_t measureIdx, double topoB,
                                   const ogmr::detail::AlignedLocusBuf& inLocus,
                                   uint32_t originNodeIdx = UINT32_MAX);
-    InStepReplyLocal dispatchStepIn(OgmrChannelId channelId, uint32_t measureIdx,
+    InStepReplyLocal dispatchStepIn(const OgmrInHandler& handler, OgmrChannelId channelId, uint32_t measureIdx,
                                     double dTau, double budget,
                                     const ogmr::detail::AlignedLocusBuf& inLocus,
                                     const ogmr::detail::AlignedLocusBuf& outLocus);
-    void dispatchCloseIn(OgmrChannelId channelId, uint32_t measureIdx, OgmrCloseReason reason,
+    void dispatchCloseIn(const OgmrInHandler& handler, OgmrChannelId channelId, uint32_t measureIdx, OgmrCloseReason reason,
                          const ogmr::detail::AlignedLocusBuf& inLocus,
                          const ogmr::detail::AlignedLocusBuf& outLocus);
-    OpenReplyLocal dispatchOpenOut(OgmrChannelId channelId, OgmrFlowKind flowKind,
+    OpenReplyLocal dispatchOpenOut(const OgmrOutHandler& handler, OgmrChannelId channelId, OgmrFlowKind flowKind,
                                    uint32_t measureIdx, OgmrConceptId conceptId,
                                    const ogmr::detail::CoreVec<double>* params,
                                    double topoB, const ogmr::detail::AlignedLocusBuf& inLocus,
                                    uint32_t originNodeIdx = UINT32_MAX);
-    OutStepReplyLocal dispatchStepPulse(OgmrChannelId channelId, uint32_t measureIdx,
+    OutStepReplyLocal dispatchStepPulse(const OgmrOutHandler& handler, OgmrChannelId channelId, uint32_t measureIdx,
                                         OgmrConceptId conceptId,
                                         const ogmr::detail::CoreVec<double>* params,
                                         double budget,
                                         const ogmr::detail::AlignedLocusBuf& inLocus,
                                         const ogmr::detail::AlignedLocusBuf& outLocus,
                                         StepMatchPrealloc* matchPre = nullptr);
-    OutStepReplyLocal dispatchStepStream(OgmrChannelId channelId, uint32_t measureIdx,
+    OutStepReplyLocal dispatchStepStream(const OgmrOutHandler& handler, OgmrChannelId channelId, uint32_t measureIdx,
                                          OgmrConceptId conceptId,
                                          const ogmr::detail::CoreVec<double>* params,
                                          double dTau, double budget,
                                          const ogmr::detail::AlignedLocusBuf& inLocus,
                                          const ogmr::detail::AlignedLocusBuf& outLocus,
                                          StepMatchPrealloc* matchPre = nullptr);
-    void dispatchStepPulseNone(OgmrChannelId channelId, uint32_t measureIdx,
+    void dispatchStepPulseNone(const OgmrOutHandler& handler, OgmrChannelId channelId, uint32_t measureIdx,
                                double budget, const ogmr::detail::AlignedLocusBuf& locus,
                                uint32_t originNodeIdx = UINT32_MAX);
-    void dispatchStepStreamNone(OgmrChannelId channelId, uint32_t measureIdx,
+    void dispatchStepStreamNone(const OgmrOutHandler& handler, OgmrChannelId channelId, uint32_t measureIdx,
                                 double dTau, double budget,
                                 const ogmr::detail::AlignedLocusBuf& locus,
                                 uint32_t originNodeIdx = UINT32_MAX);
-    void dispatchCloseOut(OgmrChannelId channelId, uint32_t measureIdx,
+    void dispatchCloseOut(const OgmrOutHandler& handler, OgmrChannelId channelId, uint32_t measureIdx,
                           OgmrConceptId conceptId, OgmrCloseReason reason,
                           const ogmr::detail::CoreVec<double>* params,
                           const ogmr::detail::AlignedLocusBuf& inLocus,

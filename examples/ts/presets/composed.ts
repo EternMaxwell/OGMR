@@ -279,7 +279,7 @@ function buildSealedMinefieldNetwork(): V1GraphDoc {
   const mineBlast = makeSubgraph(
     [
       makeEntryNode("in", "mana"),
-      makeConceptNode("blast", "area_polygon", { sides: 0, radius: 3.6 }, "mana"),
+      makeConceptNode("blast", "area_polygon", { sides: 0, radius: 3.2 }, "mana"),
       makeConceptNode("dmg", "manifest", { rate: 0 }, "damage"),
       makeConceptNode("kin", "manifest", { rate: 0 }, "kinetic"),
     ],
@@ -325,16 +325,16 @@ function buildSealedMinefieldNetwork(): V1GraphDoc {
     { mine_cell: mineCell },
     [
       makeEntryNode("in", "mana"),
-      makeConceptNode("deploy", "scatter", { count: 4, spreadAngle: 2.0, forwardDist: 4.5 }, "mana"),
+      makeConceptNode("deploy", "scatter", { count: 4, spreadAngle: 1.3, forwardDist: 7.5 }, "mana"),
       makeConceptNode("deploy_glow", "manifest", { rate: 0 }, "radiance"),
-      makeConceptNode("finale_wave", "wave", { expandSpeed: 14, maxRadius: 8.0 }, "kinetic"),
+      makeConceptNode("finale_wave", "wave", { expandSpeed: 14, maxRadius: 5.2 }, "kinetic"),
       makeConceptNode("finale_hit", "manifest", { rate: 0 }, "kinetic"),
       makeConceptNode("finale_end", "manifest", { rate: 0 }, "damage"),
     ],
     [{ graph: "mine_cell", name: "cell" }],
     channels,
     "composed:sealed-minefield-network",
-    "scatter(4) deploying 4 sealed sense_hostile(timeout=6) mines through 1 shared nested mine_cell instance",
+    "Downrange scatter(4, forwardDist=7.5) deploying 4 sealed sense_hostile(timeout=6) mines through 1 shared nested mine_cell instance safely clear of the caster",
   );
 }
 
@@ -387,19 +387,21 @@ function buildShatterRecoilAegis(): V1GraphDoc {
   );
 }
 
-/** 7. water -> area_polygon -> manifest paired with sense_substance(water) & chain(electric) wet-crit storm. */
+/** 7. Downrange raycast(9) wet-crit sensor paired with delayed water douse & chain(electric) storm. */
 function buildWetCritLightningStorm(): V1GraphDoc {
-  const [wDouse, wSense, wArc, wPrime] = dyadicWeights([0.28, 0.24, 0.28, 0.2], 1);
+  const [wSense, wDouse, wArc] = dyadicWeights([0.42, 0.25, 0.33], 1);
   const [wBoltE, wBoltD] = dyadicBudgetPair(0.65, 1);
 
   const rainDouse = makeSubgraph(
     [
       makeEntryNode("in", "water"),
-      makeConceptNode("zone", "area_polygon", { sides: 0, radius: 4.5 }, "water"),
+      makeConceptNode("delay", "hold", { duration: 0.12 }, "water"),
+      makeConceptNode("zone", "area_polygon", { sides: 0, radius: 3.4 }, "water"),
       makeConceptNode("pour", "manifest", { rate: 0 }, "water"),
     ],
     [
-      makeChannel("in", "zone", { weight: 1 }),
+      makeChannel("in", "delay", { weight: 1 }),
+      makeChannel("delay", "zone", { exit: "rest", weight: 1 }),
       makeChannel("zone", "pour", { exit: "flow", weight: 1 }),
     ],
     { id: "rain_douse" },
@@ -408,14 +410,12 @@ function buildWetCritLightningStorm(): V1GraphDoc {
   const wetMonitor = makeSubgraph(
     [
       makeEntryNode("in", "water"),
-      makeConceptNode("settle", "hold", { duration: 0.15 }, "water"),
-      makeConceptNode("zone", "area_polygon", { sides: 0, radius: 4.5 }, "water"),
-      makeConceptNode("wet", "sense_substance", { threshold: 0.5, timeout: 5 }, "water"),
+      makeConceptNode("zone", "area_polygon", { sides: 0, radius: 3.4 }, "water"),
+      makeConceptNode("wet", "sense_substance", { threshold: 0.5, timeout: 0 }, "water"),
       makeConceptNode("dry_frost", "manifest", { rate: 0 }, "frost"),
     ],
     [
-      makeChannel("in", "settle", { weight: 1 }),
-      makeChannel("settle", "zone", { exit: "rest", weight: 1 }),
+      makeChannel("in", "zone", { weight: 1 }),
       makeChannel("zone", "wet", { exit: "flow", weight: 1 }),
       makeChannel("wet", "dry_frost", { exit: "rest", weight: 1 }),
     ],
@@ -450,7 +450,9 @@ function buildWetCritLightningStorm(): V1GraphDoc {
     },
     [
       makeEntryNode("in", "mana"),
-      makeLifNode("crit_lif", "damage", 24, 0),
+      makeConceptNode("aim", "raycast", { maxRange: 9.0 }, "mana"),
+      makeEntryNode("focus", "mana"),
+      makeLifNode("crit_lif", "damage", 10, 6.0),
       makeConceptNode("crit_chain", "chain", { maxHops: 6, jumpRange: 8.0 }, "damage"),
       makeConceptNode("crit_hit", "manifest", { rate: 0 }, "damage"),
       makeConceptNode("crit_end", "manifest", { rate: 0 }, "damage"),
@@ -461,17 +463,19 @@ function buildWetCritLightningStorm(): V1GraphDoc {
       { graph: "lightning_arc", name: "storm" },
     ],
     [
-      makeChannel("in", instEnd("douse", "in"), { weight: wDouse! }),
-      makeChannel("in", instEnd("monitor", "in"), { weight: wSense! }),
-      makeChannel("in", instEnd("storm", "in"), { weight: wArc! }),
-      makeChannel("in", "crit_lif", { weight: wPrime! }),
+      makeChannel("in", "aim", { weight: 1 }),
+      makeChannel("aim", "focus", { exit: "match", weight: 1 }),
+      makeChannel("aim", "focus", { exit: "rest", weight: 1 }),
+      makeChannel("focus", instEnd("monitor", "in"), { weight: wSense! }),
+      makeChannel("focus", instEnd("douse", "in"), { weight: wDouse! }),
+      makeChannel("focus", instEnd("storm", "in"), { weight: wArc! }),
       makeChannel(instEnd("monitor", "wet"), "crit_lif", { exit: "match", weight: 1 }),
       makeChannel("crit_lif", "crit_chain", { weight: 1 }),
       makeChannel("crit_chain", "crit_hit", { exit: "match", weight: 1 }),
       makeChannel("crit_chain", "crit_end", { exit: "rest", weight: 1 }),
     ],
     "composed:wet-crit-lightning-storm",
-    "Water douse + sense_substance(water) paired with chain(electric) tripping a wet-crit LIF surge",
+    "Downrange raycast(9) sense_substance(water) strictly gating the wet-crit LIF surge on already-wet targets, followed by water douse and a delayed chain(electric) storm",
   );
 }
 
@@ -554,7 +558,7 @@ function buildOrbitingFrostBattery(): V1GraphDoc {
       }),
     ],
     "composed:orbiting-frost-battery",
-    "Caster-bound orbit(3.5s) carrying a FLOW hexagonal frost aura and pulse_repeat icicle shard battery",
+    "Caster-bound orbit(3.2s) carrying a FLOW hexagonal frost aura and pulse_repeat icicle shard battery",
   );
 }
 
@@ -727,11 +731,11 @@ function buildAlchemicalOilCatalysis(): V1GraphDoc {
   );
 }
 
-/** 12. raycast -> teleport -> area_cone(damage) + bind_caster -> barrier/cloak escape. */
+/** 12. raycast -> teleport -> area_cone(electric/damage) + bind_caster -> barrier + hold cloak escape. */
 function buildRaycastBlinkBackstab(): V1GraphDoc {
-  const [wWarp, wStrike, wEscape] = dyadicWeights([0.3, 0.4, 0.3], 1);
+  const [wJolt, wStrike, wEscape] = dyadicWeights([0.25, 0.45, 0.3], 1);
   const [wDmg, wKin] = dyadicBudgetPair(0.65, 1);
-  const [wBarrier, wCloak] = dyadicBudgetPair(0.7, 1);
+  const [wBarrier, wCloak] = dyadicBudgetPair(0.55, 1);
 
   const assassinStrike = makeSubgraph(
     [
@@ -751,18 +755,18 @@ function buildRaycastBlinkBackstab(): V1GraphDoc {
   const escapeWard = makeSubgraph(
     [
       makeEntryNode("in", "mana"),
-      makeConceptNode("delay", "hold", { duration: 0.25 }, "mana"),
       makeConceptNode("self", "bind_caster", undefined, "mana"),
       makeConceptNode("hex", "area_polygon", { sides: 6, radius: 2.8 }, "mana"),
-      makeConceptNode("ward", "barrier", { strength: 75, upkeep: 10 }, "mana"),
-      makeConceptNode("stealth", "cloak", { opacity: 0.2, upkeep: 8 }, "mana"),
+      makeConceptNode("ward", "barrier", { strength: 85, upkeep: 5 }, "mana"),
+      makeConceptNode("delay", "hold", { duration: 0.2 }, "mana"),
+      makeConceptNode("stealth", "cloak", { opacity: 0.2, upkeep: 4 }, "mana"),
     ],
     [
-      makeChannel("in", "delay", { weight: 1 }),
-      makeChannel("delay", "self", { exit: "rest", weight: 1 }),
+      makeChannel("in", "self", { weight: 1 }),
       makeChannel("self", "hex", { exit: "flow", weight: 1 }),
       makeChannel("hex", "ward", { exit: "flow", weight: wBarrier }),
-      makeChannel("hex", "stealth", { exit: "flow", weight: wCloak }),
+      makeChannel("hex", "delay", { exit: "flow", weight: wCloak }),
+      makeChannel("delay", "stealth", { exit: "rest", weight: 1 }),
     ],
     { id: "escape_ward" },
   );
@@ -774,8 +778,9 @@ function buildRaycastBlinkBackstab(): V1GraphDoc {
       makeEntryNode("in", "mana"),
       makeConceptNode("sight", "raycast", { maxRange: 20 }, "mana"),
       makeConceptNode("warp", "teleport", { maxRange: 20 }, "mana"),
+      makeConceptNode("warp_arc", "area_cone", { angle: 1.0, range: 5.5 }, "electric"),
       makeConceptNode("warp_jolt", "manifest", { rate: 0 }, "electric"),
-      makeConceptNode("fallback_warp", "teleport", { maxRange: 14 }, "mana"),
+      makeConceptNode("fallback_warp", "teleport", { maxRange: 20 }, "mana"),
     ],
     [
       { graph: "assassin_strike", name: "strike" },
@@ -783,26 +788,29 @@ function buildRaycastBlinkBackstab(): V1GraphDoc {
     ],
     [
       makeChannel("in", "sight", { weight: 1 }),
-      makeChannel("sight", "warp", { exit: "match", weight: wWarp! }),
-      makeChannel("warp", "warp_jolt", { exit: "match", weight: 1 }),
-      makeChannel("sight", instEnd("strike", "in"), { exit: "match", weight: wStrike! }),
-      makeChannel("sight", instEnd("escape", "in"), { exit: "match", weight: wEscape! }),
+      makeChannel("sight", "warp", { exit: "match", weight: 1 }),
+      makeChannel("warp", instEnd("escape", "in"), { exit: "match", weight: wEscape! }),
+      makeChannel("warp", "warp_arc", { exit: "match", weight: wJolt! }),
+      makeChannel("warp_arc", "warp_jolt", { exit: "flow", weight: 1 }),
+      makeChannel("warp", instEnd("strike", "in"), { exit: "match", weight: wStrike! }),
+      makeChannel("warp", instEnd("strike", "in"), { exit: "rest", weight: 1 }),
       makeChannel("sight", "fallback_warp", { exit: "rest", weight: 1 }),
     ],
     "composed:raycast-blink-backstab",
-    "Raycast target lock triggering teleport, area_cone(damage) backstab, and delayed bind_caster barrier escape",
+    "Raycast target lock triggering teleport, forward electric and damage backstab cones, immediate caster barrier, and delayed cloak escape",
   );
 }
 
-/** 13. area_polygon + sense_hostile -> swap hostile into acid + anchor trap zone. */
+/** 13. area_polygon + sense_hostile -> swap hostile into acid + anchor trap zone with caster veil. */
 function buildSwapTrapAmbush(): V1GraphDoc {
-  const [wSwap, wPit] = dyadicBudgetPair(0.35, 1);
+  const [wJolt, wPit, wVeil] = dyadicWeights([0.25, 0.55, 0.2], 1);
   const [wMelt, wCoat, wPin] = dyadicWeights([0.4, 0.25, 0.35], 1);
+  const [wGuard, wHide] = dyadicBudgetPair(0.65, 1);
 
   const acidPit = makeSubgraph(
     [
       makeEntryNode("in", "mana"),
-      makeConceptNode("pit", "area_polygon", { sides: 6, radius: 3.6 }, "mana"),
+      makeConceptNode("pit", "area_polygon", { sides: 6, radius: 2.4 }, "mana"),
       makeConceptNode("melt", "manifest", { rate: 0 }, "acid"),
       makeConceptNode("coat", "imbue", { duration: 7.0 }, "acid"),
       makeConceptNode("pin", "anchor", { strength: 48, upkeep: 10 }, "mana"),
@@ -831,9 +839,26 @@ function buildSwapTrapAmbush(): V1GraphDoc {
     { id: "ambush_snare" },
   );
 
+  const swapVeil = makeSubgraph(
+    [
+      makeEntryNode("in", "mana"),
+      makeConceptNode("self", "bind_caster", undefined, "mana"),
+      makeConceptNode("hex", "area_polygon", { sides: 6, radius: 2.6 }, "mana"),
+      makeConceptNode("ward", "barrier", { strength: 85, upkeep: 5 }, "mana"),
+      makeConceptNode("hide", "cloak", { opacity: 0.18, upkeep: 4 }, "mana"),
+    ],
+    [
+      makeChannel("in", "self", { weight: 1 }),
+      makeChannel("self", "hex", { exit: "flow", weight: 1 }),
+      makeChannel("hex", "ward", { exit: "flow", weight: wGuard }),
+      makeChannel("hex", "hide", { exit: "flow", weight: wHide }),
+    ],
+    { id: "swap_veil" },
+  );
+
   return composedGraph(
     ALCHEMY_LEXICON_ID,
-    { acid_pit: acidPit, ambush_snare: ambushSnare },
+    { acid_pit: acidPit, ambush_snare: ambushSnare, swap_veil: swapVeil },
     [
       makeEntryNode("in", "mana"),
       makeConceptNode("exchange", "swap", { maxRange: 18 }, "mana"),
@@ -842,22 +867,22 @@ function buildSwapTrapAmbush(): V1GraphDoc {
     [
       { graph: "ambush_snare", name: "snare" },
       { graph: "acid_pit", name: "pit" },
+      { graph: "swap_veil", name: "veil" },
     ],
     [
       makeChannel("in", instEnd("snare", "in"), { weight: 1 }),
-      makeChannel(instEnd("snare", "watch"), "exchange", { exit: "match", weight: wSwap }),
-      makeChannel("exchange", "swap_jolt", { exit: "match", weight: 1 }),
-      makeChannel(instEnd("snare", "watch"), instEnd("pit", "in"), {
-        exit: "match",
-        weight: wPit,
-      }),
+      makeChannel(instEnd("snare", "watch"), "exchange", { exit: "match", weight: 1 }),
+      makeChannel("exchange", "swap_jolt", { exit: "match", weight: wJolt! }),
+      makeChannel("exchange", instEnd("pit", "in"), { exit: "match", weight: wPit! }),
+      makeChannel("exchange", instEnd("veil", "in"), { exit: "match", weight: wVeil! }),
+      makeChannel("exchange", instEnd("pit", "in"), { exit: "rest", weight: 1 }),
     ],
     "composed:swap-trap-ambush",
-    "Hostile sensor swapping intruder into a hexagonal corrosive acid and anchor immobilization pit",
+    "Hostile sensor swapping intruder into a hexagonal corrosive acid and anchor immobilization pit on swap MATCH while veiling the caster",
   );
 }
 
-/** 14. area_polygon(sides=6) -> barrier(cohesion) + bind_caster -> manifest(cohesion) + dispel. */
+/** 14. bind_caster -> area_polygon(sides=6) -> barrier(cohesion) + bind_caster -> manifest(cohesion) + dispel. */
 function buildHexagramSanctuary(): V1GraphDoc {
   const [wHex, wCleanse] = dyadicBudgetPair(0.55, 1);
   const [wHeal, wDispel] = dyadicBudgetPair(0.55, 1);
@@ -865,13 +890,15 @@ function buildHexagramSanctuary(): V1GraphDoc {
   const hexBarrier = makeSubgraph(
     [
       makeEntryNode("in", "mana"),
+      makeConceptNode("self", "bind_caster", undefined, "mana"),
       makeConceptNode("hex", "area_polygon", { sides: 6, radius: 4.2 }, "mana"),
       makeConceptNode("shield", "barrier", { strength: 110, upkeep: 10 }, "cohesion"),
       makeConceptNode("wall_mend", "manifest", { rate: 10 }, "cohesion"),
       makeConceptNode("wall_rest", "manifest", { rate: 0 }, "cohesion"),
     ],
     [
-      makeChannel("in", "hex", { weight: 1 }),
+      makeChannel("in", "self", { weight: 1 }),
+      makeChannel("self", "hex", { exit: "flow", weight: 1 }),
       makeChannel("hex", "shield", { exit: "flow", weight: 1 }),
       makeChannel("shield", "wall_mend", { exit: "flow", weight: 0.3 }),
       makeChannel("shield", "wall_rest", { exit: "rest", weight: 1 }),
@@ -1248,8 +1275,9 @@ function buildAlchemicalForgeAnvil(): V1GraphDoc {
   );
 }
 
-/** 20. scatter(3) gunpowder chain detonator wired to 1 shared keg_unit instance. */
+/** 20. Staggered 3-keg downrange gunpowder chain detonator (7.0m / 9.5m / 12.0m) wired to 1 shared keg_unit instance. */
 function buildGunpowderChainDetonator(): V1GraphDoc {
+  const third = dyadicShare(1, 3);
   const [wPile, wFuse] = dyadicBudgetPair(0.45, 1);
   const [wCat, wWave] = dyadicBudgetPair(0.45, 1);
   const [wKin, wHeat] = dyadicBudgetPair(0.55, 1);
@@ -1257,12 +1285,12 @@ function buildGunpowderChainDetonator(): V1GraphDoc {
   const kegUnit = makeSubgraph(
     [
       makeEntryNode("in", "gunpowder"),
-      makeConceptNode("pile", "area_polygon", { sides: 0, radius: 2.4 }, "gunpowder"),
+      makeConceptNode("pile", "area_polygon", { sides: 0, radius: 2.0 }, "gunpowder"),
       makeConceptNode("deposit", "manifest", { rate: 0 }, "gunpowder"),
       makeConceptNode("fuse", "hold", { duration: 0.45 }, "gunpowder"),
-      makeConceptNode("blast", "area_polygon", { sides: 0, radius: 4.0 }, "gunpowder"),
+      makeConceptNode("blast", "area_polygon", { sides: 0, radius: 3.4 }, "gunpowder"),
       makeConceptNode("cat", "catalyze", { boost: 4.5 }, "gunpowder"),
-      makeConceptNode("shock", "wave", { expandSpeed: 16, maxRadius: 7.5 }, "kinetic"),
+      makeConceptNode("shock", "wave", { expandSpeed: 16, maxRadius: 5.0 }, "kinetic"),
       makeConceptNode("hit_k", "manifest", { rate: 0 }, "kinetic"),
       makeConceptNode("hit_h", "manifest", { rate: 0 }, "heat"),
       makeConceptNode("rim", "manifest", { rate: 0 }, "kinetic"),
@@ -1287,19 +1315,35 @@ function buildGunpowderChainDetonator(): V1GraphDoc {
     [
       makeEntryNode("in", "gunpowder"),
       makeConceptNode(
-        "line",
+        "keg_near",
         "scatter",
-        { count: 3, spreadAngle: 0.45, forwardDist: 4.5 },
+        { count: 1, spreadAngle: 0, forwardDist: 7.0 },
+        "gunpowder",
+      ),
+      makeConceptNode(
+        "keg_mid",
+        "scatter",
+        { count: 1, spreadAngle: 0, forwardDist: 9.5 },
+        "gunpowder",
+      ),
+      makeConceptNode(
+        "keg_far",
+        "scatter",
+        { count: 1, spreadAngle: 0, forwardDist: 12.0 },
         "gunpowder",
       ),
     ],
     [{ graph: "keg_unit", name: "keg" }],
     [
-      makeChannel("in", "line", { weight: 1 }),
-      makeChannel("line", instEnd("keg", "in"), { exit: "match", weight: 1 }),
+      makeChannel("in", "keg_near", { weight: third }),
+      makeChannel("in", "keg_mid", { weight: third }),
+      makeChannel("in", "keg_far", { weight: third }),
+      makeChannel("keg_near", instEnd("keg", "in"), { exit: "match", weight: 1 }),
+      makeChannel("keg_mid", instEnd("keg", "in"), { exit: "match", weight: 1 }),
+      makeChannel("keg_far", instEnd("keg", "in"), { exit: "match", weight: 1 }),
     ],
     "composed:gunpowder-chain-detonator",
-    "scatter(3) deploying 3 gunpowder kegs through 1 shared keg_unit instance catalyzing overlapping kinetic-heat waves",
+    "Staggered downrange line (7.0m / 9.5m / 12.0m) deploying 3 gunpowder kegs through 1 shared keg_unit instance catalyzing overlapping kinetic-heat waves safely clear of the caster",
   );
 }
 
@@ -1606,9 +1650,9 @@ function buildGlacialSlimeBastion(): V1GraphDoc {
   const motionRepulsor = makeSubgraph(
     [
       makeEntryNode("in", "kinetic"),
-      makeConceptNode("offset", "scatter", { count: 1, spreadAngle: 0, forwardDist: 3.0 }, "kinetic"),
+      makeConceptNode("offset", "scatter", { count: 1, spreadAngle: 0, forwardDist: 4.0 }, "kinetic"),
       makeConceptNode("zone", "area_polygon", { sides: 0, radius: 4.5 }, "kinetic"),
-      makeConceptNode("trip", "sense_motion", { minSpeed: 1.8, timeout: 6 }, "kinetic"),
+      makeConceptNode("trip", "sense_motion", { minSpeed: 1.0, timeout: 6 }, "kinetic"),
       makeConceptNode("shove", "repel", { strength: 38, upkeep: 16 }, "kinetic"),
       makeConceptNode("pulse", "manifest", { rate: 0 }, "kinetic"),
     ],
@@ -1780,8 +1824,8 @@ function buildTriageWardSanctuary(): V1GraphDoc {
     [
       makeEntryNode("in", "mana"),
       makeConceptNode("scan", "area_polygon", { sides: 0, radius: 5.5 }, "mana"),
-      makeConceptNode("vit", "sense_vitality", { hpRatio: 0.65, timeout: 5 }, "mana"),
       makeConceptNode("ally", "sense_ally", { minCount: 1, timeout: 5 }, "mana"),
+      makeConceptNode("vit", "sense_vitality", { hpRatio: 0.65, timeout: 5 }, "mana"),
     ],
     [
       { graph: "emergency_triage", name: "triage" },
@@ -1789,14 +1833,14 @@ function buildTriageWardSanctuary(): V1GraphDoc {
     ],
     [
       makeChannel("in", "scan", { weight: 1 }),
-      makeChannel("scan", "vit", { exit: "flow", weight: 1 }),
-      makeChannel("vit", "ally", { exit: "match", weight: 1 }),
-      makeChannel("ally", instEnd("triage", "in"), { exit: "match", weight: 1 }),
-      makeChannel("ally", instEnd("blessing", "in"), { exit: "rest", weight: 1 }),
+      makeChannel("scan", "ally", { exit: "flow", weight: 1 }),
+      makeChannel("ally", "vit", { exit: "match", weight: 1 }),
+      makeChannel("vit", instEnd("triage", "in"), { exit: "match", weight: 1 }),
       makeChannel("vit", instEnd("blessing", "in"), { exit: "rest", weight: 1 }),
+      makeChannel("ally", instEnd("blessing", "in"), { exit: "rest", weight: 1 }),
     ],
     "composed:triage-ward-sanctuary",
-    "Dual-sensor triage matrix branching low-HP allies to heal+barrier+cloak and healthy allies to haste+dispel",
+    "Dual-sensor triage matrix (sense_ally -> sense_vitality) branching low-HP allies to heal+barrier+cloak and healthy allies to haste+dispel",
   );
 }
 
@@ -1943,11 +1987,11 @@ export const COMPOSED_PRESETS: readonly PresetEntry[] = [
     id: "composed:sealed-minefield-network",
     kind: "composed",
     title: "Sealed Minefield Network",
-    what: "scatter(4) deploying 4 sealed sense_hostile(timeout=6) mines through 1 shared nested mine_cell instance",
+    what: "Downrange scatter(4, forwardDist=7.5) deploying 4 sealed sense_hostile(timeout=6) mines through 1 shared nested mine_cell instance",
     domain: "spatial",
     group: "composed",
     lexicon: PHYSICAL_LEXICON_ID,
-    technique: "scatter(4) -> 1 shared nested mine_cell(sense_hostile timeout=6) + finale wave",
+    technique: "scatter(4, 7.5m) -> 1 shared nested mine_cell(sense_hostile timeout=6) + finale wave",
     featured: true,
     budget: 140,
     graph: buildSealedMinefieldNetwork,
@@ -1969,11 +2013,11 @@ export const COMPOSED_PRESETS: readonly PresetEntry[] = [
     id: "composed:wet-crit-lightning-storm",
     kind: "composed",
     title: "Wet Crit Lightning Storm",
-    what: "Water douse paired with sense_substance(water) and chain(electric) tripping a wet-crit LIF surge",
+    what: "Downrange raycast(9) sense_substance(water) strictly gating a wet-crit LIF surge paired with delayed water douse and chain(electric) storm",
     domain: "spatial",
     group: "composed",
     lexicon: PHYSICAL_LEXICON_ID,
-    technique: "water douse + sense_substance(water) + chain(electric) -> LIF wet-crit chain",
+    technique: "raycast(9) -> sense_substance(water) -> LIF wet-crit chain + delayed water douse + chain(electric)",
     featured: true,
     budget: 140,
     graph: buildWetCritLightningStorm,
@@ -2034,11 +2078,11 @@ export const COMPOSED_PRESETS: readonly PresetEntry[] = [
     id: "composed:raycast-blink-backstab",
     kind: "composed",
     title: "Raycast Blink Backstab",
-    what: "Hitscan raycast triggering teleport, area_cone(damage) backstab, and delayed bind_caster barrier + cloak escape",
+    what: "Hitscan raycast triggering teleport, forward electric and damage backstab cones, immediate caster barrier, and delayed cloak escape",
     domain: "spatial",
     group: "composed",
     lexicon: PHYSICAL_LEXICON_ID,
-    technique: "raycast --MATCH--> teleport + area_cone(damage) + hold -> bind_caster barrier/cloak",
+    technique: "raycast --MATCH--> teleport --MATCH--> area_cone(electric/damage) + bind_caster(barrier + hold -> cloak)",
     featured: true,
     budget: 140,
     graph: buildRaycastBlinkBackstab,
@@ -2047,11 +2091,11 @@ export const COMPOSED_PRESETS: readonly PresetEntry[] = [
     id: "composed:swap-trap-ambush",
     kind: "composed",
     title: "Swap Trap Ambush",
-    what: "Sealed sense_hostile ward swapping an approaching target into a hexagonal acid + anchor immobilization pit",
+    what: "Sealed sense_hostile ward swapping an approaching target into a hexagonal acid + anchor pit on swap MATCH while veiling the caster",
     domain: "spatial",
     group: "composed",
     lexicon: ALCHEMY_LEXICON_ID,
-    technique: "area_polygon -> sense_hostile --MATCH--> swap + hexagonal acid/imbue/anchor pit",
+    technique: "area_polygon -> sense_hostile --MATCH--> swap --MATCH--> jolt + acid/imbue/anchor pit + bind_caster veil",
     featured: true,
     budget: 140,
     graph: buildSwapTrapAmbush,
@@ -2060,11 +2104,11 @@ export const COMPOSED_PRESETS: readonly PresetEntry[] = [
     id: "composed:hexagram-sanctuary",
     kind: "composed",
     title: "Hexagram Sanctuary",
-    what: "Hexagonal cohesion barrier paired with a caster-bound cohesion healing and radiance dispel sanctuary",
+    what: "Caster-bound hexagonal cohesion barrier paired with a caster-bound cohesion healing and radiance dispel sanctuary",
     domain: "spatial",
     group: "composed",
     lexicon: PHYSICAL_LEXICON_ID,
-    technique: "area_polygon(6) -> barrier(cohesion) + bind_caster -> manifest(cohesion) + dispel",
+    technique: "bind_caster -> area_polygon(6) -> barrier(cohesion) + bind_caster -> manifest(cohesion) + dispel",
     featured: true,
     budget: 140,
     graph: buildHexagramSanctuary,
@@ -2139,11 +2183,11 @@ export const COMPOSED_PRESETS: readonly PresetEntry[] = [
     id: "composed:gunpowder-chain-detonator",
     kind: "composed",
     title: "Gunpowder Chain Detonator",
-    what: "scatter(3) deploying 3 gunpowder kegs through 1 shared keg_unit instance catalyzing overlapping kinetic-heat shockwaves",
+    what: "Staggered downrange line (7.0m / 9.5m / 12.0m) deploying 3 gunpowder kegs through 1 shared keg_unit instance catalyzing overlapping kinetic-heat shockwaves",
     domain: "spatial",
     group: "composed",
     lexicon: ALCHEMY_LEXICON_ID,
-    technique: "scatter(3) -> 1 shared keg_unit(manifest + hold -> catalyze(gunpowder) + wave(kinetic))",
+    technique: "3x staggered scatter(1, 0, 7/9.5/12m) -> 1 shared keg_unit(manifest + hold -> catalyze(gunpowder) + wave(kinetic))",
     budget: 150,
     graph: buildGunpowderChainDetonator,
   },
@@ -2163,11 +2207,11 @@ export const COMPOSED_PRESETS: readonly PresetEntry[] = [
     id: "composed:binary-fractal-reuse",
     kind: "composed",
     title: "Binary Fractal Reuse",
-    what: "7-instance depth-3 binary branching tree instantiated from ONE shared bouncing electric bolt subgraph",
+    what: "7-instance depth-3 binary branching tree instantiated from ONE shared electric bolt subgraph branching on MATCH and REST",
     domain: "spatial",
     group: "composed",
     lexicon: PHYSICAL_LEXICON_ID,
-    technique: "1 subgraph (fractal_bolt) instantiated 7 times into a depth-3 REST binary tree",
+    technique: "1 subgraph (fractal_bolt) instantiated 7 times into a depth-3 MATCH/REST binary tree",
     budget: 160,
     graph: buildBinaryFractalReuse,
   },
@@ -2211,11 +2255,11 @@ export const COMPOSED_PRESETS: readonly PresetEntry[] = [
     id: "composed:orbital-turret-carrier",
     kind: "composed",
     title: "Orbital Turret Carrier",
-    what: "Homing carrier towing a FLOW orbiting pulse_repeat turret firing 3-way plasma scatter volleys",
+    what: "Homing carrier deploying an orbiting pulse_repeat turret on MATCH/REST firing 3-way plasma scatter volleys and a terminal wave",
     domain: "spatial",
     group: "composed",
     lexicon: PHYSICAL_LEXICON_ID,
-    technique: "projectile --FLOW--> orbit --FLOW--> pulse_repeat -> scatter(3) plasma bolts",
+    technique: "projectile --MATCH/REST--> orbit --FLOW--> pulse_repeat -> scatter(3) plasma bolts + end_wave",
     budget: 160,
     graph: buildOrbitalTurretCarrier,
   },

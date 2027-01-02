@@ -409,7 +409,7 @@ def declZhEntries : List (String × (String × String)) := [
       "单个 `Context` 可同时运行多个并发 `Execution` 实例，每个实例各自绑定 `Lexicon`、`Graph`、无状态不可变 `Adapter` 与步进配置。调用方在每次 `Step` 与 `Cancel` 时传入实时宿主世界状态，而非将其保存在 `Adapter` 或 `Execution` 内部。每个 `Execution` 拥有独立的运行状态与从 `1` 递增的单调 `ChannelId` 序列（`0` 表示无信道），`Context` 则维护活跃回调栈以及跨嵌套调用单调递增的作用域 ID。")),
   ("OGMR.ApiContract.api_createRun_and_releaseRun_zero_callbacks", (
       "零回调创建与销毁",
-      "`Execution.Create` 与 `Execution.Release` 不触发任何 `Adapter` 回调（无论必填或可选；见第 3.3 节），也不修改宿主世界状态。创建时将已校验的无状态 `Adapter`（缺少任一必填回调时 `AdapterBuilder.Build` 返回 `VALIDATION_FAILED`）绑定至新执行 ID；销毁（含哨兵 `0` 空操作）不影响其他并发执行实例。自动 `IN` 信道在首次 `Step` 时开启；需要 `CANCELLED` 关闭通知或余量排空的宿主须在 `Release` 前调用 `Cancel`。")),
+      "`Execution.Create` 与 `Execution.Release` 不触发任何 `Adapter` 回调（无论全局或特化；见第 3.3 节），也不修改宿主世界状态。创建时将已校验的无状态 `Adapter`（不完整全局回调集或缺少 `IN` 处理器时 `AdapterBuilder.Build` 返回 `VALIDATION_FAILED`）绑定至新执行 ID；销毁（含哨兵 `0` 空操作）不影响其他并发执行实例。自动 `IN` 信道在首次 `Step` 时开启；需要 `CANCELLED` 关闭通知或余量排空的宿主须在 `Release` 前调用 `Cancel`。")),
   ("OGMR.ApiContract.api_stepRun_preserves_all_runInv_and_contextInv", (
       "跨执行实例状态隔离与终态守卫",
       "步进或取消活跃 `Execution` 保持整个 `Context` 的运行时守恒与结构不变式，且不影响其他并发 `Execution`；`Cancel` 使 `Execution.GetState` 转为 `CANCELLED`。对终态 `Execution`（`FINISHED` 或 `CANCELLED`）调用 `Step` 或 `Cancel` 返回 `INVALID_STATE`（在重入与步长守卫之后检查；见下方控制调用守卫优先级）。")),
@@ -422,6 +422,30 @@ def declZhEntries : List (String × (String × String)) := [
   ("OGMR.ApiContract.api_stepRun_cancelRun_guards_complete", (
       "控制调用守卫优先级",
       "哨兵 `0` 返回 `INVALID_ARGUMENT`。对非零执行 ID，`Step` 与 `Cancel` 按序求值守卫：先对活跃回调重入返回 `REENTRANT_CALL`，再对负 `Step` 步长返回 `INVALID_ARGUMENT`，最后对不存在、已释放或终态 `Execution` 返回 `INVALID_STATE`。相比之下，构建器与自省查找对未知非零领域 ID 返回 `NOT_FOUND`，对 0 基位置索引越界返回 `INVALID_ARGUMENT`。")),
+  ("OGMR.AdapterSpec.SpecializedAdapter", (
+      "适配器特化、覆盖标记与 Locus 分发",
+      "`SpecializedAdapter` 在无状态 `Adapter` 分发表基础上扩展了可选的 `(LocusTag, MeasureId, ConceptId)` 特化处理器、可选无状态分类器 `classifyLocus`、可配置的 5 位 `AdapterStrictFlags`、`UnhandledLocusPolicy` 以及按 Locus 覆盖的 `mergeLociForLocus`：\n\n- **全序优先级（无菱形歧义）**：\n  - `OUT(concept)` `(L, m, c)`：`(L, m, c)`（`L != 0` 时）> `(L, 0, c)`（`L != 0` 且未设 `OUT_CONCEPT_EXACT` 时）> `(0, m, c)` > `(0, 0, c)`（未设 `OUT_CONCEPT_EXACT` 时）> 全局 `(0, 0, 0)`（未设 `OUT_CONCEPT` 且未设 `OUT_CONCEPT_EXACT` 时）。\n  - `IN` `(L, m)`：`(L, m)`（`L != 0` 时）> `(0, m)` > 全局 `(0, 0)`（未设 `IN` 标记时）。\n  - `OUT(NONE)` `(L, m)`：`(L, m, 0)`（`L != 0` 时）> `(0, m, 0)` > 默认 `OUT(NONE)` `(0, 0, 0)` > 全局 `outChannelPulse`/`outChannelStream`（未设 `OUT_NONE` 标记时）。禁止为 `OUT(NONE)` 注册 `(L != 0, 0, 0)`，从结构上消除菱形歧义。\n  - `mergeLoci`：`entryCount < 2` 时直接返回确定性 `maxWeightLocus` 且不调用任何合并回调；当 `entryCount >= 2`、`classifyLocus` 已配置且全部输入分类为同一非零标签 `L` 并注册了 `mergeLociForLocus(L)` 时，调用该回调（若返回 `false` 或未写入 `LocusSink`，直接回退至首现最大权重而不调用全局 `mergeLoci`）；否则检查全局 `mergeLoci` 再回退至首现最大权重。\n- **基于投影 Core IR 的静态前置覆盖校验**：`Adapter.ValidateGraph` 与 `Execution.Create` 在经 1-ULP 向下投影后的图（`snapFlowGraphExitWeights`）上校验 `entryCount >= 1`、全部自动 `IN` 入口与 `OUT(concept)` 节点，以及全部五类静态 `OUT(NONE)` 发射源：（1）投影后不完整的路由分流（无概念 `NONE` 或概念 `MATCH`/`REST` 权重和 $< 1$，含 `0.1 + 0.9` 等投影后低于 `1` 的 binary64 组合），（2）LIF 阈值存储或正漏出率（`threshold > 0` 或 `leak > 0`），（3）正权重边规范转换路由上的有损转换跳（含归属于边源节点的中间跳源测度），（4a）沿非 LIF 零延迟正权重边从任意有向非 LIF 零延迟环可达的非 LIF 节点（量子截断）及（4b）位于任意正权重无穷带宽有向环（含经 LIF 节点介导的环路）上的概念节点（重入阻断），（5）`unhandledLocusPolicy = OUT_NONE` 且通配 `(0, m, c)` 未覆盖的概念节点。当 `classifyLocus` 缺失或启用 `LOCUS_TOTAL` 时，非零标签处理器（`L != 0`）不计入静态覆盖。\n- **信道开启期处理器固定**：每条信道在开启时仅对其初始 `inLocus` 分类一次（未配置 `classifyLocus` 时视为标签 `0`），并将解析出的处理器固定用于整条信道的 `open -> step -> close` 生命周期；后续连续再注水（可能更新 `inLocus`）或 `SetOutLocus` 更新均不会重新分类或切换已固定的处理器。若开启时无匹配处理器，核心发出 `UNHANDLED_LOCUS` 并按 `UnhandledLocusPolicy` 路由，且不调用 `open` 或 `close`。")),
+  ("OGMR.AdapterSpec.adapterSpec_strictFlags_and_precedence_monotone", (
+      "覆盖标记位掩码往返与优先级单调性",
+      "5 位 `AdapterStrictFlags` 编码在 `[0, 31]` 上构成双射（`NONE = 0`、`DEFAULT = 3`、`ALL = 31`），并拒绝超出 `[0, 31]` 的未知位。增强标记位集合单调收缩 `IN`、`OUT(concept)` 与 `OUT(NONE)` 允许回退的处理器范围；启用 `OUT_CONCEPT_EXACT` 会同时禁用 `(L, 0, c)` 概念通配匹配与全局 `(0, 0, 0)` 回退，不受 `OUT_CONCEPT` 位影响。")),
+  ("OGMR.AdapterSpec.adapterSpec_strictLocusTotal_guarantees_runtime_total", (
+      "`LOCUS_TOTAL` 下的静态覆盖全解保证",
+      "当启用 `LOCUS_TOTAL`（或未设置 `classifyLocus`）时，在经 `snapFlowGraphExitWeights` 向下投影后的图上通过静态前置校验（`Adapter.ValidateGraph`）即可保证：对任意运行时标签 `L`，每条自动 `IN` 入口、每个 `OUT(concept)` 节点以及全部五类静态 `OUT(NONE)` 发射源（`graphRequiresOutNone`：投影后不完整路由、LIF 阈值/漏率、含中间跳源测度的有损转换跳、非 LIF 零延迟环可达节点与正权重无穷带宽环上的概念节点（含经 LIF 介导环路），以及 `OUT_NONE` 策略旁路）均能解析到具体处理器，运行期绝不触发 `UNHANDLED_LOCUS`。")),
+  ("OGMR.AdapterSpec.adapterSpec_bin64_projection_requires_outNone", (
+      "Binary64 1-ULP 向下投影与 `OUT(NONE)` 覆盖一致性",
+      "精确 IEEE-754 binary64 值 `0.1 + 0.9`（$36028797018963969 / 36028797018963968 > 1$）被 `snapFlowGraphExitWeights` 接受并向下投影为 $36028797018963965 / 36028797018963968 < 1$，从而在 `NONE`、`MATCH` 与 `REST` 三类出边上均触发 `nodeHasIncompleteProjectedRouting` 及对应的 `OUT(NONE)` 覆盖要求。")),
+  ("OGMR.AdapterSpec.adapterSpec_unhandledLocus_conservation", (
+      "三类未匹配 Locus 角色下的运行时测度守恒",
+      "覆盖全部三类未匹配 Locus 角色：\n\n1. 在 `UnhandledLocusPolicy.REST` 与 `UnhandledLocusPolicy.OUT_NONE` 两种策略下，未匹配 `OUT(concept)` 到达均发出 `UNHANDLED_LOCUS`、不调用 `open`/`close`、消耗为 `0`、持仓为 `0`、在每条 `REST` 路由份额上保持原 `flowKind` 与非负性、保持 `dissipated >= 0`，并守恒到达总测度 $Q$（$\\sum \\text{restRoutes} + \\text{dissipated} + \\text{consumed} + \\text{held} = Q$）；在 `.outNone` 下 `restRoutes = []` 且 `dissipated = Q`。\n2. 未匹配 `IN` 入口发出 `UNHANDLED_LOCUS`，零次调用 `open`/`step`/`close`，注入供给为 `0` 并关闭该入口。\n3. 未匹配 `OUT(NONE)` 交付以 `channelId = 0` 发出 `UNHANDLED_LOCUS`，零次调用输出回调，并将全额 $Q$ 直接记入 `dissipated` 账目。")),
+  ("OGMR.AdapterSpec.adapterSpec_handler_pinning_open_close_pairing", (
+      "有状态信道处理器固定与 1:1 开启关闭配对",
+      "基于显式有状态信道状态机验证开启期处理器固定与生命周期配对：\n\n1. 当开启分类解析到处理器 `h` 时，经任意有限序列的连续 `inLocus` 再注水（`refillInLocus`）与 `outLocus` 步进更新（`stepUpdateOutLocus`）后，无论分类器对更新后 Locus 返回何值，已固定的处理器 `h` 保持不变，`openCount = 1`、`closeCount = 0`，且每条轨迹事件均归属 `h`。\n2. 经 `closeNormal` 或 `cancel` 终止均产生精确 1:1 配对（`openCount = 1`、`closeCount = 1`），且 `closed h` 仍派发至同一固定处理器 `h`。\n3. 经 `releaseNoCallback` 销毁触发零次关闭回调（`closeCount = 0`，轨迹不变）。\n4. 开启时未匹配处理器则经任意后续操作均停留在 `unhandledOpen`，保持 `openCount = 0`、`closeCount = 0` 且轨迹为 `[unhandledDiag tag0]`。")),
+  ("OGMR.AdapterSpec.adapterSpec_unclassified_ignores_nonzero_locus_handlers", (
+      "未配置分类器时的不变性与 v1.0 回调恒等",
+      "未设置 `classifyLocus` 时（即使零概念词典 `nC = 0` 或 `nM = 0` 亦非空成立）：\n\n1. 对任意 `strictFlags`，修改 `inHandlers`、`outExactHandlers`、`outWildcardHandlers`、`outNoneHandlers` 与 `mergeLociForLocus` 中任意非零（`L != 0`）条目均不改变任何运行期解析结果（`effectiveLocusTag`、`resolveIn`、`resolveOutConcept`、`resolveOutNone`、`resolveMergeLoci`）或任何静态覆盖谓词（`staticCoversIn`、`staticCoversOutConcept`、`staticCoversOutNone`）。\n2. 经 `ofGlobalAdapter` 包装的未特化 v1.0 全局 `Adapter` 在每条信道上解析为完全一致的底层 v1.0 回调包；当 `entries.length < 2` 时零回调直接返回 `(w, maxWeightLocus fallback entries)`，当 `entries.length >= 2` 时与 `adp.mergeLoci w entries` 完全一致。")),
+  ("OGMR.AdapterSpec.adapterSpec_mergeLoci_locus_dispatch", (
+      "按 Locus 特化合并的完备分发与拒绝回退",
+      "与 Tier 1 及原生核心一致的 `mergeLoci` 确定性分发覆盖全部情况：\n\n1. 当 `entries.length < 2` 时，直接返回 `(w, maxWeightLocus fallback entries)`，不调用 `mergeLociForLocus` 或全局 `mergeLoci`。\n2. 当 `entries.length >= 2`、`classifyLocus = some f`、全部输入分类为同一非零标签 `L` 且已注册 `mergeLociForLocus(L) = some fn` 时，调用 `fn`：返回 `.accepted loc` 采纳 `loc`，返回 `.rejected` 时直接回退至 `maxWeightLocus` 而不调用全局 `mergeLoci`。\n3. 当 `entries.length >= 2` 且标签混杂或含 `0`、`mergeLociForLocus(L)` 未注册或 `classifyLocus = none` 时，忽略 `mergeLociForLocus`，交由全局 `mergeLoci`（拒绝或未注册时回退至 `maxWeightLocus`）。")),
 
   -- §4 Authoring Abstractions, JSON Codec & Extension Lowering Soundness
   ("OGMR.lexiconBuilder_import_and_build_sound", (
@@ -476,7 +500,7 @@ def declZhEntries : List (String × (String × String)) := [
       "六个签发令牌的回调（`inChannelOpen`、`outChannelOpen`、`inChannelStep`、`outChannelPulse`、`outChannelStream`、`mergeLoci`）的受保护派发执行三条帧生命周期规则：\n\n1. 每帧签发的作用域令牌在回调退出时立即失效；只读 `OUT(NONE)` 交付不签发写令牌，且 `outChannelPulse` 中的 `OutScope.Close` 不改变关闭状态。\n2. 任何在回调帧结束后继续使用的已保存令牌，在全部十一项同上下文作用域操作上均返回 `INVALID_STATE`——无论在返回后立即调用还是在后续任意回调帧内调用。\n3. 实现须在每次回调进出时压栈与出栈活跃回调栈，使嵌套重入保护在任意回调深度下均成立。")),
   ("OGMR.ApiContract.scoped_callback_firewall_exact", (
       "作用域回调令牌权限",
-      "四类作用域回调令牌（`OpenScope`、`InScope`、`OutScope` 与 `LocusSink`）在全部 10 个 `Adapter` 回调（见第 3.3 节）中执行第 5.3 节的 11 项操作权限矩阵：\n\n1. **按角色签发与拒绝**：每个活跃回调仅签发其指定令牌，并对超出允许子集的操作返回 `INVALID_STATE`。只读 `OUT(NONE)` 交付（不调用 `outChannelOpen`）与只读通知（`inChannelClose`、`outChannelClose`、`diagnostic`、`cancelResidual`）不签发写令牌；携缺失令牌调用任意作用域操作返回 `INVALID_ARGUMENT`，携过期令牌调用返回 `INVALID_STATE`。\n2. **命中增益值域守卫**：`OutScope.AddMatch` 接受有限 `gain >= 0`，并以 `INVALID_ARGUMENT` 拒绝负增益或非有限增益。\n3. **脉冲关闭语义**：在 `OUT(concept)` 的 `outChannelPulse` 中，`OutScope.Close` 为返回 `OK` 的空操作（脉冲恒以 `DEPLETED` 关闭）；而在 `outChannelStream` 中，其请求以 `BY_WORLD` 关闭并解封持仓测度。")),
+      "四类作用域回调令牌（`OpenScope`、`InScope`、`OutScope` 与 `LocusSink`）在全部 11 个 `Adapter` 回调（见第 3.3 节）中执行第 5.3 节的 11 项操作权限矩阵：\n\n1. **按角色签发与拒绝**：每个活跃回调仅签发其指定令牌，并对超出允许子集的操作返回 `INVALID_STATE`。只读 `OUT(NONE)` 交付（不调用 `outChannelOpen`）与只读回调（`inChannelClose`、`outChannelClose`、`classifyLocus`、`diagnostic`、`cancelResidual`）不签发写令牌；携缺失令牌调用任意作用域操作返回 `INVALID_ARGUMENT`，携过期令牌调用返回 `INVALID_STATE`。\n2. **命中增益值域守卫**：`OutScope.AddMatch` 接受有限 `gain >= 0`，并以 `INVALID_ARGUMENT` 拒绝负增益或非有限增益。\n3. **脉冲关闭语义**：在 `OUT(concept)` 的 `outChannelPulse` 中，`OutScope.Close` 为返回 `OK` 的空操作（脉冲恒以 `DEPLETED` 关闭）；而在 `outChannelStream` 中，其请求以 `BY_WORLD` 关闭并解封持仓测度。")),
   ("OGMR.ApiContract.api_cross_context_token_isolation", (
       "跨上下文回调令牌隔离",
       "跨不同 `Context` 实例传入来自另一 `Context` 的活跃回调令牌时，全部十一项作用域操作（`OpenScope`、`InScope`、`OutScope` 与 `LocusSink`）均返回 `INVALID_ARGUMENT`——即使目标 `Context` 恰有相同数字作用域 ID 的活跃回调帧。过期令牌无论原属哪个 `Context`，一律返回 `INVALID_STATE`。"))
@@ -496,10 +520,10 @@ def handleDocZhEntries : List (String × String) := [
   ("OgmrContext",        "根共享句柄，管理内存分配策略、数值精度与单步激活上限配置，以及上下文全局测度/概念 ID 分配。"),
   ("OgmrLexicon",        "已编译的不可变无套利词典，预计算全测度对规范最优转换路由，支持只读查询与规范 JSON 导出。"),
   ("OgmrGraph",          "已编译的不可变流图 G = (V, E)，无损保留作者图面、直接子图实例 DAG、节点/信道溯源以及（entryCount >= 1 时的）Core IR；任意 entryCount >= 0 均可在 OgmrGraphBuilder 中复用，entryCount >= 1 时可在 ogmrExecutionCreate 中执行，支持只读自省与规范扁平 JSON 导出。"),
-  ("OgmrAdapter",        "无状态不可变回调分发表，可跨执行实例与世界并发复用；世界 userdata 在每次 Step/Cancel 调用时传入。"),
+  ("OgmrAdapter",        "无状态不可变回调分发表（全局回退及可选 (locusTag, measureId, conceptId) 特化处理器、strictFlags、classifyLocus 与 unhandledLocusPolicy），可跨执行实例与世界并发复用；世界 userdata 在每次 Step/Cancel 调用时传入。"),
   ("OgmrLexiconBuilder", "可变词典构建器，支持原子菱形导入、原子 LoadJson 与 Clear 复用；Build 后保持暂存状态不变。"),
   ("OgmrGraphBuilder",   "统一图构建与嵌套子图组合构建器，支持直接节点、子图 OgmrGraph 实例、统一信道、原子 LoadJson、Clear 复用与 GetLastError 诊断，编译产出 OgmrGraph。"),
-  ("OgmrAdapterBuilder", "可变适配器构建器，支持回调配置与 Clear 复用；Build 后保持配置不变。"),
+  ("OgmrAdapterBuilder", "可变适配器构建器，支持全局回调、特化 IN/OUT/mergeLoci 处理器、strictFlags、classifyLocus、unhandledLocusPolicy 配置与 Clear 复用；Build 后保持配置不变。"),
   ("OgmrExecution",      "可变执行实例；每次调用 Step/Cancel 时传入世界 userdata，Create/Release 不触发适配器回调，禁止对同一实例重入。"),
   ("OgmrChannelOpenContext",    "仅在当前活跃 inChannelOpen 或 outChannelOpen 回调内有效的非拥有作用域令牌。"),
   ("OgmrInChannelContext",      "仅在当前活跃 inChannelStep 回调内有效的非拥有作用域令牌。"),
@@ -522,15 +546,16 @@ def callbackDocZhEntries : List (String × String) := [
   ("OgmrReallocateFn",     "自定义分配器回调（当 `OgmrContextDesc.allocator` 非 `NULL` 时必填）。将非 `NULL` 指针 `ptr` 按原 2 的幂 `alignment` 从 `oldSize` 调整至非零 `newSize`，返回新指针或在失败时返回 `NULL` 且保持 `ptr` 原内容不变；`userdata` 须长于 `OgmrContext` 及全部派生对象存活。"),
   ("OgmrDeallocateFn",     "自定义分配器回调（当 `OgmrContextDesc.allocator` 非 `NULL` 时必填）。释放先前按 `(size, alignment)` 分配的非 `NULL` 指针 `ptr`（核心绝不传入 `NULL`）；`userdata` 须长于 `OgmrContext` 及全部派生对象存活。"),
   ("OgmrInChannelOpenFn",  "可选适配器回调（`NULL` 默认采用 `+INFINITY` 带宽、`outLocus = inLocus` 并保持开放）。在首步对每条自动 `IN` 入口调用一次，通过 `context` 配置有效带宽 `B_eff`、初始 `outLocus` 或即时关闭；`info`、其借用的 `inLocus` 视图与 `context` 仅在回调期间有效，`userdata` 为本次 `ogmrExecutionStep` 传入的指针。"),
-  ("OgmrInChannelStepFn",  "必填适配器回调（`ogmrAdapterBuilderBuild` 要求非 `NULL`）。每步对每条活跃 `IN` 信道调用一次，通过 `ogmrInChannelContextSupply` 提交供给、更新 `outLocus` 或关闭；`info`、借用 Locus 视图与 `context` 仅在回调期间有效，`userdata` 为本次 `ogmrExecutionStep` 传入的指针。"),
+  ("OgmrInChannelStepFn",  "`IN` 供给回调（配置 `OgmrInHandler` 或全局 `IN` 回退时必填）。每步对每条活跃 `IN` 信道调用一次，通过 `ogmrInChannelContextSupply` 提交供给、更新 `outLocus` 或关闭；`info`、借用 Locus 视图与 `context` 仅在回调期间有效，`userdata` 为本次 `ogmrExecutionStep` 传入的指针。"),
   ("OgmrInChannelCloseFn", "可选适配器回调（`NULL` 忽略 `IN` 关闭通知）。开放 `IN` 信道关闭时调用一次（`BY_WORLD` 或 `CANCELLED`；`ogmrExecutionRelease` 跳过回调）；`info` 与其借用的 `inLocus`/`outLocus` 视图仅在回调期间有效。"),
-  ("OgmrOutChannelOpenFn", "必填适配器回调（`ogmrAdapterBuilderBuild` 要求非 `NULL`）。在 `OUT(concept)` 信道开启时调用（`OUT(NONE)` 不调用），通过 `context` 配置 `B_eff`、初始 `outLocus` 或即时关闭；`info`、借用的 `params`/`inLocus` 视图与 `context` 仅在回调期间有效。"),
-  ("OgmrOutChannelPulseFn", "必填适配器回调（`ogmrAdapterBuilderBuild` 要求非 `NULL`）。交付瞬时 `OUT(concept)` 脉冲（`B_eff == +INFINITY`，非 `NULL` `context`）及离散只读 `OUT(NONE)` 耗散（`conceptId == 0`，`context == NULL`）；`info`、借用的 `params`/Locus 视图与 `context` 仅在回调期间有效。"),
-  ("OgmrOutChannelStreamFn", "必填适配器回调（`ogmrAdapterBuilderBuild` 要求非 `NULL`）。交付按时间步进的 `OUT(concept)` 切片（非 `NULL` `context`）及按步合并的连续只读 `OUT(NONE)` 耗散（`conceptId == 0`，`context == NULL`）；`info`、借用的 `params`/Locus 视图与 `context` 仅在回调期间有效。"),
-  ("OgmrOutChannelCloseFn", "必填适配器回调（`ogmrAdapterBuilderBuild` 要求非 `NULL`）。在自然终止（`DEPLETED`/`BY_WORLD`）与取消（`CANCELLED`）下与 `outChannelOpen` 1:1 配对，`ogmrExecutionRelease` 跳过回调，且从不对 `OUT(NONE)` 调用；`info` 与其借用的 `params`/Locus 视图仅在回调期间有效。"),
-  ("OgmrMergeLociFn",      "可选适配器回调（`NULL` 选择确定性首现最大权重回退）。通过 `ogmrLocusSinkWrite` 写入合并结果并返回 `OGMR_TRUE` 以合并 `entryCount >= 2` 条内部逻辑权重为正的 Locus；返回 `OGMR_FALSE` 或未成功调用 `ogmrLocusSinkWrite` 时触发基于内部逻辑正权重计算的确定性首现最大权重回退。核心可能将 `entries[i].weight` 统一缩放以适配 binary64，极小相对权重可能向下投影为 `0.0`，因此自定义 `mergeLoci` 回调须容忍 `0.0` 权重条目。`entries`、内嵌 Locus 视图与 `sink` 仅在回调期间有效。"),
-  ("OgmrDiagnosticFn",     "可选适配器回调（`NULL` 关闭运行时诊断）。在步进期间接收只读钳制与激活上限通知；`diagnostic` 仅在回调期间借用有效。"),
+  ("OgmrOutChannelOpenFn", "`OUT(concept)` 开启回调（配置全局 `OUT` 回退或 `OUT(concept)` 特化 `OgmrOutHandler` 时必填；`OUT(NONE)` `OgmrOutHandler` 须为 `NULL`）。在 `OUT(concept)` 信道开启时调用（`OUT(NONE)` 不调用），通过 `context` 配置 `B_eff`、初始 `outLocus` 或即时关闭；`info`、借用的 `params`/`inLocus` 视图与 `context` 仅在回调期间有效。"),
+  ("OgmrOutChannelPulseFn", "`OUT` 脉冲回调（配置 `OgmrOutHandler` 或全局 `OUT` 回退时必填）。交付瞬时 `OUT(concept)` 脉冲（`B_eff == +INFINITY`，非 `NULL` `context`）及离散只读 `OUT(NONE)` 耗散（`conceptId == 0`，`context == NULL`）；`info`、借用的 `params`/Locus 视图与 `context` 仅在回调期间有效。"),
+  ("OgmrOutChannelStreamFn", "`OUT` 流式回调（配置 `OgmrOutHandler` 或全局 `OUT` 回退时必填）。交付按时间步进的 `OUT(concept)` 切片（非 `NULL` `context`）及按步合并的连续只读 `OUT(NONE)` 耗散（`conceptId == 0`，`context == NULL`）；`info`、借用的 `params`/Locus 视图与 `context` 仅在回调期间有效。"),
+  ("OgmrOutChannelCloseFn", "`OUT(concept)` 关闭回调（配置全局 `OUT` 回退或 `OUT(concept)` 特化 `OgmrOutHandler` 时必填；`OUT(NONE)` `OgmrOutHandler` 须为 `NULL`）。在自然终止（`DEPLETED`/`BY_WORLD`）与取消（`CANCELLED`）下与 `outChannelOpen` 1:1 配对，`ogmrExecutionRelease` 跳过回调，且从不对 `OUT(NONE)` 调用；`info` 与其借用的 `params`/Locus 视图仅在回调期间有效。"),
+  ("OgmrMergeLociFn",      "可选适配器回调（`NULL` 选择确定性首现最大权重回退；亦可通过 `ogmrAdapterBuilderSetMergeLociForLocus` 按非零 `locusTag` 注册覆盖）。通过 `ogmrLocusSinkWrite` 写入合并结果并返回 `OGMR_TRUE` 以合并 `entryCount >= 2` 条内部逻辑权重为正的 Locus；返回 `OGMR_FALSE` 或未成功调用 `ogmrLocusSinkWrite` 时触发基于内部逻辑正权重计算的确定性首现最大权重回退。核心可能将 `entries[i].weight` 统一缩放以适配 binary64，极小相对权重可能向下投影为 `0.0`，因此自定义 `mergeLoci` 回调须容忍 `0.0` 权重条目。`entries`、内嵌 Locus 视图与 `sink` 仅在回调期间有效。"),
+  ("OgmrDiagnosticFn",     "可选适配器回调（`NULL` 关闭运行时诊断）。在步进期间接收只读钳制、激活上限与未匹配 Locus 通知；`diagnostic` 仅在回调期间借用有效。"),
   ("OgmrCancelResidualFn", "可选适配器回调（`NULL` 仅抑制余量通知；`ogmrExecutionCancel` 期间仍会执行开放信道的关闭回调）。接收 `ogmrExecutionCancel` 期间排空的拓扑无关正持仓余量；`info` 与其借用的 `locus` 视图仅在回调期间有效。"),
+  ("OgmrClassifyLocusFn",  "可选无状态 Locus 分类器回调（`NULL` 关闭分类，所有 Locus 视为标签 `0`）。在执行实例非重入守卫下携带本次 `ogmrExecutionStep` 或 `ogmrExecutionCancel` 的 `userdata` 调用，将 16 字节对齐的 `locus` 视图映射为 `uint32_t` 类型 `locusTag`（`0` 表示通配/未分类，非零值用于选择按 Locus 特化处理器及 `mergeLociForLocus` 覆盖）；`locus` 仅在回调期间借用有效。"),
   ("OgmrStringSinkFn",     "传给 `ogmrLexiconDumpJson` 与 `ogmrGraphDumpJson` 的必填同步 JSON 输出回调（必须非 `NULL`）。接收仅在回调期间有效的借用 UTF-8 JSON 切片 `text`（通过所属 `OgmrContext` 分配器分配并在导出函数返回前释放）；`userdata` 原样透传。")
 ]
 
@@ -595,31 +620,34 @@ def firewallRowZhEntries : List (String × (String × String × String)) := [
   ("supClamped",  ("`ogmrInChannelContextSupply`（`amount`）", "`NaN`、`+-INFINITY`、`< 0.0` 或有限 `> budget`", "`NaN`/`+-INFINITY`/`< 0.0` -> `0.0`；有限 `> budget` -> 公布的 `budget`（`dTau == 0.0` 时为 `0.0`，有限 `B_eff` 饱和至 `DBL_MAX`）；见 [runtime.zh-CN.md](runtime.zh-CN.md#输入钳制与诊断)")),
   ("consClamped", ("`ogmrOutChannelContextConsume`（`amount`）", "`NaN`、`+-INFINITY`、`< 0.0` 或有限 `> budget`", "`NaN`/`+-INFINITY`/`< 0.0` -> `0.0`；有限 `> budget` -> 公布的 `budget`（上限 `DBL_MAX`）；见 [runtime.zh-CN.md](runtime.zh-CN.md#输入钳制与诊断)")),
   ("matchClamp",  ("`ogmrOutChannelContextAddMatch`（`gain`）", "单次回调内总和 `> 1.0`（`NaN`、`+-INFINITY` 或 `< 0.0` 立即以 `OGMR_STATUS_INVALID_ARGUMENT` 拒绝）", "追加前拒绝非法 `gain`；单次回调内总和 `> 1.0` 按 [runtime.zh-CN.md](runtime.zh-CN.md#输入钳制与诊断) 归一化")),
-  ("actLimit",    ("`ogmrExecutionStep`（`maxActivationsPerStep`）", "达到单步激活上限且仍有就绪任务未完成", "以 `channelId == OGMR_CHANNEL_ID_NONE` 报告并顺延剩余就绪任务；见 [runtime.zh-CN.md](runtime.zh-CN.md#输入钳制与诊断)"))
+  ("actLimit",       ("`ogmrExecutionStep`（`maxActivationsPerStep`）", "达到单步激活上限且仍有就绪任务未完成", "以 `channelId == OGMR_CHANNEL_ID_NONE` 报告并顺延剩余就绪任务；见 [runtime.zh-CN.md](runtime.zh-CN.md#输入钳制与诊断)")),
+  ("unhandledLocus", ("信道开启 / `OUT(NONE)` 分发（分类后的 `locusTag`）", "在当前 `strictFlags` 下无匹配的全局或特化处理器", "发出 `OGMR_DIAGNOSTIC_CODE_UNHANDLED_LOCUS`（`reported = (double)locusTag`、`clamped = 0.0`、`OUT(NONE)` 时 `channelId = OGMR_CHANNEL_ID_NONE`），跳过 `open`/`close`，按 `unhandledLocusPolicy` 路由 `OUT(concept)`（保持原 `flowKind` 走 `REST` 或直走 `OUT(NONE)`），以零供给关闭 `IN`，并将未匹配 `OUT(NONE)` 直接记入 `dissipated` 账目"))
 ]
 
-/-! ## 3. Chinese Translations for All 9 Enums & Enumerators -/
+/-! ## 3. Chinese Translations for All 11 Enums & Enumerators -/
 
 @[ogmr_zh_registry enumDocZh]
 def enumDocZhEntries : List (String × String) := [
-  ("OgmrStatus",              "覆盖构建、JSON 互换、只读查询、作用域回调及执行的统一 C11 状态码。"),
-  ("OgmrExitKind",            "内部图信道的出边出口类别。"),
-  ("OgmrStepMode",            "步内 LIF 跨阈时机处理模式。"),
-  ("OgmrExecutionState",      "`OgmrExecution` 生命周期状态（`0 = FINISHED` 保证零初始化安全）。"),
-  ("OgmrFlowKind",            "由图拓扑推导并在 `outChannelOpen` 报告给 `OUT(concept)` 信道的流态类别。"),
-  ("OgmrCloseReason",         "边界信道关闭时在 `inChannelClose` / `outChannelClose` 中报告的终止原因。"),
-  ("OgmrDiagnosticCode",      "运行时钳制与激活上限诊断码。"),
-  ("OgmrJsonErrorCode",       "构建器 `LoadJson` 操作在 `OgmrJsonError` 中报告的结构化错误码。"),
-  ("OgmrValidationErrorCode", "作者层构建器在 `OgmrValidationError` 中报告的结构化静态校验错误码。")
+  ("OgmrStatus",               "覆盖构建、JSON 互换、只读查询、作用域回调及执行的统一 C11 状态码。"),
+  ("OgmrExitKind",             "内部图信道的出边出口类别。"),
+  ("OgmrStepMode",             "步内 LIF 跨阈时机处理模式。"),
+  ("OgmrExecutionState",       "`OgmrExecution` 生命周期状态（`0 = FINISHED` 保证零初始化安全）。"),
+  ("OgmrFlowKind",             "由图拓扑推导并在 `outChannelOpen` 报告给 `OUT(concept)` 信道的流态类别。"),
+  ("OgmrCloseReason",          "边界信道关闭时在 `inChannelClose` / `outChannelClose` 中报告的终止原因。"),
+  ("OgmrDiagnosticCode",       "运行时钳制、激活上限与未匹配 Locus 诊断码。"),
+  ("OgmrJsonErrorCode",        "构建器 `LoadJson` 操作在 `OgmrJsonError` 中报告的结构化错误码。"),
+  ("OgmrValidationErrorCode",  "作者层构建器与 `ogmrAdapterValidateGraph` 在 `OgmrValidationError` 中报告的结构化静态校验错误码。"),
+  ("OgmrAdapterStrictFlags",   "控制 `OgmrAdapter` 静态覆盖校验与运行时回退限制的位掩码常量（以 `uint32_t` 传给 `ogmrAdapterBuilderSetStrictFlags`，默认 `0 = OGMR_ADAPTER_STRICT_NONE`）。"),
+  ("OgmrUnhandledLocusPolicy", "到达的 `OUT(concept)` 信道分类后的 `locusTag` 无匹配处理器时的运行时路由策略（默认 `0 = OGMR_UNHANDLED_LOCUS_POLICY_REST`）。")
 ]
 
 @[ogmr_zh_registry enumItemDocZh]
 def enumItemDocZhEntries : List (String × String) := [
   -- OgmrStatus
   ("OGMR_STATUS_OK",                "操作成功。"),
-  ("OGMR_STATUS_INVALID_ARGUMENT",  "空必填指针、空名称、非法区间/白名单/参数个数、索引越界、跨上下文资产或活跃外部回调令牌、哨兵 0 ID，或非钳制操作上的 NaN/非法浮点数、负/非有限 dTau 或 bandwidth < 0.0（作者层内部信道、dTau、ogmrOutChannelContextAddMatch 增益与构建器标量；相比之下，ogmrChannelOpenContextSetBandwidth、ogmrInChannelContextSupply 与 ogmrOutChannelContextConsume 对越界/非有限值执行钳制并报告诊断）。"),
+  ("OGMR_STATUS_INVALID_ARGUMENT",  "空必填指针、空名称、非法区间/白名单/参数个数、索引越界、跨上下文资产或活跃外部回调令牌、哨兵 0 ID、未知 strictFlags 掩码位或枚举值、非法处理器键/空指针组合，或非钳制操作上的 NaN/非法浮点数、负/非有限 dTau 或 bandwidth < 0.0（作者层内部信道、dTau、ogmrOutChannelContextAddMatch 增益与构建器标量；相比之下，ogmrChannelOpenContextSetBandwidth、ogmrInChannelContextSupply 与 ogmrOutChannelContextConsume 对越界/非有限值执行钳制并报告诊断）。"),
   ("OGMR_STATUS_INVALID_STATE",     "回调令牌已过期（无论原属哪个上下文）、回调作用域不匹配或当前信道角色不允许的操作，或终态执行实例（FINISHED/CANCELLED）。"),
-  ("OGMR_STATUS_VALIDATION_FAILED", "词典存在套利环、0 节点空图、次马尔可夫权重和 > 1 + n * 2^-52、测度转换不可达、非收缩零延迟环、向 ogmrExecutionCreate 传入 0 入口图、缺少必填适配器回调，或非法/循环 JSON 载荷（构建器构建错误可通过 ogmr*BuilderGetLastError 查询）。"),
+  ("OGMR_STATUS_VALIDATION_FAILED", "词典存在套利环、0 节点空图、次马尔可夫权重和 > 1 + n * 2^-52、测度转换不可达、非收缩零延迟环、ogmrAdapterValidateGraph / ogmrExecutionCreate 中的 0 入口图或适配器覆盖不足、ogmrAdapterBuilderBuild 中不完整或部分配置的全局回调集，或非法/循环 JSON 载荷（构建器构建错误可通过 ogmr*BuilderGetLastError 查询）。"),
   ("OGMR_STATUS_ALREADY_EXISTS",    "同一词典命名空间内测度/概念重名，或原子导入时不同 ID 发生同名冲突。"),
   ("OGMR_STATUS_REENTRANT_CALL",    "在执行实例的适配器回调期间重入该实例，或在同线程的分配器回调期间重入可变构建器。"),
   ("OGMR_STATUS_NOT_FOUND",         "未知非零测度/概念/节点/实例 ID，或只读查询中未找到符号名。"),
@@ -656,6 +684,7 @@ def enumItemDocZhEntries : List (String × String) := [
   ("OGMR_DIAGNOSTIC_CODE_CONSUMED_CLAMPED",     "outChannelPulse 或 outChannelStream 消耗量为 NaN、+-INFINITY、< 0.0 或 > budget，已钳制至 [0.0, budget]。"),
   ("OGMR_DIAGNOSTIC_CODE_MATCH_GAIN_CLAMPED",   "单次 outChannelPulse 或 outChannelStream 回调内追加的 ogmrOutChannelContextAddMatch 增益之和超过 1.0，已按比例归一化并保持两两比值不变。"),
   ("OGMR_DIAGNOSTIC_CODE_ACTIVATION_LIMIT_HIT", "触及 maxActivationsPerStep 上限且仍有未完成就绪任务，剩余任务顺延至下一步。"),
+  ("OGMR_DIAGNOSTIC_CODE_UNHANDLED_LOCUS",      "运行时分类后的 locusTag 在当前 strictFlags 下无匹配的全局或特化处理器（reported = (double)locusTag，clamped = 0.0；IN/OUT(concept) 时 channelId 为信道 ID，OUT(NONE) 时为 OGMR_CHANNEL_ID_NONE）。"),
   ("OGMR_DIAGNOSTIC_CODE_FORCE32",              "强制 32 位枚举宽度。"),
   -- OgmrJsonErrorCode
   ("OGMR_JSON_ERROR_NONE",               "无错误（零初始化哨兵）。"),
@@ -671,7 +700,7 @@ def enumItemDocZhEntries : List (String × String) := [
   -- OgmrValidationErrorCode
   ("OGMR_VALIDATION_ERROR_NONE",                   "无校验错误（零初始化哨兵）。"),
   ("OGMR_VALIDATION_ERROR_ARBITRAGE_CYCLE",        "转换图中存在复合转换增益（prod(rate / (1 - loss))）超过 1 的套利环。"),
-  ("OGMR_VALIDATION_ERROR_EMPTY_GRAPH",            "图不含任何节点（空图无法编译；含节点但无自动 IN 入口的图属于合法可复用子图，仅在创建 Execution 时拒绝）。"),
+  ("OGMR_VALIDATION_ERROR_EMPTY_GRAPH",            "ogmrGraphBuilderBuild 时图不含任何节点，或 ogmrAdapterValidateGraph 时图不含自动 IN 入口（非空 0 入口图属于合法可复用子图，仅在用于执行校验时拒绝）。"),
   ("OGMR_VALIDATION_ERROR_EXIT_WEIGHT_OVERFLOW",   "出边 (node, exit) 权重和超出 1 + n * 2^-52 的 binary64 舍入容差。"),
   ("OGMR_VALIDATION_ERROR_ZERO_LATENCY_CYCLE",     "无穷带宽零延迟环未满足收缩条件（< 1）。"),
   ("OGMR_VALIDATION_ERROR_UNREACHABLE_CONVERSION", "信道连接的两测度在绑定词典中不存在合法转换路由。"),
@@ -680,10 +709,27 @@ def enumItemDocZhEntries : List (String × String) := [
   ("OGMR_VALIDATION_ERROR_INVALID_PARAM_COUNT",    "节点参数个数与其概念参数规范不符。"),
   ("OGMR_VALIDATION_ERROR_INVALID_EXIT_KIND",      "信道 exitKind 与源节点是否绑定概念不兼容。"),
   ("OGMR_VALIDATION_ERROR_UNRESOLVED_CONCEPT",     "概念 ID 未注册于构建器绑定的词典中（直接节点作者层或子图实例化时）。"),
-  ("OGMR_VALIDATION_ERROR_FORCE32",                "强制 32 位枚举宽度。")
+  ("OGMR_VALIDATION_ERROR_UNHANDLED_IN_MEASURE",   "自动 IN 入口的 measureId 在当前 strictFlags 与 classifyLocus 配置下未被适配器覆盖（填充 measureId）。"),
+  ("OGMR_VALIDATION_ERROR_UNHANDLED_OUT_CONCEPT",  "OUT(concept) 节点的 (measureId, conceptId) 在当前 strictFlags 与 classifyLocus 配置下未被适配器覆盖（填充 nodeId、measureId、conceptId）。"),
+  ("OGMR_VALIDATION_ERROR_UNHANDLED_OUT_NONE",     "可发出 OUT(NONE) 的节点 measureId 在当前 strictFlags、classifyLocus 与 unhandledLocusPolicy 配置下未被适配器覆盖（填充 nodeId、measureId）。"),
+  ("OGMR_VALIDATION_ERROR_FORCE32",                "强制 32 位枚举宽度。"),
+  -- OgmrAdapterStrictFlags
+  ("OGMR_ADAPTER_STRICT_NONE",              "不启用回退限制（兼容 v1.0 的默认配置，允许全部全局回退）。"),
+  ("OGMR_ADAPTER_STRICT_IN",                "禁止自动 IN 入口回退至全局 (0, 0)，要求特化 InHandler(L, m) 覆盖。"),
+  ("OGMR_ADAPTER_STRICT_OUT_CONCEPT",       "禁止 OUT(concept) 节点回退至全局 (0, 0, 0)；允许概念通配 (L, 0, c) 处理器。"),
+  ("OGMR_ADAPTER_STRICT_OUT_CONCEPT_EXACT", "同时禁止全局 (0, 0, 0) 回退与 (L, 0, c) 概念通配处理器，要求精确 (L, m, c) 覆盖（隐含 OGMR_ADAPTER_STRICT_OUT_CONCEPT）。"),
+  ("OGMR_ADAPTER_STRICT_OUT_NONE",          "禁止 OUT(NONE) 回退至默认 OutHandler(0, 0, 0) 或全局 outChannelPulse/outChannelStream，要求按测度注册 OutHandler(L, m, 0)。"),
+  ("OGMR_ADAPTER_STRICT_LOCUS_TOTAL",       "静态校验时要求除按 Locus 特化处理器（L != 0）外另具备通配（L == 0）覆盖，保证运行期分发全解且不触发 UNHANDLED_LOCUS。"),
+  ("OGMR_ADAPTER_STRICT_DEFAULT",           "推荐组合预设：OGMR_ADAPTER_STRICT_IN | OGMR_ADAPTER_STRICT_OUT_CONCEPT（0x03）。"),
+  ("OGMR_ADAPTER_STRICT_ALL",               "全部五个已定义限制位的完整掩码（0x1F）。"),
+  ("OGMR_ADAPTER_STRICT_FORCE32",           "强制 32 位枚举宽度。"),
+  -- OgmrUnhandledLocusPolicy
+  ("OGMR_UNHANDLED_LOCUS_POLICY_REST",     "发出 OGMR_DIAGNOSTIC_CODE_UNHANDLED_LOCUS 并保持原 flowKind 将到达的 OUT(concept) 测度路由至节点的 REST 出口（未连边 REST 按常规溢出至 OUT(NONE)）。"),
+  ("OGMR_UNHANDLED_LOCUS_POLICY_OUT_NONE", "发出 OGMR_DIAGNOSTIC_CODE_UNHANDLED_LOCUS 并将到达的 OUT(concept) 测度直接耗散至 OUT(NONE)，跳过下游 REST 出边。"),
+  ("OGMR_UNHANDLED_LOCUS_POLICY_FORCE32",  "强制 32 位枚举宽度。")
 ]
 
-/-! ## 4. Chinese Translations for All 31 Standard-Layout Structs & Every Field -/
+/-! ## 4. Chinese Translations for All 33 Standard-Layout Structs & Every Field -/
 
 @[ogmr_zh_registry structDocZh]
 def structDocZhEntries : List (String × String) := [
@@ -715,9 +761,11 @@ def structDocZhEntries : List (String × String) := [
   ("OgmrOutChannelStreamInfo",        "传给 outChannelStream 回调的时间步进输出载荷（CONTINUOUS、有限带宽 PULSE 或合并的连续 OUT(NONE)；不暴露任何下游出口权重）。"),
   ("OgmrOutChannelCloseInfo",         "传给 outChannelClose 回调的 OUT(concept) 关闭载荷（自然终止与取消时与 outChannelOpen 1:1 配对；Release 跳过回调；OUT(NONE) 不调用）。"),
   ("OgmrLocusMergeEntry",  "传入 N 元 mergeLoci 的加权 Locus 条目。"),
-  ("OgmrDiagnostic",       "运行时钳制与激活上限诊断载荷。"),
-  ("OgmrValidationError",    "经构建器 GetLastError 查询的零分配结构化静态校验错误载荷。"),
-  ("OgmrCancelResidualInfo", "取消执行实例期间排空的正量物理持仓余量载荷，交付给可选 cancelResidual 回调（拓扑无关）。")
+  ("OgmrDiagnostic",       "运行时钳制、激活上限与未匹配 Locus 诊断载荷。"),
+  ("OgmrValidationError",    "经构建器 GetLastError 或 ogmrAdapterValidateGraph 查询的零分配结构化静态校验错误载荷。"),
+  ("OgmrCancelResidualInfo", "取消执行实例期间排空的正量物理持仓余量载荷，交付给可选 cancelResidual 回调（拓扑无关）。"),
+  ("OgmrInHandler",          "通过 ogmrAdapterBuilderSetInHandler 注册的特化 IN 信道处理器包。"),
+  ("OgmrOutHandler",         "通过 ogmrAdapterBuilderSetOutHandler 注册的统一特化 OUT 处理器包，同时覆盖 OUT(concept)（conceptId != 0）与 OUT(NONE)（conceptId == 0）。")
 ]
 
 @[ogmr_zh_registry fieldDocZh]
@@ -887,10 +935,10 @@ def fieldDocZhEntries : List (String × String) := [
   ("OgmrLocusMergeEntry.locus",  "16 字节对齐的输入分支 Locus。"),
   ("OgmrLocusMergeEntry.weight", "未归一化的非负 binary64 测度权重（无需和为 1）。核心基于内部逻辑正权重选择条目并计算默认首现最大权重回退，随后可能将 entries[i].weight 统一缩放以适配 binary64；极小相对权重可能向下投影为 0.0，因此自定义 mergeLoci 回调须容忍 0.0 权重条目。"),
   -- OgmrDiagnostic
-  ("OgmrDiagnostic.code",      "诊断码（1..5）。"),
-  ("OgmrDiagnostic.channelId", "触发诊断的信道关联 ID（ACTIVATION_LIMIT_HIT 时为 OGMR_CHANNEL_ID_NONE）。"),
-  ("OgmrDiagnostic.reported",  "适配器提交的原始值、增益和或激活上限。"),
-  ("OgmrDiagnostic.clamped",   "核心实际生效的钳制后数值。"),
+  ("OgmrDiagnostic.code",      "诊断码（1..6）。"),
+  ("OgmrDiagnostic.channelId", "触发诊断的信道关联 ID（ACTIVATION_LIMIT_HIT 与 OUT(NONE) UNHANDLED_LOCUS 时为 OGMR_CHANNEL_ID_NONE）。"),
+  ("OgmrDiagnostic.reported",  "适配器提交的原始值、增益和、激活上限，或 UNHANDLED_LOCUS 时的 (double)locusTag。"),
+  ("OgmrDiagnostic.clamped",   "核心实际生效的钳制后数值（UNHANDLED_LOCUS 时为 0.0）。"),
   ("OgmrDiagnostic.sourceTag", "执行实例的 sourceTag。"),
   -- OgmrValidationError
   ("OgmrValidationError.code",        "结构化静态校验错误码（无错误时为 OGMR_VALIDATION_ERROR_NONE）。"),
@@ -905,10 +953,19 @@ def fieldDocZhEntries : List (String × String) := [
   ("OgmrCancelResidualInfo.measureId", "被取消余量所属的上下文唯一测度 ID。"),
   ("OgmrCancelResidualInfo.amount",    "位于 [DBL_TRUE_MIN, DBL_MAX] 内的向下安全有限正余量，遵循第 1.1 节的 binary64 溢出分片、向下投影与低于 DBL_TRUE_MIN 省略规则。"),
   ("OgmrCancelResidualInfo.locus",     "余量滞留处的 16 字节对齐 Locus 字节视图（输出信道 outLocus、节点 Locus 或 initLocus、内部管道 Locus 或令牌 Locus）。"),
-  ("OgmrCancelResidualInfo.sourceTag", "执行实例来源标签。")
+  ("OgmrCancelResidualInfo.sourceTag", "执行实例来源标签。"),
+  -- OgmrInHandler
+  ("OgmrInHandler.open",  "可选 IN 开启回调（NULL 表示默认 +INFINITY 带宽、outLocus = inLocus 并保持开放）。"),
+  ("OgmrInHandler.step",  "必填非 NULL 的 IN 步进回调。"),
+  ("OgmrInHandler.close", "可选 IN 关闭回调（NULL 表示空操作）。"),
+  -- OgmrOutHandler
+  ("OgmrOutHandler.open",   "conceptId != 0 时必填非 NULL；conceptId == 0（OUT(NONE)）时必须为 NULL。"),
+  ("OgmrOutHandler.pulse",  "必填非 NULL 的脉冲结算回调。"),
+  ("OgmrOutHandler.stream", "必填非 NULL 的流式结算回调。"),
+  ("OgmrOutHandler.close",  "conceptId != 0 时必填非 NULL；conceptId == 0（OUT(NONE)）时必须为 NULL。")
 ]
 
-/-! ## 5. Chinese Translations for All 6 Function Groups & All 82 Core Exported Functions -/
+/-! ## 5. Chinese Translations for All 6 Function Groups & All 89 Core Exported Functions -/
 
 def funcGroupLabelZh : CFuncGroup → String
   | .context         => "上下文管理（Context）"
@@ -918,7 +975,7 @@ def funcGroupLabelZh : CFuncGroup → String
   | .scopedCallbacks => "回调作用域操作（Scoped Callbacks）"
   | .execution       => "执行实例生命周期（Execution）"
 
-/-- Structured table of `(fnName, docZh, preconditionsZh, statusMatrixZh)` for all 82 exported C11 functions
+/-- Structured table of `(fnName, docZh, preconditionsZh, statusMatrixZh)` for all 89 exported C11 functions
     (list-backed so `ogmr_spec_gen` enforces 100% forward coverage, 0 orphan/duplicate keys, exact
     precondition counts, and exact `OgmrStatus` matrix code alignment). -/
 @[ogmr_zh_registry funcSpecZh]
@@ -1165,7 +1222,7 @@ def funcSpecZhEntries : List (String × (String × List String × List (String �
        ("OGMR_STATUS_INVALID_ARGUMENT", "`builder == NULL`。"),
        ("OGMR_STATUS_REENTRANT_CALL", "同线程分配器回调重入该 `builder`。")])),
   ("ogmrGraphBuilderBuild", (
-      "校验并将暂存节点、子图实例与信道编译为不可变 `OgmrGraph`，无损保留作者图面、直接子图实例 DAG 与双向溯源信息。通过向 Core IR 执行 1-ULP 向下权重投影（见第 1.1 节）容忍落在 `(1, 1 + n * 2^-52]` 内的出边 `(node, exit)` binary64 权重和，同时原样保留作者权重；凡 `entryCount >= 1` 均编译 Core IR，非空 0 入口图作为可复用子图成功构建（`entryCount == 0`，仅在 `ogmrExecutionCreate` 时拒绝）。保留先前暂存的作者内容，被接受时在入口处重置 `ogmrGraphBuilderGetLastError`，并在校验失败时记录结构化 `OgmrValidationError`（非校验类失败如 `outGraph == NULL` 返回 `OGMR_STATUS_INVALID_ARGUMENT` 或 `OGMR_STATUS_OUT_OF_MEMORY` 不生成校验错误）。",
+      "校验并将暂存节点、子图实例与信道编译为不可变 `OgmrGraph`，无损保留作者图面、直接子图实例 DAG 与双向溯源信息。通过向 Core IR 执行 1-ULP 向下权重投影（见第 1.1 节）容忍落在 `(1, 1 + n * 2^-52]` 内的出边 `(node, exit)` binary64 权重和，同时原样保留作者权重；凡 `entryCount >= 1` 均编译 Core IR，非空 0 入口图作为可复用子图成功构建（`entryCount == 0`，在 `ogmrAdapterValidateGraph` 与 `ogmrExecutionCreate` 时拒绝）。保留先前暂存的作者内容，被接受时在入口处重置 `ogmrGraphBuilderGetLastError`，并在校验失败时记录结构化 `OgmrValidationError`（非校验类失败如 `outGraph == NULL` 返回 `OGMR_STATUS_INVALID_ARGUMENT` 或 `OGMR_STATUS_OUT_OF_MEMORY` 不生成校验错误）。",
       ["`builder` 与 `outGraph` 必须非 `NULL`（入口处 `*outGraph` 清零为 `NULL`）。"],
       [("OGMR_STATUS_OK", "不可变 `OgmrGraph` 编译成功（当且仅当 `ogmrGraphGetEntryCount(*outGraph) >= 1` 时可直接执行）。"),
        ("OGMR_STATUS_INVALID_ARGUMENT", "`builder == NULL` 或 `outGraph == NULL`。"),
@@ -1253,63 +1310,63 @@ def funcSpecZhEntries : List (String × (String × List String × List (String �
        ("OGMR_STATUS_INVALID_ARGUMENT", "`graph == NULL` 或 `sink == NULL`。"),
        ("OGMR_STATUS_OUT_OF_MEMORY", "序列化 JSON 期间内存分配失败（不调用 `sink`）。")])),
 
-  -- 5.6 AdapterBuilder & Stateless Immutable Adapter (16)
+  -- 5.6 AdapterBuilder & Stateless Immutable Adapter (23)
   ("ogmrAdapterBuilderCreate", (
-      "创建关联至 `context` 的 `OgmrAdapterBuilder`（所有回调初始为 `NULL`）。",
+      "创建关联至 `context` 的 `OgmrAdapterBuilder`（所有回调与特化处理器均清空，`strictFlags = OGMR_ADAPTER_STRICT_NONE`，`unhandledLocusPolicy = OGMR_UNHANDLED_LOCUS_POLICY_REST`）。",
       ["`context` 与 `outBuilder` 必须非 `NULL`（入口处 `*outBuilder` 清零为 `NULL`）。"],
       [("OGMR_STATUS_OK", "适配器构建器创建成功。"),
        ("OGMR_STATUS_INVALID_ARGUMENT", "`context == NULL` 或 `outBuilder == NULL`。"),
        ("OGMR_STATUS_OUT_OF_MEMORY", "内存分配失败。")])),
   ("ogmrAdapterBuilderSetInChannelOpen", (
-      "在 `builder` 上设置或清除（`NULL` 表示默认 `+INFINITY` 带宽、`outLocus = inLocus`、保持开放）可选 `inChannelOpen` 回调。",
+      "在 `builder` 上设置或清除（`NULL` 表示默认 `+INFINITY` 带宽、`outLocus = inLocus`、保持开放）可选全局回退 `inChannelOpen` 回调。",
       ["`builder` 必须非 `NULL`（`fn` 可为 `NULL` 以使用默认开启行为）。"],
       [("OGMR_STATUS_OK", "回调更新成功。"),
        ("OGMR_STATUS_INVALID_ARGUMENT", "`builder == NULL`。"),
        ("OGMR_STATUS_REENTRANT_CALL", "同线程分配器回调重入该 `builder`。")])),
   ("ogmrAdapterBuilderSetInChannelStep", (
-      "在 `builder` 上设置或清除（`NULL`）必填 `inChannelStep` 回调。",
+      "在 `builder` 上设置或清除（`NULL`）全局回退 `inChannelStep` 回调（配置了全局 `inChannelOpen`/`inChannelClose` 或未注册任何特化 `IN` 处理器时必填）。",
       ["`builder` 必须非 `NULL`（`fn` 可为 `NULL` 以清除）。"],
       [("OGMR_STATUS_OK", "回调更新成功。"),
        ("OGMR_STATUS_INVALID_ARGUMENT", "`builder == NULL`。"),
        ("OGMR_STATUS_REENTRANT_CALL", "同线程分配器回调重入该 `builder`。")])),
   ("ogmrAdapterBuilderSetInChannelClose", (
-      "在 `builder` 上设置或清除（`NULL` 表示空操作）可选 `inChannelClose` 回调。",
+      "在 `builder` 上设置或清除（`NULL` 表示空操作）可选全局回退 `inChannelClose` 回调。",
       ["`builder` 必须非 `NULL`（`fn` 可为 `NULL` 以忽略 `IN` 关闭事件）。"],
       [("OGMR_STATUS_OK", "回调更新成功。"),
        ("OGMR_STATUS_INVALID_ARGUMENT", "`builder == NULL`。"),
        ("OGMR_STATUS_REENTRANT_CALL", "同线程分配器回调重入该 `builder`。")])),
   ("ogmrAdapterBuilderSetOutChannelOpen", (
-      "在 `builder` 上设置或清除（`NULL`）必填 `outChannelOpen` 回调（仅在 `conceptId != 0` 的 `OUT(concept)` 上调用）。",
+      "在 `builder` 上设置或清除（`NULL`）全局回退 `outChannelOpen` 回调（仅在 `conceptId != 0` 的 `OUT(concept)` 上调用；构建时全局 4 项 `OUT` 回调须全设或全为 `NULL`）。",
       ["`builder` 必须非 `NULL`（`fn` 可为 `NULL` 以清除）。"],
       [("OGMR_STATUS_OK", "回调更新成功。"),
        ("OGMR_STATUS_INVALID_ARGUMENT", "`builder == NULL`。"),
        ("OGMR_STATUS_REENTRANT_CALL", "同线程分配器回调重入该 `builder`。")])),
   ("ogmrAdapterBuilderSetOutChannelPulse", (
-      "在 `builder` 上设置或清除（`NULL`）必填 `outChannelPulse` 回调（处理 `PULSE` 且 `B_eff == +INFINITY` 的瞬时脉冲以及离散 `OUT(NONE)`）。",
+      "在 `builder` 上设置或清除（`NULL`）全局回退 `outChannelPulse` 回调（处理 `PULSE` 且 `B_eff == +INFINITY` 的瞬时脉冲以及离散 `OUT(NONE)`；构建时全局 4 项 `OUT` 回调须全设或全为 `NULL`）。",
       ["`builder` 必须非 `NULL`（`fn` 可为 `NULL` 以清除）。"],
       [("OGMR_STATUS_OK", "回调更新成功。"),
        ("OGMR_STATUS_INVALID_ARGUMENT", "`builder == NULL`。"),
        ("OGMR_STATUS_REENTRANT_CALL", "同线程分配器回调重入该 `builder`。")])),
   ("ogmrAdapterBuilderSetOutChannelStream", (
-      "在 `builder` 上设置或清除（`NULL`）必填 `outChannelStream` 回调（处理 `CONTINUOUS`、有限带宽 `PULSE` 以及合并的连续 `OUT(NONE)`）。",
+      "在 `builder` 上设置或清除（`NULL`）全局回退 `outChannelStream` 回调（处理 `CONTINUOUS`、有限带宽 `PULSE` 以及合并的连续 `OUT(NONE)`；构建时全局 4 项 `OUT` 回调须全设或全为 `NULL`）。",
       ["`builder` 必须非 `NULL`（`fn` 可为 `NULL` 以清除）。"],
       [("OGMR_STATUS_OK", "回调更新成功。"),
        ("OGMR_STATUS_INVALID_ARGUMENT", "`builder == NULL`。"),
        ("OGMR_STATUS_REENTRANT_CALL", "同线程分配器回调重入该 `builder`。")])),
   ("ogmrAdapterBuilderSetOutChannelClose", (
-      "在 `builder` 上设置或清除（`NULL`）必填 `outChannelClose` 回调（自然终止与取消时与 `outChannelOpen` 1:1 配对；`ogmrExecutionRelease` 跳过回调；`OUT(NONE)` 不调用）。",
+      "在 `builder` 上设置或清除（`NULL`）全局回退 `outChannelClose` 回调（自然终止与取消时与 `outChannelOpen` 1:1 配对；`ogmrExecutionRelease` 跳过回调；`OUT(NONE)` 不调用；构建时全局 4 项 `OUT` 回调须全设或全为 `NULL`）。",
       ["`builder` 必须非 `NULL`（`fn` 可为 `NULL` 以清除）。"],
       [("OGMR_STATUS_OK", "回调更新成功。"),
        ("OGMR_STATUS_INVALID_ARGUMENT", "`builder == NULL`。"),
        ("OGMR_STATUS_REENTRANT_CALL", "同线程分配器回调重入该 `builder`。")])),
   ("ogmrAdapterBuilderSetMergeLoci", (
-      "在 `builder` 上设置或清除可选 N 元 `mergeLoci` 回调。每当 `mergeLoci` 为 `NULL`、返回 `OGMR_FALSE` 或未成功调用 `ogmrLocusSinkWrite` 时，核心采用确定性首现最大权重回退。",
+      "在 `builder` 上设置或清除可选全局 N 元 `mergeLoci` 回调（无按 Locus `mergeLociForLocus` 覆盖适用时调用）。每当 `mergeLoci` 为 `NULL`、返回 `OGMR_FALSE` 或未成功调用 `ogmrLocusSinkWrite` 时，核心采用确定性首现最大权重回退。",
       ["`builder` 必须非 `NULL`（`fn` 可为 `NULL` 以选择确定性首现最大权重回退）。"],
       [("OGMR_STATUS_OK", "回调更新成功。"),
        ("OGMR_STATUS_INVALID_ARGUMENT", "`builder == NULL`。"),
        ("OGMR_STATUS_REENTRANT_CALL", "同线程分配器回调重入该 `builder`。")])),
   ("ogmrAdapterBuilderSetDiagnostic", (
-      "在 `builder` 上设置或清除（`NULL`）可选的运行时钳制与激活上限 `diagnostic` 回调。",
+      "在 `builder` 上设置或清除（`NULL`）可选的运行时钳制、激活上限与未匹配 Locus `diagnostic` 回调。",
       ["`builder` 必须非 `NULL`（`fn` 可为 `NULL` 以关闭诊断）。"],
       [("OGMR_STATUS_OK", "回调更新成功。"),
        ("OGMR_STATUS_INVALID_ARGUMENT", "`builder == NULL`。"),
@@ -1320,19 +1377,64 @@ def funcSpecZhEntries : List (String × (String × List String × List (String �
       [("OGMR_STATUS_OK", "回调更新成功。"),
        ("OGMR_STATUS_INVALID_ARGUMENT", "`builder == NULL`。"),
        ("OGMR_STATUS_REENTRANT_CALL", "同线程分配器回调重入该 `builder`。")])),
+  ("ogmrAdapterBuilderSetStrictFlags", (
+      "在 `builder` 上设置 5 位 `OgmrAdapterStrictFlags` 掩码，控制静态图覆盖校验与运行时处理器分发允许的全局/通配回退范围（默认 `OGMR_ADAPTER_STRICT_NONE = 0`；`ogmrAdapterBuilderClear` 将其重置为 `0`）。拒绝任何超出 `OGMR_ADAPTER_STRICT_ALL`（`0x1F`）的未知位。",
+      ["`builder` 必须非 `NULL`。",
+       "`(strictFlags & ~OGMR_ADAPTER_STRICT_ALL) == 0`。"],
+      [("OGMR_STATUS_OK", "覆盖限制标记更新成功。"),
+       ("OGMR_STATUS_INVALID_ARGUMENT", "`builder == NULL`，或设置了未知位（`(strictFlags & ~OGMR_ADAPTER_STRICT_ALL) != 0`）。"),
+       ("OGMR_STATUS_REENTRANT_CALL", "同线程分配器回调重入该 `builder`。")])),
+  ("ogmrAdapterBuilderSetUnhandledLocusPolicy", (
+      "在 `builder` 上设置到达 `OUT(concept)` 信道分类后的 `locusTag` 无匹配处理器时的运行时路由策略（默认 `OGMR_UNHANDLED_LOCUS_POLICY_REST`；`ogmrAdapterBuilderClear` 将其重置为 `REST`）。",
+      ["`builder` 必须非 `NULL`。",
+       "`policy` 必须为 `OGMR_UNHANDLED_LOCUS_POLICY_REST`（`0`）或 `OGMR_UNHANDLED_LOCUS_POLICY_OUT_NONE`（`1`）。"],
+      [("OGMR_STATUS_OK", "未匹配 Locus 路由策略更新成功。"),
+       ("OGMR_STATUS_INVALID_ARGUMENT", "`builder == NULL` 或未知 `policy` 枚举值。"),
+       ("OGMR_STATUS_REENTRANT_CALL", "同线程分配器回调重入该 `builder`。")])),
+  ("ogmrAdapterBuilderSetClassifyLocus", (
+      "在 `builder` 上设置或清除（`NULL` 表示关闭分类，所有 Locus 均视为标签 `0`）可选无状态 `classifyLocus` 回调。为 `NULL` 时，按 Locus 特化（`locusTag != 0`）处理器与 `mergeLociForLocus` 覆盖不可达且不计入静态图覆盖。",
+      ["`builder` 必须非 `NULL`（`fn` 可为 `NULL` 以关闭 Locus 分类）。"],
+      [("OGMR_STATUS_OK", "分类器回调更新成功。"),
+       ("OGMR_STATUS_INVALID_ARGUMENT", "`builder == NULL`。"),
+       ("OGMR_STATUS_REENTRANT_CALL", "同线程分配器回调重入该 `builder`。")])),
+  ("ogmrAdapterBuilderSetInHandler", (
+      "在 `builder` 上注册、替换或移除（`handler == NULL`，幂等）键为 `(locusTag, measureId)` 的特化 `IN` 信道处理器包（`locusTag == 0` 匹配任意 Locus；`measureId` 须非零）。开启期优先级：`(L, m)`（`L != 0` 时）> `(0, m)` > 全局 `(0, 0)`（未设 `STRICT_IN` 时）。",
+      ["`builder` 必须非 `NULL` 且 `measureId != OGMR_MEASURE_ID_NONE`。",
+       "若 `handler != NULL`，`handler->step` 必须非 `NULL`（`handler->open` 与 `handler->close` 可选）；`handler == NULL` 移除 `(locusTag, measureId)` 的注册。"],
+      [("OGMR_STATUS_OK", "特化 IN 处理器注册、替换或移除成功。"),
+       ("OGMR_STATUS_INVALID_ARGUMENT", "`builder == NULL`、`measureId == OGMR_MEASURE_ID_NONE`，或 `handler != NULL && handler->step == NULL`。"),
+       ("OGMR_STATUS_REENTRANT_CALL", "同线程分配器回调重入该 `builder`。"),
+       ("OGMR_STATUS_OUT_OF_MEMORY", "插入处理器条目时内存分配失败。")])),
+  ("ogmrAdapterBuilderSetOutHandler", (
+      "在 `builder` 上注册、替换或移除（`handler == NULL`，幂等）键为 `(locusTag, measureId, conceptId)` 的特化 `OUT` 处理器包。当 `conceptId != 0`（`OUT(concept)`）时，`locusTag` 与 `measureId` 均可为 `0` 或非零，`handler != NULL` 要求全部 4 个回调（`open`、`pulse`、`stream`、`close`）非 `NULL`。当 `conceptId == 0`（`OUT(NONE)`）时，键 `(0, 0, 0)`、`(0, m, 0)`、`(L, m, 0)` 合法，拒绝 `(L != 0, 0, 0)` 以消除菱形歧义，且 `handler != NULL` 要求 `open == NULL && close == NULL && pulse != NULL && stream != NULL`。",
+      ["`builder` 必须非 `NULL`。",
+       "当 `conceptId == OGMR_CONCEPT_ID_NONE` 时，禁止 `(locusTag != 0 && measureId == OGMR_MEASURE_ID_NONE)`。",
+       "若 `handler != NULL`：`conceptId != 0` 要求 `open`、`pulse`、`stream`、`close` 全部非 `NULL`；`conceptId == 0` 要求 `open` 与 `close` 为 `NULL` 且 `pulse` 与 `stream` 非 `NULL`。"],
+      [("OGMR_STATUS_OK", "特化 OUT 处理器注册、替换或移除成功。"),
+       ("OGMR_STATUS_INVALID_ARGUMENT", "`builder == NULL`、非法 `OUT(NONE)` 键 `(locusTag != 0, 0, 0)`，或 `*handler` 回调空/非空组合非法。"),
+       ("OGMR_STATUS_REENTRANT_CALL", "同线程分配器回调重入该 `builder`。"),
+       ("OGMR_STATUS_OUT_OF_MEMORY", "插入处理器条目时内存分配失败。")])),
+  ("ogmrAdapterBuilderSetMergeLociForLocus", (
+      "在 `builder` 上为非零 `locusTag` 注册、替换或移除（`fn == NULL`，幂等）按 Locus 的 `mergeLoci` 覆盖回调。当 `classifyLocus != NULL` 且全部 `entryCount >= 2` 条待合并输入分类为同一非零 `locusTag` 时优先调用（若该覆盖返回 `OGMR_FALSE` 或未成功调用 `ogmrLocusSinkWrite`，核心直接回退至确定性首现最大权重条目而不调用全局 `mergeLoci`）；否则回退至全局 `mergeLoci` 及确定性首现最大权重规则。",
+      ["`builder` 必须非 `NULL` 且 `locusTag != 0`（`fn == NULL` 移除该 `locusTag` 的覆盖）。"],
+      [("OGMR_STATUS_OK", "按 Locus 的 mergeLoci 覆盖更新或移除成功。"),
+       ("OGMR_STATUS_INVALID_ARGUMENT", "`builder == NULL` 或 `locusTag == 0`。"),
+       ("OGMR_STATUS_REENTRANT_CALL", "同线程分配器回调重入该 `builder`。"),
+       ("OGMR_STATUS_OUT_OF_MEMORY", "插入覆盖条目时内存分配失败。")])),
   ("ogmrAdapterBuilderClear", (
-      "将 `builder` 上所有已配置回调（含可选 `cancelResidual`）清零为 `NULL` 并保留 `OgmrContext` 绑定；已构建的 `OgmrAdapter` 不受影响。",
+      "清空 `builder` 上全部全局回调、特化 `IN`/`OUT` 处理器、`classifyLocus`、`mergeLociForLocus` 覆盖，并将 `strictFlags` 重置为 `OGMR_ADAPTER_STRICT_NONE`（`0`）、`unhandledLocusPolicy` 重置为 `OGMR_UNHANDLED_LOCUS_POLICY_REST`（`0`），同时保留 `OgmrContext` 绑定；已构建的 `OgmrAdapter` 不受影响。",
       ["`builder` 必须非 `NULL`。"],
       [("OGMR_STATUS_OK", "适配器构建器已清空待复用。"),
        ("OGMR_STATUS_INVALID_ARGUMENT", "`builder == NULL`。"),
        ("OGMR_STATUS_REENTRANT_CALL", "同线程分配器回调重入该 `builder`。")])),
   ("ogmrAdapterBuilderBuild", (
-      "校验 `inChannelStep`、`outChannelOpen`、`outChannelPulse`、`outChannelStream` 与 `outChannelClose` 均已配置，并编译无状态不可变 `OgmrAdapter`。构建器保持配置不变。",
+      "校验全局/特化处理器完整性并编译可跨执行实例与世界复用的无状态不可变 `OgmrAdapter`。全局 `IN` 回退须合法（`inChannelStep != NULL`）或完全未设置（`inChannelOpen == NULL && inChannelStep == NULL && inChannelClose == NULL` 且已通过 `ogmrAdapterBuilderSetInHandler` 注册至少一项特化处理器）；全局 `OUT` 回退须全部 4 项非 `NULL` 或全部 4 项为 `NULL`。部分配置的全局 `IN`/`OUT` 回调集及缺少任何 `IN` 处理器的配置均返回 `OGMR_STATUS_VALIDATION_FAILED`。构建器保持配置不变。",
       ["`builder` 与 `outAdapter` 必须非 `NULL`（入口处 `*outAdapter` 清零为 `NULL`）。",
-       "`inChannelStep`、`outChannelOpen`、`outChannelPulse`、`outChannelStream` 与 `outChannelClose` 均须非 `NULL`（`inChannelOpen`、`inChannelClose`、`mergeLoci`、`diagnostic` 与 `cancelResidual` 可选）。"],
+       "全局 `IN` 回调须满足 `inChannelStep != NULL`，或全部 3 项全局 `IN` 回调均为 `NULL` 且已注册至少一项特化 `IN` 处理器。",
+       "全局 `OUT` 回调（`outChannelOpen`、`outChannelPulse`、`outChannelStream`、`outChannelClose`）须全为非 `NULL` 或全为 `NULL`。"],
       [("OGMR_STATUS_OK", "无状态不可变 `OgmrAdapter` 编译成功并写入 `*outAdapter`。"),
        ("OGMR_STATUS_INVALID_ARGUMENT", "`builder == NULL` 或 `outAdapter == NULL`。"),
-       ("OGMR_STATUS_VALIDATION_FAILED", "至少一个必填回调（`inChannelStep`、`outChannelOpen`、`outChannelPulse`、`outChannelStream`、`outChannelClose`）为 `NULL`。"),
+       ("OGMR_STATUS_VALIDATION_FAILED", "部分配置全局 `IN` 回调（`inChannelStep == NULL` 但 `inChannelOpen` 或 `inChannelClose` 非 `NULL`）、部分配置全局 `OUT` 回调（仅设置 4 项中的 1 至 3 项），或既无全局 `inChannelStep` 也未注册任何特化 `IN` 处理器。"),
        ("OGMR_STATUS_REENTRANT_CALL", "同线程分配器回调重入该 `builder`。"),
        ("OGMR_STATUS_OUT_OF_MEMORY", "内存分配失败。")])),
   ("ogmrAdapterBuilderRelease", (
@@ -1343,6 +1445,13 @@ def funcSpecZhEntries : List (String × (String × List String × List (String �
       "原子递增无状态不可变 `OgmrAdapter` 的引用计数（`NULL` 安全空操作）。",
       ["`adapter` 可为 `NULL`。"],
       [])),
+  ("ogmrAdapterValidateGraph", (
+      "纯只读、线程安全的前置校验函数，执行与 `ogmrExecutionCreate` 完全一致的静态覆盖检查：校验 `adapter` 与 `graph` 同属同一 `OgmrContext`、`ogmrGraphGetEntryCount(graph) >= 1`，并在经编译投影后的图上按 `adapter` 的 `strictFlags`、`classifyLocus` 与 `unhandledLocusPolicy` 检查每条自动 `IN` 入口、每个 `OUT(concept)` 节点以及全部五类静态 `OUT(NONE)` 发射源均已覆盖（当 `classifyLocus == NULL` 或启用 `OGMR_ADAPTER_STRICT_LOCUS_TOTAL` 时，`L != 0` 处理器不计入静态覆盖）。五类静态 `OUT(NONE)` 发射源包括：（1）binary64 1-ULP 向下投影后不完整的路由分流（无概念 `NONE` 或概念 `MATCH`/`REST` 权重和 `< 1.0`），（2）LIF 阈值存储或正漏出率（`threshold > 0.0` 或 `leak > 0.0`），（3）正权重边规范转换路由上的有损转换跳（含归属于边源节点 `nodeId` 的中间跳源测度），（4a）沿非 LIF 零延迟正权重边从任意有向非 LIF 零延迟环可达的非 LIF 节点（量子截断）及（4b）位于任意正权重无穷带宽有向环（含经 LIF 节点介导的环路）上的概念节点（重入阻断），（5）`unhandledLocusPolicy == OGMR_UNHANDLED_LOCUS_POLICY_OUT_NONE` 且通配 `(0, m, c)` 未覆盖的概念节点。`outError != NULL` 时在入口处清零，并在 `OGMR_STATUS_VALIDATION_FAILED` 时写入结构化错误详情。",
+      ["`adapter` 与 `graph` 必须非 `NULL` 且同属同一 `OgmrContext`。",
+       "`outError` 可选（允许 `NULL`；非 `NULL` 时在入口处全零初始化为 `OGMR_VALIDATION_ERROR_NONE`）。"],
+      [("OGMR_STATUS_OK", "`graph` 可执行（`entryCount >= 1`）且在 `adapter` 当前 `strictFlags`、`classifyLocus` 与 `unhandledLocusPolicy` 下被静态覆盖（非 `NULL` 时 `*outError` 已清零）。"),
+       ("OGMR_STATUS_INVALID_ARGUMENT", "`adapter == NULL`、`graph == NULL` 或跨上下文 `adapter` / `graph`。"),
+       ("OGMR_STATUS_VALIDATION_FAILED", "`graph` 不含自动 `IN` 入口（`OGMR_VALIDATION_ERROR_EMPTY_GRAPH`），或存在未静态覆盖的自动 `IN` 入口（`OGMR_VALIDATION_ERROR_UNHANDLED_IN_MEASURE`）、`OUT(concept)` 节点（`OGMR_VALIDATION_ERROR_UNHANDLED_OUT_CONCEPT`）或可发出 `OUT(NONE)` 的节点/有损转换跳（`OGMR_VALIDATION_ERROR_UNHANDLED_OUT_NONE`），非 `NULL` 时写入 `*outError`。")])),
   ("ogmrAdapterRelease", (
       "原子递减无状态不可变 `OgmrAdapter` 的引用计数（`NULL` 安全空操作；由活跃执行实例内部保活）。",
       ["`adapter` 可为 `NULL`。"],
@@ -1428,13 +1537,13 @@ def funcSpecZhEntries : List (String × (String × List String × List (String �
 
   -- 5.8 Execution Lifecycle (5)
   ("ogmrExecutionCreate", (
-      "绑定同上下文的可执行 `graph`（`ogmrGraphGetEntryCount(graph) >= 1`）与 `adapter` 并拷贝 `*desc`（含 `initialLocus` 字节），创建 `ACTIVE` 态 `OgmrExecution`。不触发任何适配器回调；自动 `IN` 信道于首次 `ogmrExecutionStep` 开启；传入 0 入口可复用子图时返回 `OGMR_STATUS_VALIDATION_FAILED`。",
+      "绑定同上下文的可执行 `graph`（`ogmrGraphGetEntryCount(graph) >= 1`）与 `adapter` 并拷贝 `*desc`（含 `initialLocus` 字节），创建 `ACTIVE` 态 `OgmrExecution`。分配运行状态前执行与 `ogmrAdapterValidateGraph` 相同的静态覆盖校验，不触发任何适配器回调；自动 `IN` 信道于首次 `ogmrExecutionStep` 开启；传入 0 入口图或在 `adapter` 的 `strictFlags`/`classifyLocus`/`unhandledLocusPolicy` 下覆盖不足时返回 `OGMR_STATUS_VALIDATION_FAILED`。",
       ["`graph`、`adapter` 与 `outExecution` 必须非 `NULL`（入口处 `*outExecution` 清零为 `NULL`），且 `graph` 与 `adapter` 须同属一个 `OgmrContext`。",
-       "`graph` 必须至少包含一个自动 `IN` 入口（`ogmrGraphGetEntryCount(graph) >= 1`）；0 入口可复用子图返回 `OGMR_STATUS_VALIDATION_FAILED`。",
+       "`graph` 必须至少包含一个自动 `IN` 入口（`ogmrGraphGetEntryCount(graph) >= 1`）并通过 `ogmrAdapterValidateGraph(adapter, graph, ...)`。",
        "`desc` 可为 `NULL`（默认空 `initialLocus`、`sourceTag = 0`、`OGMR_STEP_MODE_FIXED`）；若非 `NULL`，其 `initialLocus` 与 `stepMode` 须合法。"],
       [("OGMR_STATUS_OK", "活跃执行实例创建成功并写入 `*outExecution`。"),
        ("OGMR_STATUS_INVALID_ARGUMENT", "空必填指针、跨上下文 `graph`/`adapter`、非法 `initialLocus` 或未知 `stepMode`。"),
-       ("OGMR_STATUS_VALIDATION_FAILED", "`graph` 不含自动 `IN` 入口（`ogmrGraphGetEntryCount(graph) == 0`；合法可复用子图不可直接执行）。"),
+       ("OGMR_STATUS_VALIDATION_FAILED", "`graph` 不含自动 `IN` 入口（`ogmrGraphGetEntryCount(graph) == 0`），或 `adapter` 在当前 `strictFlags`、`classifyLocus` 与 `unhandledLocusPolicy` 下未通过静态图覆盖校验（可通过 `ogmrAdapterValidateGraph` 查询详情）。"),
        ("OGMR_STATUS_OUT_OF_MEMORY", "内存分配失败。")])),
   ("ogmrExecutionStep", (
       "以有限时间步长 `dTau >= 0.0` 推进活跃 `OgmrExecution`，将 `userdata` 透传给本次调用期间触发的全部适配器回调。零时长步进（`dTau == 0.0`）提供零有限带宽传输容量：开放 `IN` 信道仍接收零预算步进，瞬时工作与显式关闭/解封可运行，且 Stage 3 保护连续概念信道免于常规排空关闭（见 Tier 1 第 4 节）。",
@@ -1542,16 +1651,16 @@ def operationalRoleZhEntries : List (String × (String × String × String)) := 
 def interfaceProfileZhEntries : List (String × (String × String × String)) := [
   ("coreMinimal", (
       "核心最小接口",
-      "`Context`、`Lexicon`、`Graph`、无状态 10 回调 `Adapter`（5 项必填、5 项可选）、`Execution` 生命周期（`Create`/`Step`/`Cancel`/`Release`/`GetState`）、值类型 `ChannelId`、4 类回调作用域令牌与只读查询。",
-      "Core v1.0 一致性必选；1.x 内保持稳定。")),
+      "`Context`、`Lexicon`、`Graph`、无状态 `Adapter`（10 项传统全局回退回调加可选 `classifyLocus`，共 11 类回调，并支持增量 `(LocusTag, MeasureId, ConceptId)` 处理器特化、`AdapterStrictFlags`、`UnhandledLocusPolicy`、按 Locus `mergeLoci` 与 `ValidateGraph`）、`Execution` 生命周期（`Create`/`Step`/`Cancel`/`Release`/`GetState`）、值类型 `ChannelId`、4 类回调作用域令牌与只读查询。",
+      "Core 1.x 一致性必选（相对 v1.0 纯增量并保持源码/二进制兼容）；1.x 内保持稳定。")),
   ("stdAuthoring", (
       "模块化作者层",
       "多源 `Lexicon` 导入（菱形幂等）、统一 `GraphBuilder`（`AddNode`/`AddInstance`/`GetInstanceNode`/`AddChannel`）、无环子图实例 DAG、冷路径溯源查询、1-ULP 向下权重投影、`GetLastError` 与 `Clear`。",
-      "Core v1.0 一致性必选；降阶至 Core IR 同时保持运行期回调正交性。")),
+      "Core 1.x 一致性必选；降阶至 Core IR 同时保持运行期回调正交性。")),
   ("jsonInterchange", (
       "JSON 互换层",
       "规范 `ogmr-lexicon/1.0.0` 与递归 `ogmr-graph/1.0.0`（内联 `subgraphs` 深至 64 层、对称 `from`/`to` 端点、可选 `id`/`lexicon` 元数据）、原子 `LoadJson` 与规范 `DumpJson`。",
-      "Core v1.0 一致性必选；词法解析与 JSON Schema 校验位于宿主互换边界。")),
+      "Core 1.x 一致性必选；词法解析与 JSON Schema 校验位于宿主互换边界。")),
   ("futureSugar", (
       "未来扩展与语法糖",
       "高层构建器、批量辅助接口、强类型包装与领域专用加载器。",
@@ -1563,8 +1672,8 @@ def abstractObjectZhEntries : List (String × (String × String × String)) := [
   ("Context",        ("Context", "核心", "根共享句柄，管理分配策略、步进保护阈值与全局测度/概念 ID 命名空间。支持并发共享使用；只要仍有依赖对象引用即保持存活，释放顺序任意。")),
   ("Lexicon",        ("Lexicon", "核心", "不可变无套利词典，预计算最优转换路由。支持无锁并发读取；只要仍有依赖的构建器、`Graph` 或 `Execution` 引用即保持存活，释放顺序任意。")),
   ("Graph",          ("Graph",   "核心 / 作者层", "不可变已编译 `Graph` 资产，保留作者拓扑、无环子图实例 DAG、双向溯源与（`entryCount >= 1` 时的）可执行 Core IR。任意 `entryCount >= 0` 均可经 `AddInstance` 复用，`entryCount >= 1` 时可执行；支持无锁并发读取，释放顺序任意。`InstanceInfo.graph` 返回的借用子图仅在父图存活期间有效，超出父生命周期存储前须保留独立所有权。")),
-  ("Adapter",        ("Adapter", "核心", "无状态不可变 10 回调分发表（5 项必填、5 项可选；见第 3.3 节），在 `Execution.Create` 时绑定。缺少必填回调时构建 `Adapter` 返回 `VALIDATION_FAILED`。可跨世界与并发执行实例安全共享，释放顺序任意。")),
-  ("Execution",      ("Execution", "核心", "独占所有权的可变运行实例，由可执行 `Graph`（`entryCount >= 1`；0 入口图返回 `VALIDATION_FAILED`）创建。每次 `Step`/`Cancel` 接收实时世界状态，`Create`/`Release` 零回调，按实例非重入。抽象 `GetState` 对哨兵 `0` 及不存在或已释放 ID 返回 `FINISHED`；具体绑定须使已释放句柄失效，不得解引用已销毁对象。")),
+  ("Adapter",        ("Adapter", "核心", "无状态不可变回调分发表，组合可选全局回退与按 `(LocusTag, MeasureId, ConceptId)` 特化的 `IN`/`OUT`/`mergeLoci` 处理器、`AdapterStrictFlags`、可选 `classifyLocus` 与 `UnhandledLocusPolicy`（见第 2.3 节与第 3.3 节）。支持只读 `ValidateGraph` 前置覆盖检查；部分全局回调集或缺少任何 `IN` 处理器时构建返回 `VALIDATION_FAILED`。可跨世界与并发执行实例安全共享，释放顺序任意。")),
+  ("Execution",      ("Execution", "核心", "独占所有权的可变运行实例，由可执行 `Graph`（`entryCount >= 1` 且通过 `Adapter.ValidateGraph` 覆盖检查，否则返回 `VALIDATION_FAILED`）创建。每次 `Step`/`Cancel` 接收实时世界状态，`Create`/`Release` 零回调，按实例非重入。抽象 `GetState` 对哨兵 `0` 及不存在或已释放 ID 返回 `FINISHED`；具体绑定须使已释放句柄失效，不得解引用已销毁对象。")),
   ("CallbackTokens", ("OpenScope / InScope / OutScope / LocusSink", "核心", "非拥有栈帧令牌，仅在签发它的 `Context` 的当前开启、输入步进、输出步进（`OUT(NONE)` 不签发写令牌）或 `mergeLoci` 回调期间有效。缺失令牌返回 `INVALID_ARGUMENT`，过期令牌返回 `INVALID_STATE`。")),
   ("Builders",       ("LexiconBuilder / GraphBuilder / AdapterBuilder", "核心 / 作者层", "与 `Lexicon`、`Graph`、`Adapter` 1:1 配对的独占可变构建器。跨线程访问须外部同步，`Build` 后保留暂存状态，经 `Clear` 重置。作者层构建器（`LexiconBuilder`、`GraphBuilder`）还支持原子 `LoadJson` 替换与结构化 `GetLastError` 诊断（见第 4 节）。"))
 ]
@@ -1574,7 +1683,7 @@ def abstractStatusZhEntries : List (String × String) := [
   ("ok",               "操作成功。"),
   ("invalidArgument",  "缺少必填输入、缺失作用域回调令牌（含只读 `OUT(NONE)`）、空名称、采用拒绝策略的标量参数越界或非有限（见第 5.2 节）、0 基位置索引越界（未知非零领域 ID 返回 `NOT_FOUND`）、跨上下文资产或活跃外部回调令牌，或哨兵 `0` ID。"),
   ("invalidState",     "回调令牌已过期（无论原属哪个上下文）、终态 `Execution`（`FINISHED`/`CANCELLED`），或当前回调角色不允许的操作。"),
-  ("validationFailed", "词典套利环、0 节点空图、次马尔可夫出边权重和超过 $1 + n \\cdot 2^{-52}$、测度转换不可达、非收缩零延迟环、向 `Execution.Create` 传入 0 入口 `Graph`、`Adapter` 缺少 5 项必填回调中的任一项（见第 3.3 节），或非法 JSON 载荷 / 循环子图引用。"),
+  ("validationFailed", "词典套利环、0 节点空图、次马尔可夫出边权重和超过 $1 + n \\cdot 2^{-52}$、测度转换不可达、非收缩零延迟环、`Adapter.ValidateGraph` 或 `Execution.Create` 中的 0 入口图或静态覆盖不足、`AdapterBuilder.Build` 中部分配置的全局回调集或缺失 `IN` 处理器，或非法 JSON 载荷 / 循环子图引用。"),
   ("alreadyExists",    "同一词典命名空间内名称重复，或原子 `Import` 中不同 ID 发生同名冲突。"),
   ("reentrantCall",    "对当前正处于 `Adapter` 回调中的 `Execution` 发起控制调用（`Step` 或 `Cancel`，直接或经嵌套回调）。自定义分配器回调重入可变构建器属于 Tier 3。"),
   ("notFound",         "只读查找查询中的未知非零领域 ID（测度、概念、节点或实例）或缺失符号名（位置索引越界返回 `INVALID_ARGUMENT`）。"),
@@ -1602,14 +1711,15 @@ def abstractFirewallZhEntries : List (String × (String × String × String)) :=
   ("supClamped",  ("`IN` `inChannelStep` 供给量", "`NaN`、$\\pm\\infty$、$< 0$ 或 $> \\text{budget}$", "非有限或 $< 0 \\to 0$；$> \\text{budget} \\to \\text{budget}$（$\\Delta\\tau = 0$ 时为 $0$）")),
   ("consClamped", ("`OUT(concept)` `outChannelPulse` / `outChannelStream` 消耗量", "`NaN`、$\\pm\\infty$、$< 0$ 或 $> \\text{budget}$", "非有限或 $< 0 \\to 0$；$> \\text{budget} \\to \\text{budget}$")),
   ("matchClamp",  ("单次输出回调（`outChannelPulse` / `outChannelStream`）内追加的增益", "单次输出结算内出现负原始增益或 $\\sum g_k > 1$", "将负原始增益钳制为 `0`；将该次结算内总和 $> 1$ 的正增益按比例归一化，保持两两比值不变")),
-  ("actLimit",    ("同步级联与因果波激活次数", "达到 `maxActivationsPerStep` 且仍有波任务未完成", "剩余就绪令牌与 LIF 节点保留至下一步"))
+  ("actLimit",       ("同步级联与因果波激活次数", "达到 `maxActivationsPerStep` 且仍有波任务未完成", "剩余就绪令牌与 LIF 节点保留至下一步")),
+  ("unhandledLocus", ("边界信道开启与 `OUT(NONE)` 分发（分类后的 `LocusTag`）", "分类后的运行时标签在当前覆盖限制标记下无匹配处理器", "发出 `UNHANDLED_LOCUS`（`reported = locusTag`、`clamped = 0`），跳过 `open`/`close`，按 `UnhandledLocusPolicy` 路由 `OUT(concept)`（走 `REST` 或直走 `OUT(NONE)`），以零供给关闭 `IN`，并将未匹配 `OUT(NONE)` 直接记入 `dissipated` 账目"))
 ]
 
 @[ogmr_zh_registry bindingProjectionRuleZh]
 def bindingProjectionRuleZhEntries : List (String × (String × String)) := [
   ("faithfulCore",
    ("忠实的核心语义与回调表面",
-    "保留零回调 `Execution.Create`/`Release`、`Step`/`Cancel` 按次传入宿主世界状态，以及暴露 5 项必填（`inChannelStep`、`outChannelOpen`、`outChannelPulse`、`outChannelStream`、`outChannelClose`）与 5 项可选（`inChannelOpen`、`inChannelClose`、`mergeLoci`、`diagnostic`、`cancelResidual`）回调的无状态不可变 `Adapter` 句柄。维护单调值类型 `ChannelId` 关联键（`0` 表示无信道）、跨物理回调投影的逻辑耗散记账、按执行实例非重入以及全部 8 个状态码结果。")),
+    "保留零回调 `Execution.Create`/`Release`、`Step`/`Cancel` 按次传入宿主世界状态，以及支持可选全局回退与按 `(LocusTag, MeasureId, ConceptId)` 特化的处理器、可选 `classifyLocus`、`AdapterStrictFlags`、`UnhandledLocusPolicy` 与 `Adapter.ValidateGraph` 的无状态不可变 `Adapter` 句柄。维护单调值类型 `ChannelId` 关联键（`0` 表示无信道）、开启期处理器固定、跨物理回调投影的逻辑耗散记账、按执行实例非重入以及全部 8 个状态码结果。")),
   ("graphOrthogonality",
    ("图正交性与 Locus 上下文隔离",
     "保持运行期 `Adapter` 回调独立于子图实例 ID、节点 ID、内部拓扑及下游出口权重（`FLOW`、`MATCH` 或 `REST`；`budget` 已扣除 `FLOW` 份额）。隔离上游 `inLocus` 与世界自有 `outLocus`（$x_{\\text{in}} \\perp x_{\\text{out}}$），并将静态图自省限定在回调之外的 `Graph` 冷路径查询中。")),
@@ -1676,8 +1786,8 @@ def tcbObligationZhEntries : List (String × String) := [
    "依赖对象内部保活与任意释放顺序的内存安全"),
   ("NULL-safe AddRef/Release no-ops and order-independent atomic reference counting",
    "`NULL` 安全 `AddRef`/`Release` 空操作与无序释放下的原子引用计数保活"),
-  ("ogmrAdapterBuilderBuild validation of all 5 required Adapter callbacks and stateless immutable OgmrAdapter compilation",
-   "`ogmrAdapterBuilderBuild` 对全部 5 项必填适配器回调的校验及无状态不可变 `OgmrAdapter` 编译"),
+  ("ogmrAdapterBuilderBuild validation of global fallback / specialized handler completeness (rejecting partial global IN or OUT callback sets) and stateless immutable OgmrAdapter compilation",
+   "`ogmrAdapterBuilderBuild` 对全局回退与特化处理器完整性的校验（拒绝部分配置的全局 `IN`/`OUT` 回调集）及无状态不可变 `OgmrAdapter` 编译"),
   ("Output-pointer clearing to NULL / 0 / zero-initialized struct on function entry",
    "全部输出句柄、值 ID 与输出结构体指针在函数入口先清零或全零初始化"),
   ("Read-only query bounds checks and borrowed view lifetime tied to owning immutable handle",
@@ -1814,11 +1924,11 @@ def zhStrings : SpecDocStrings :=
   -- 4. spec/interface.zh-CN.md
   , ifaceTitle               := s!"OGMR 抽象接口规范（v{versionString}）"
   , ifaceSubtitle            := "> Tier 2 — 语言无关对象模型、抽象 API、模块化构建、JSON 互换与回调权限"
-  , ifaceIntro               := "本文档定义 OGMR 的语言无关抽象接口：对象所有权与生命周期（第 2 节）、完整的抽象 API 与 10 回调契约（第 3 节）、模块化图组合与规范 JSON 互换（第 4 节）、状态码、标量输入值域与回调作用域权限（第 5 节），以及绑定投影要求（第 6 节）。\n\n运行时步进语义见 [runtime.zh-CN.md](runtime.zh-CN.md)，具体原生二进制 ABI 投影见 [c-api.zh-CN.md](c-api.zh-CN.md)，Lean 4 定理签名与宿主 TCB 清单见 [verification.zh-CN.md](verification.zh-CN.md)。"
+  , ifaceIntro               := "本文档定义 OGMR 的语言无关抽象接口：对象所有权、适配器特化与生命周期（第 2 节）、完整的抽象 API 与回调契约（第 3 节）、模块化图组合与规范 JSON 互换（第 4 节）、状态码、标量输入值域与回调作用域权限（第 5 节），以及绑定投影要求（第 6 节）。\n\n运行时步进语义见 [runtime.zh-CN.md](runtime.zh-CN.md)，具体原生二进制 ABI 投影见 [c-api.zh-CN.md](c-api.zh-CN.md)，Lean 4 定理签名与宿主 TCB 清单见 [verification.zh-CN.md](verification.zh-CN.md)。"
   , ifaceSec1Heading         := "1. 概览与执行流程"
-  , ifaceSec1Intro           := "OGMR 将已编译规则、无状态回调表、单次运行状态与宿主世界数据划分为四层：\n\n- **不可变编译资产**（`Lexicon`、`Graph`）：一次编译校验，支持多线程与多实例无锁共享。\n- **无状态回调表**（`Adapter`）：可复用的 10 回调分发接口（5 项必填、5 项可选），不持有世界状态。\n- **独占可变运行实例**（`Execution`）：维护单次执行的缓冲、累积器与单调 `ChannelId`。\n- **按次传入的宿主状态**（`world`）：每次调用 `Step(dTau, world)` 或 `Cancel(world)` 时现场传入，不存入 `Adapter` 或 `Execution`。"
-  , ifaceSec1Diagram         := "```text\nContext（分配策略、保护上限、全局 Measure/Concept ID 命名空间）\n  ├── LexiconBuilder  ──Build()──▶  Lexicon  （共享不可变，无锁并发读）\n  ├── GraphBuilder    ──Build()──▶  Graph    （共享不可变；可复用资产，可执行时含 Core IR）\n  ├── AdapterBuilder  ──Build()──▶  Adapter  （共享不可变，无状态 10 回调）\n  │\n  └── Execution.Create(Graph, Adapter)  [0 回调；要求 entryCount >= 1]\n        │\n        ├── Step(dTau, world)  ──▶  触发 Adapter 回调并签发栈帧作用域令牌：\n        │                             • inChannelOpen / outChannelOpen ──▶ OpenScope\n        │                             • inChannelStep                  ──▶ InScope\n        │                             • outChannelPulse / Stream       ──▶ OutScope（OUT(NONE) 不签发）\n        │                             • mergeLoci                      ──▶ LocusSink\n        │\n        ├── Cancel(world)      ──▶  1:1 关闭回调（CANCELLED）+ cancelResidual 排空\n        └── Release()          ──▶  0 回调（若需关闭通知，须先调用 Cancel）\n```"
-  , ifaceSec1Walkthrough     := "**5 步最小流程**\n\n一次完整执行从创建 `Context`、编译不可变资产推进到按步传入宿主世界并释放：\n\n```text\n// 1. 创建 Context（管理内存策略、步进保护上限与全局符号 ID）\nctx = Context.Create(config)                                     // 检查 status == OK\n\n// 2. 构建不可变 Lexicon（测度、转换边、概念）\nlexB = LexiconBuilder.Create(ctx)\nmana = lexB.AddMeasure(\"mana\")\nbolt = lexB.AddConcept(\"bolt\", allowedMeasures = [mana])\nlex  = lexB.Build()                                              // 检查 status == OK\n\n// 3. 构建不可变 Graph（直接节点与信道，或嵌套子图）\ngB  = GraphBuilder.Create(lex)\nsrc = gB.AddNode(measure = mana)                                 // 无概念且无入边 -> 自动 IN 入口\ndst = gB.AddNode(concept = bolt)                                 // 自动继承唯一绑定测度 \"mana\"\ngB.AddChannel(from = src, to = dst, exit = NONE, weight = 1.0)   // 0/省略内部带宽 -> 无界\ngraph = gB.Build()                                               // 检查 status == OK\n\n// 4. 构建无状态 Adapter（注册全部 5 项必填回调；5 项可选回调省略）\nadpB = AdapterBuilder.Create(ctx)\nadpB.SetInChannelStep(|world, info, inScope| { inScope.Supply(min(10.0, info.budget)); inScope.Close() })\nadpB.SetOutChannelOpen(|world, info, openScope| { /* 可选配置 B_eff / outLocus / Close */ })\nadpB.SetOutChannelPulse(|world, info, outScope| { if outScope != none: outScope.Consume(info.budget) })\nadpB.SetOutChannelStream(|world, info, outScope| { if outScope != none: outScope.Consume(info.budget) })\nadpB.SetOutChannelClose(|world, info| { /* 撤销可逆宿主效果 */ })\nadapter = adpB.Build()                                           // 检查 status == OK\n\n// 5. 创建 Execution（0 回调），传入实时 world 步进并释放\nexec = Execution.Create(graph, adapter, desc = { initialLocus }) // 检查 status == OK\nwhile exec.GetState() == ACTIVE:\n    status = exec.Step(dTau = 0.016, world = myWorld)            // 首次 Step 时开启自动 IN 信道\n    if status != OK: break                                       // 遇错（如 OUT_OF_MEMORY）停止循环\n// 如需提前中止并触发关闭/余量回调，先调用 exec.Cancel(world = myWorld) 再 Release\nexec.Release()                                                   // 0 回调；释放顺序任意\n```"
+  , ifaceSec1Intro           := "OGMR 将已编译规则、无状态回调表、单次运行状态与宿主世界数据划分为四层：\n\n- **不可变编译资产**（`Lexicon`、`Graph`）：一次编译校验，支持多线程与多实例无锁共享。\n- **无状态回调表**（`Adapter`）：可复用的回调分发表，组合可选全局回退与按 `(LocusTag, MeasureId, ConceptId)` 特化的处理器、可配置 `AdapterStrictFlags`、可选 `classifyLocus` 及 `UnhandledLocusPolicy`，不持有世界状态。\n- **独占可变运行实例**（`Execution`）：维护单次执行的缓冲、累积器与单调 `ChannelId`。\n- **按次传入的宿主状态**（`world`）：每次调用 `Step(dTau, world)` 或 `Cancel(world)` 时现场传入，不存入 `Adapter` 或 `Execution`。"
+  , ifaceSec1Diagram         := "```text\nContext（分配策略、保护上限、全局 Measure/Concept ID 命名空间）\n  ├── LexiconBuilder  ──Build()──▶  Lexicon  （共享不可变，无锁并发读）\n  ├── GraphBuilder    ──Build()──▶  Graph    （共享不可变；可复用资产，可执行时含 Core IR）\n  ├── AdapterBuilder  ──Build()──▶  Adapter  （共享不可变，无状态分发与特化处理器）\n  │                                   └── ValidateGraph(Graph)  [只读前置覆盖校验]\n  │\n  └── Execution.Create(Graph, Adapter)  [0 回调；静态覆盖校验 + entryCount >= 1]\n        │\n        ├── Step(dTau, world)  ──▶  触发 Adapter 回调并签发栈帧作用域令牌：\n        │                             • classifyLocus（可选）            ──▶ LocusTag（开启期固定）\n        │                             • inChannelOpen / outChannelOpen ──▶ OpenScope\n        │                             • inChannelStep                  ──▶ InScope\n        │                             • outChannelPulse / Stream       ──▶ OutScope（OUT(NONE) 不签发）\n        │                             • mergeLoci                      ──▶ LocusSink\n        │\n        ├── Cancel(world)      ──▶  1:1 关闭回调（CANCELLED）+ cancelResidual 排空\n        └── Release()          ──▶  0 回调（若需关闭通知，须先调用 Cancel）\n```"
+  , ifaceSec1Walkthrough     := "**5 步最小流程**\n\n一次完整执行从创建 `Context`、编译不可变资产推进到按步传入宿主世界并释放：\n\n```text\n// 1. 创建 Context（管理内存策略、步进保护上限与全局符号 ID）\nctx = Context.Create(config)                                     // 检查 status == OK\n\n// 2. 构建不可变 Lexicon（测度、转换边、概念）\nlexB = LexiconBuilder.Create(ctx)\nmana = lexB.AddMeasure(\"mana\")\nbolt = lexB.AddConcept(\"bolt\", allowedMeasures = [mana])\nlex  = lexB.Build()                                              // 检查 status == OK\n\n// 3. 构建不可变 Graph（直接节点与信道，或嵌套子图）\ngB  = GraphBuilder.Create(lex)\nsrc = gB.AddNode(measure = mana)                                 // 无概念且无入边 -> 自动 IN 入口\ndst = gB.AddNode(concept = bolt)                                 // 自动继承唯一绑定测度 \"mana\"\ngB.AddChannel(from = src, to = dst, exit = NONE, weight = 1.0)   // 0/省略内部带宽 -> 无界\ngraph = gB.Build()                                               // 检查 status == OK\n\n// 4. 构建无状态 Adapter（配置全局 IN/OUT 回退回调；特化处理器与可选钩子省略）\nadpB = AdapterBuilder.Create(ctx)\nadpB.SetInChannelStep(|world, info, inScope| { inScope.Supply(min(10.0, info.budget)); inScope.Close() })\nadpB.SetOutChannelOpen(|world, info, openScope| { /* 可选配置 B_eff / outLocus / Close */ })\nadpB.SetOutChannelPulse(|world, info, outScope| { if outScope != none: outScope.Consume(info.budget) })\nadpB.SetOutChannelStream(|world, info, outScope| { if outScope != none: outScope.Consume(info.budget) })\nadpB.SetOutChannelClose(|world, info| { /* 撤销可逆宿主效果 */ })\nadapter = adpB.Build()                                           // 检查 status == OK\n\n// 5. 创建 Execution（0 回调），传入实时 world 步进并释放\nexec = Execution.Create(graph, adapter, desc = { initialLocus }) // 检查 status == OK\nwhile exec.GetState() == ACTIVE:\n    status = exec.Step(dTau = 0.016, world = myWorld)            // 首次 Step 时开启自动 IN 信道\n    if status != OK: break                                       // 遇错（如 OUT_OF_MEMORY）停止循环\n// 如需提前中止并触发关闭/余量回调，先调用 exec.Cancel(world = myWorld) 再 Release\nexec.Release()                                                   // 0 回调；释放顺序任意\n```"
   , ifaceSec1ProfilesHead    := "1.1 接口分层"
   , colProfileClass          := "接口层级"
   , colProfileScope          := "覆盖能力"
@@ -1835,11 +1945,11 @@ def zhStrings : SpecDocStrings :=
   , ifaceSec3ApiHeading      := "3. 抽象 API 参考"
   , ifaceSec3ApiIntro        := "本节定义从具体语言绑定抽象出的完整语言无关操作表面。各绑定的引用计数、RAII 或垃圾回收机制、指针/长度视图以及输出参数约定属于 Tier 3（[c-api.zh-CN.md](c-api.zh-CN.md)）。"
   , ifaceSec3ApiTypesHead    := "3.1 值类型、标识符与枚举"
-  , ifaceSec3ApiTypesBody    := "#### 标识符与核心值类型\n\n| 类型 | 表示与语义 |\n|---|---|\n| `MeasureId` | 上下文全局 1 基单调标识符（`0` 表示无；在 `GraphBuilder.AddNode` 中，概念仅有一个允许测度时 `0` 自动继承该测度）。 |\n| `ConceptId` | 上下文全局 1 基单调标识符（`0` 表示无概念内部节点，或在输出回调中表示只读 `OUT(NONE)`）。 |\n| `NodeId` | 单个 `GraphBuilder` 或 `Graph` 内从 `1` 开始的统一节点标识符（`0` 表示无）。 |\n| `InstanceId` | 单个 `GraphBuilder` 或 `Graph` 内从 `1` 开始的直接子图实例标识符（`0` 表示直接本地节点或信道）。 |\n| `ChannelId` | 单个 `Execution` 内从 `1` 开始单调递增的边界信道关联键（`0` 表示无，亦用于 `ACTIVATION_LIMIT_HIT`）。 |\n| `Locus` | 宿主世界自有的不透明字节序列（允许空序列）。在入口处（`Execution.Create`、`SetOutLocus`、`AddMatch`、`LocusSink.Write`）立即拷贝，在回调内只读借用。 |\n| `Range` | 概念参数的闭实数区间 `[min, max]`：`min` 允许 $-\\infty$（不允许 $+\\infty$），`max` 允许 $+\\infty$（不允许 $-\\infty$），两端均不可为 `NaN`，且 `min <= max`。 |\n| `ParamDesc` | 概念参数规格 `(name?, range)`：可选 UTF-8 参数名（空字符串表示纯位置参数；概念内非空名称须唯一）配对经校验的 `Range`。 |\n\n#### 枚举类型\n\n| 枚举 | 取值与语义摘要 |\n|---|---|\n| `Status` | `OK`、`INVALID_ARGUMENT`、`INVALID_STATE`、`VALIDATION_FAILED`、`ALREADY_EXISTS`、`REENTRANT_CALL`、`NOT_FOUND`、`OUT_OF_MEMORY`（详见第 5.1 节）。 |\n| `ExitKind` | `NONE`（无概念内部节点）、`FLOW`（静态预分流出口）、`MATCH`（目标耦合出口）、`REST`（未消耗/未匹配余量补集出口）。 |\n| `StepMode` | `FIXED`（步初统一 LIF 衰减）、`EXACT_SUBSTEP`（在步内 LIF 跨阈时刻 $\\tau_0$ 切分并向下游传播 $\\Delta\\tau - \\tau_0$）。 |\n| `ExecutionState` | `FINISHED`（自然排空终态）、`ACTIVE`（可接受 `Step`/`Cancel`）、`CANCELLED`（显式取消终态）。 |\n| `FlowKind` | `CONTINUOUS`（来自 `IN`、有限带宽管道或流式 `FLOW` 出口的连续流）、`PULSE`（来自 LIF 发放或关闭解封的离散脉冲）。 |\n| `CloseReason` | `DEPLETED`（自然排空或脉冲完成）、`BY_WORLD`（宿主经作用域令牌主动关闭）、`CANCELLED`（显式 `Execution.Cancel`）。 |\n| `DiagnosticCode` | `NONE`、`BANDWIDTH_CLAMPED`、`SUPPLIED_CLAMPED`、`CONSUMED_CLAMPED`、`MATCH_GAIN_CLAMPED`、`ACTIVATION_LIMIT_HIT`。 |\n| `JsonErrorCode` | `NONE`、`SYNTAX`、`SCHEMA_TYPE`、`MISSING_FIELD`、`UNKNOWN_FIELD`、`UNRESOLVED_REF`、`DUPLICATE_NAME`、`VALUE_OUT_OF_RANGE`、`VALIDATION_FAILED`。 |\n| `ValidationErrorCode` | `NONE`、`ARBITRAGE_CYCLE`、`EMPTY_GRAPH`、`EXIT_WEIGHT_OVERFLOW`、`ZERO_LATENCY_CYCLE`、`UNREACHABLE_CONVERSION`、`UNALLOWED_MEASURE`、`UNRESOLVED_MEASURE`、`INVALID_PARAM_COUNT`、`INVALID_EXIT_KIND`、`UNRESOLVED_CONCEPT`。 |"
+  , ifaceSec3ApiTypesBody    := "#### 标识符与核心值类型\n\n| 类型 | 表示与语义 |\n|---|---|\n| `MeasureId` | 上下文全局 1 基单调标识符（`0` 表示无；在 `GraphBuilder.AddNode` 中，概念仅有一个允许测度时 `0` 自动继承该测度）。 |\n| `ConceptId` | 上下文全局 1 基单调标识符（`0` 表示无概念内部节点，或在输出回调中表示只读 `OUT(NONE)`）。 |\n| `NodeId` | 单个 `GraphBuilder` 或 `Graph` 内从 `1` 开始的统一节点标识符（`0` 表示无）。 |\n| `InstanceId` | 单个 `GraphBuilder` 或 `Graph` 内从 `1` 开始的直接子图实例标识符（`0` 表示直接本地节点或信道）。 |\n| `ChannelId` | 单个 `Execution` 内从 `1` 开始单调递增的边界信道关联键（`0` 表示无，亦用于 `ACTIVATION_LIMIT_HIT` 与 `OUT(NONE)` 的 `UNHANDLED_LOCUS`）。 |\n| `LocusTag` | 可选 `classifyLocus` 返回的 32 位无符号宿主分类标签（`0` 表示通配/未分类；非零值用于选择按 Locus 特化的处理器及 `mergeLociForLocus` 覆盖）。 |\n| `Locus` | 宿主世界自有的不透明字节序列（允许空序列）。在入口处（`Execution.Create`、`SetOutLocus`、`AddMatch`、`LocusSink.Write`）立即拷贝，在回调内只读借用。 |\n| `Range` | 概念参数的闭实数区间 `[min, max]`：`min` 允许 $-\\infty$（不允许 $+\\infty$），`max` 允许 $+\\infty$（不允许 $-\\infty$），两端均不可为 `NaN`，且 `min <= max`。 |\n| `ParamDesc` | 概念参数规格 `(name?, range)`：可选 UTF-8 参数名（空字符串表示纯位置参数；概念内非空名称须唯一）配对经校验的 `Range`。 |\n| `InHandler` | 经 `AdapterBuilder.SetInHandler` 注册的特化 `IN` 信道处理器包 `(open?, step, close?)`（`step` 必填，`open` 与 `close` 可选）。 |\n| `OutHandler` | 经 `AdapterBuilder.SetOutHandler` 注册的统一特化 `OUT` 处理器包 `(open?, pulse, stream, close?)`（`pulse` 与 `stream` 始终必填；`conceptId != 0` 时 `open` 与 `close` 必填，`conceptId = 0` 时禁止提供）。 |\n\n#### 枚举类型\n\n| 枚举 | 取值与语义摘要 |\n|---|---|\n| `Status` | `OK`、`INVALID_ARGUMENT`、`INVALID_STATE`、`VALIDATION_FAILED`、`ALREADY_EXISTS`、`REENTRANT_CALL`、`NOT_FOUND`、`OUT_OF_MEMORY`（详见第 5.1 节）。 |\n| `ExitKind` | `NONE`（无概念内部节点）、`FLOW`（静态预分流出口）、`MATCH`（目标耦合出口）、`REST`（未消耗/未匹配余量补集出口）。 |\n| `StepMode` | `FIXED`（步初统一 LIF 衰减）、`EXACT_SUBSTEP`（在步内 LIF 跨阈时刻 $\\tau_0$ 切分并向下游传播 $\\Delta\\tau - \\tau_0$）。 |\n| `ExecutionState` | `FINISHED`（自然排空终态）、`ACTIVE`（可接受 `Step`/`Cancel`）、`CANCELLED`（显式取消终态）。 |\n| `FlowKind` | `CONTINUOUS`（来自 `IN`、有限带宽管道或流式 `FLOW` 出口的连续流）、`PULSE`（来自 LIF 发放或关闭解封的离散脉冲）。 |\n| `CloseReason` | `DEPLETED`（自然排空或脉冲完成）、`BY_WORLD`（宿主经作用域令牌主动关闭）、`CANCELLED`（显式 `Execution.Cancel`）。 |\n| `DiagnosticCode` | `NONE`、`BANDWIDTH_CLAMPED`、`SUPPLIED_CLAMPED`、`CONSUMED_CLAMPED`、`MATCH_GAIN_CLAMPED`、`ACTIVATION_LIMIT_HIT`、`UNHANDLED_LOCUS`。 |\n| `JsonErrorCode` | `NONE`、`SYNTAX`、`SCHEMA_TYPE`、`MISSING_FIELD`、`UNKNOWN_FIELD`、`UNRESOLVED_REF`、`DUPLICATE_NAME`、`VALUE_OUT_OF_RANGE`、`VALIDATION_FAILED`。 |\n| `ValidationErrorCode` | `NONE`、`ARBITRAGE_CYCLE`、`EMPTY_GRAPH`、`EXIT_WEIGHT_OVERFLOW`、`ZERO_LATENCY_CYCLE`、`UNREACHABLE_CONVERSION`、`UNALLOWED_MEASURE`、`UNRESOLVED_MEASURE`、`INVALID_PARAM_COUNT`、`INVALID_EXIT_KIND`、`UNRESOLVED_CONCEPT`、`UNHANDLED_IN_MEASURE`、`UNHANDLED_OUT_CONCEPT`、`UNHANDLED_OUT_NONE`。 |\n| `AdapterStrictFlags` | 5 位掩码：`NONE`（`0`）、`IN`（`1`）、`OUT_CONCEPT`（`2`）、`OUT_CONCEPT_EXACT`（`4`）、`OUT_NONE`（`8`）、`LOCUS_TOTAL`（`16`）；预设 `DEFAULT`（`3` = `IN \\| OUT_CONCEPT`）与 `ALL`（`31`）。 |\n| `UnhandledLocusPolicy` | `REST`（`0`，发出 `UNHANDLED_LOCUS` 并保持原 `flowKind` 路由至 `REST`）、`OUT_NONE`（`1`，发出 `UNHANDLED_LOCUS` 并直接耗散至 `OUT(NONE)`，跳过 `REST`）。 |"
   , ifaceSec3ApiOpsHead      := "3.2 对象操作参考"
-  , ifaceSec3ApiOpsBody      := "> **共享句柄生命周期**：具体绑定为四类共享不可变句柄（`Context`、`Lexicon`、`Graph`、`Adapter`）提供引用保留/释放（或语言原生的引用计数、RAII、垃圾回收）。所有可失败操作均在输出值之外返回 `Status`。\n\n#### `Context`\n\n| 操作 | 签名与行为 |\n|---|---|\n| `Context.Create` | `(config?) -> Context` — 创建根 `Context`。可选 `config`：`maxActivationsPerStep`（默认 `65536`；`0` 选用默认值）、`quantumEpsilon`（有限非负；`0` 选用默认 `1e-9`）以及可选自定义内存分配器策略。 |\n\n#### `LexiconBuilder` 与 `Lexicon`\n\n| 对象 | 操作 | 签名与行为 |\n|---|---|---|\n| `LexiconBuilder` | `Create` | `(ctx) -> LexiconBuilder` — 创建绑定至 `ctx` 的空构建器。 |\n| `LexiconBuilder` | `Import` | `(sourceLexicon) -> Status` — 原子合并同 `Context` `Lexicon` 的符号与转换边并保留 ID；菱形重导入幂等；不同 ID 同名冲突返回 `ALREADY_EXISTS`。 |\n| `LexiconBuilder` | `AddMeasure` | `(name) -> MeasureId` — 注册非空唯一 UTF-8 测度名并分配上下文全局 `MeasureId`。 |\n| `LexiconBuilder` | `AddConversion` | `(fromId, toId, rate, loss) -> Status` — 添加有向转换边（`rate > 0`，`loss` $\\in [0, 1)$）；允许平行边。 |\n| `LexiconBuilder` | `AddConcept` | `(name, allowedMeasures, params) -> ConceptId` — 注册唯一概念，指定无重复测度白名单（`[]` = 任意，`[m]` = 自动继承，$\\ge 2$ = 显式白名单）与 `ParamDesc` 列表。 |\n| `LexiconBuilder` | `LoadJson` | `(imports, json) -> (Status, JsonError)` — 解析 `ogmr-lexicon/1.0.0`，可选先合并 `imports`，成功时原子替换暂存内容（出错回滚暂存内容与 ID 分配器）。 |\n| `LexiconBuilder` | `Clear` | `() -> Status` — 清空暂存测度、概念与转换边，不回收上下文全局 ID。 |\n| `LexiconBuilder` | `Build` | `() -> Lexicon` — 在有理数算术下校验全局无套利并编译最优路由为不可变 `Lexicon`（构建器保持原状）。 |\n| `LexiconBuilder` | `GetLastError` | `() -> ValidationError` — 拷贝最近一次结构化校验错误，不修改构建器状态。 |\n| `LexiconBuilder` | `Release` | `()` — 销毁独占构建器，不影响已构建的词典。 |\n| `Lexicon` | `FindMeasure` / `FindConcept` | `(name) -> MeasureId` / `ConceptId` — 按 UTF-8 名称查找符号（不存在时返回 `NOT_FOUND`）。 |\n| `Lexicon` | `GetMeasureCount` / `GetMeasureAt` / `GetMeasureInfo` | `() -> count`；`(index) -> MeasureInfo`；`(id) -> MeasureInfo` — 只读测度查询（0 基 `index` 按 `MeasureId` 升序排列）。 |\n| `Lexicon` | `GetConceptCount` / `GetConceptAt` / `GetConceptInfo` | `() -> count`；`(index) -> ConceptInfo`；`(id) -> ConceptInfo` — 只读概念查询（0 基 `index` 按 `ConceptId` 升序排列）。 |\n| `Lexicon` | `GetConversionCount` / `GetConversionAt` | `() -> count`；`(index) -> ConversionInfo` — 只读查询原始有向转换边。 |\n| `Lexicon` | `GetConversionRoute` | `(fromId, toId) -> ConversionRoute` — 查询已编译的规范最优转换路由（`reachable`、`hops`、`rate`、`retention`）。 |\n| `Lexicon` | `DumpJson` | `() -> string` — 导出规范无损的 `ogmr-lexicon/1.0.0` UTF-8 JSON。 |\n\n*查询与诊断记录*：`MeasureInfo(id, name)`、`ConceptInfo(id, name, allowedMeasures, params)`、`ConversionInfo(fromMeasureId, toMeasureId, rate, loss)`、`ConversionRoute(reachable, hops, rate, retention)`、`ValidationError(code, instanceId, nodeId, exitKind, measureId, toMeasureId, conceptId, value)`、`JsonError(byteOffset, line, column, code)`。\n\n#### `GraphBuilder` 与 `Graph`\n\n| 对象 | 操作 | 签名与行为 |\n|---|---|---|\n| `GraphBuilder` | `Create` | `(lexicon) -> GraphBuilder` — 创建绑定至 `lexicon` 的空图构建器。 |\n| `GraphBuilder` | `AddNode` | `(measureId?, conceptId?, threshold, leak, params) -> NodeId` — 添加直接本地节点（`instanceId = 0`），校验概念白名单、参数个数与有限非负的 `threshold`/`leak`。 |\n| `GraphBuilder` | `AddInstance` | `(graph) -> InstanceId` — 将同 `Context` 已编译子图（`entryCount >= 0`）实例化为连续节点切片，校验全部符号均存在于目标 `Lexicon`。 |\n| `GraphBuilder` | `GetInstanceNode` | `(instanceId, childNodeId) -> NodeId` — 将 `instanceId` 内的 1 基子节点 ID 映射为父图中的统一 `NodeId`（`firstNodeId + childNodeId - 1`）。 |\n| `GraphBuilder` | `AddChannel` | `(fromNodeId, toNodeId, exitKind, weight, bandwidth) -> Status` — 在任意两个统一节点间添加直接信道（`instanceId = 0`；`weight` $\\in [0, 1]$，`bandwidth` $\\in [0, +\\infty]$ 且 `0` 降阶为 $+\\infty$）。 |\n| `GraphBuilder` | `LoadJson` | `(namedGraphs, json) -> (Status, JsonError)` — 解析递归 `ogmr-graph/1.0.0` 及外部 `(name, graph)` 资产，成功时原子替换暂存内容（出错回滚）。 |\n| `GraphBuilder` | `Clear` | `() -> Status` — 清空暂存节点、实例与信道，局部 `NodeId` 与 `InstanceId` 重新从 `1` 编号。 |\n| `GraphBuilder` | `Build` | `() -> Graph` — 校验并编译暂存拓扑、子图实例 DAG、溯源与（`entryCount >= 1` 时的）可执行 Core IR（构建器保持原状；0 节点空图报 `EMPTY_GRAPH`）。 |\n| `GraphBuilder` | `GetLastError` | `() -> ValidationError` — 拷贝最近一次结构化校验错误，不修改构建器状态。 |\n| `GraphBuilder` | `Release` | `()` — 销毁独占构建器，不影响已构建的图。 |\n| `Graph` | `GetNodeCount` / `GetNodeAt` / `GetNodeInfo` | `() -> count`；`(index) -> NodeInfo`；`(nodeId) -> NodeInfo` — 只读统一节点元数据与溯源（`id = index + 1`）。 |\n| `Graph` | `GetChannelCount` / `GetChannelAt` | `() -> count`；`(index) -> ChannelInfo` — 只读内部信道元数据与溯源。 |\n| `Graph` | `GetInstanceCount` / `GetInstanceAt` / `GetInstanceInfo` | `() -> count`；`(index) -> InstanceInfo`；`(instanceId) -> InstanceInfo` — 只读直接子图实例元数据（`id = index + 1`；`InstanceInfo.graph` 为借用视图）。 |\n| `Graph` | `GetEntryCount` / `GetEntryAt` | `() -> count`；`(index) -> GraphEntryInfo` — 按规范开启序只读查询自动 `IN` 入口（0 入口可复用图返回 `0`）。 |\n| `Graph` | `DumpJson` | `() -> string` — 导出规范扁平的 `ogmr-graph/1.0.0` UTF-8 JSON。 |\n\n*查询记录*：`NodeInfo(id, instanceId, sourceNodeId, measureId, conceptId, threshold, leak, params)`、`ChannelInfo(fromNodeId, toNodeId, exitKind, instanceId, weight, bandwidth)`、`InstanceInfo(id, firstNodeId, nodeCount, graph)`、`GraphEntryInfo(measureId, topologyBandwidth)`。\n\n#### `AdapterBuilder` 与 `Adapter`\n\n| 对象 | 操作 | 签名与行为 |\n|---|---|---|\n| `AdapterBuilder` | `Create` | `(ctx) -> AdapterBuilder` — 创建绑定至 `ctx` 的构建器，全部 10 个回调槽初始为空。 |\n| `AdapterBuilder` | 必填回调设置器（5 项） | `SetInChannelStep`、`SetOutChannelOpen`、`SetOutChannelPulse`、`SetOutChannelStream`、`SetOutChannelClose` — 设置或清除对应必填回调（见第 3.3 节）。 |\n| `AdapterBuilder` | 可选回调设置器（5 项） | `SetInChannelOpen`、`SetInChannelClose`、`SetMergeLoci`、`SetDiagnostic`、`SetCancelResidual` — 设置或清除对应可选回调（未设置时采用第 3.3 节默认行为）。 |\n| `AdapterBuilder` | `Clear` | `() -> Status` — 清除全部 10 个回调槽并保留 `Context` 绑定。 |\n| `AdapterBuilder` | `Build` | `() -> Adapter` — 校验全部 5 项必填回调均已设置（缺失任一项返回 `VALIDATION_FAILED`）并编译无状态不可变 `Adapter`（构建器保持原状）。 |\n| `AdapterBuilder` | `Release` | `()` — 销毁独占构建器，不影响已构建的适配器。 |\n\n#### `Execution`\n\n| 操作 | 签名与行为 |\n|---|---|\n| `Execution.Create` | `(graph, adapter, desc?) -> Execution` — 绑定同 `Context` 的 `graph`（要求 `entryCount >= 1`；0 入口图返回 `VALIDATION_FAILED`）与 `adapter`，创建 `ACTIVE` 运行实例。可选 `desc`：`initialLocus`（默认空）、`sourceTag`（默认 `0`）、`stepMode`（默认 `FIXED`）。拷贝 `initialLocus`；触发 **0 次回调**。 |\n| `Execution.Step` | `(dTau, world) -> Status` — 按有限 `dTau >= 0` 推进 `ACTIVE` 实例，将 `world` 传入本次触发的全部回调；执行按实例非重入保护。 |\n| `Execution.Cancel` | `(world) -> Status` — 以 `CANCELLED` 关闭所有开放的 `IN` 与 `OUT(concept)` 信道，按四阶段顺序经可选 `cancelResidual` 排空正量持仓余量、清零持仓并转入 `CANCELLED`。 |\n| `Execution.GetState` | `() -> ExecutionState` — 返回 `ACTIVE`、`FINISHED` 或 `CANCELLED`（抽象模型中哨兵 `0` 或不存在 ID 返回 `FINISHED`；不得对已释放句柄调用）。 |\n| `Execution.Release` | `()` — 销毁 `Execution` 并触发 **0 次回调**（如需关闭或余量通知，须先调用 `Cancel`）。 |\n\n#### 回调作用域令牌（`OpenScope`、`InScope`、`OutScope`、`LocusSink`）\n\n| 令牌 | 操作 | 签名与行为 |\n|---|---|---|\n| `OpenScope` | `SetBandwidth` | `(bandwidth) -> Status` — 设置边界有效带宽 $B_{\\text{eff}}$（最后写入生效；默认 $+\\infty$；`0` = 密封持仓；`< 0`/`NaN`/$-\\infty$ 钳制为 `0` 并报告 `BANDWIDTH_CLAMPED`）。 |\n| `OpenScope` | `SetOutLocus` | `(locus) -> Status` — 立即拷贝初始世界自有 `outLocus`（最后写入生效；与 `inLocus` 隔离）。 |\n| `OpenScope` | `Close` | `() -> Status` — 请求立即以 `BY_WORLD` 关闭（在 `outChannelOpen` 上保持原 `flowKind` 将到达测度导向 `REST`）。 |\n| `InScope` | `Supply` | `(amount) -> Status` — 提交连续外部供给（最后写入生效；默认 `0`；钳制至 `[0, budget]` 并报告 `SUPPLIED_CLAMPED`）。 |\n| `InScope` | `SetOutLocus` | `(locus) -> Status` — 立即拷贝更新后的持久 `outLocus`（最后写入生效；与 `inLocus` 隔离并随发射令牌传播）。 |\n| `InScope` | `Close` | `() -> Status` — 排期在当前 `inChannelStep` 结束时以 `BY_WORLD` 关闭（派发可选 `inChannelClose`）。 |\n| `OutScope` | `Consume` | `(amount) -> Status` — 提交从 `budget` 消耗的测度（最后写入生效；默认 `0`；钳制至 `[0, budget]` 并报告 `CONSUMED_CLAMPED`）。 |\n| `OutScope` | `AddMatch` | `(hitLocus, gain) -> Status` — 追加目标耦合份额并作用于未消耗余量池；`< 0` 或非有限 `gain` 返回 `INVALID_ARGUMENT`；单次回调内总和 `> 1` 按比例归一化并报告 `MATCH_GAIN_CLAMPED`。 |\n| `OutScope` | `SetOutLocus` | `(locus) -> Status` — 立即拷贝更新后的持久 `outLocus`（最后写入生效；与 `inLocus` 隔离并随后续回调与出口传播）。 |\n| `OutScope` | `Close` | `() -> Status` — 在 `outChannelStream` 中排期以 `BY_WORLD` 关闭并将 $q_{\\text{after}}$ 以 `PULSE` 解封；在 `outChannelPulse` 中为返回 `OK` 的空操作（脉冲恒以 `DEPLETED` 关闭）。 |\n| `LocusSink` | `Write` | `(locus) -> Status` — 在 `mergeLoci` 内拷贝合并后的 Locus 字节（最后一次成功写入生效）。 |"
+  , ifaceSec3ApiOpsBody      := "> **共享句柄生命周期**：具体绑定为四类共享不可变句柄（`Context`、`Lexicon`、`Graph`、`Adapter`）提供引用保留/释放（或语言原生的引用计数、RAII、垃圾回收）。所有可失败操作均在输出值之外返回 `Status`。\n\n#### `Context`\n\n| 操作 | 签名与行为 |\n|---|---|\n| `Context.Create` | `(config?) -> Context` — 创建根 `Context`。可选 `config`：`maxActivationsPerStep`（默认 `65536`；`0` 选用默认值）、`quantumEpsilon`（有限非负；`0` 选用默认 `1e-9`）以及可选自定义内存分配器策略。 |\n\n#### `LexiconBuilder` 与 `Lexicon`\n\n| 对象 | 操作 | 签名与行为 |\n|---|---|---|\n| `LexiconBuilder` | `Create` | `(ctx) -> LexiconBuilder` — 创建绑定至 `ctx` 的空构建器。 |\n| `LexiconBuilder` | `Import` | `(sourceLexicon) -> Status` — 原子合并同 `Context` `Lexicon` 的符号与转换边并保留 ID；菱形重导入幂等；不同 ID 同名冲突返回 `ALREADY_EXISTS`。 |\n| `LexiconBuilder` | `AddMeasure` | `(name) -> MeasureId` — 注册非空唯一 UTF-8 测度名并分配上下文全局 `MeasureId`。 |\n| `LexiconBuilder` | `AddConversion` | `(fromId, toId, rate, loss) -> Status` — 添加有向转换边（`rate > 0`，`loss` $\\in [0, 1)$）；允许平行边。 |\n| `LexiconBuilder` | `AddConcept` | `(name, allowedMeasures, params) -> ConceptId` — 注册唯一概念，指定无重复测度白名单（`[]` = 任意，`[m]` = 自动继承，$\\ge 2$ = 显式白名单）与 `ParamDesc` 列表。 |\n| `LexiconBuilder` | `LoadJson` | `(imports, json) -> (Status, JsonError)` — 解析 `ogmr-lexicon/1.0.0`，可选先合并 `imports`，成功时原子替换暂存内容（出错回滚暂存内容与 ID 分配器）。 |\n| `LexiconBuilder` | `Clear` | `() -> Status` — 清空暂存测度、概念与转换边，不回收上下文全局 ID。 |\n| `LexiconBuilder` | `Build` | `() -> Lexicon` — 在有理数算术下校验全局无套利并编译最优路由为不可变 `Lexicon`（构建器保持原状）。 |\n| `LexiconBuilder` | `GetLastError` | `() -> ValidationError` — 拷贝最近一次结构化校验错误，不修改构建器状态。 |\n| `LexiconBuilder` | `Release` | `()` — 销毁独占构建器，不影响已构建的词典。 |\n| `Lexicon` | `FindMeasure` / `FindConcept` | `(name) -> MeasureId` / `ConceptId` — 按 UTF-8 名称查找符号（不存在时返回 `NOT_FOUND`）。 |\n| `Lexicon` | `GetMeasureCount` / `GetMeasureAt` / `GetMeasureInfo` | `() -> count`；`(index) -> MeasureInfo`；`(id) -> MeasureInfo` — 只读测度查询（0 基 `index` 按 `MeasureId` 升序排列）。 |\n| `Lexicon` | `GetConceptCount` / `GetConceptAt` / `GetConceptInfo` | `() -> count`；`(index) -> ConceptInfo`；`(id) -> ConceptInfo` — 只读概念查询（0 基 `index` 按 `ConceptId` 升序排列）。 |\n| `Lexicon` | `GetConversionCount` / `GetConversionAt` | `() -> count`；`(index) -> ConversionInfo` — 只读查询原始有向转换边。 |\n| `Lexicon` | `GetConversionRoute` | `(fromId, toId) -> ConversionRoute` — 查询已编译的规范最优转换路由（`reachable`、`hops`、`rate`、`retention`）。 |\n| `Lexicon` | `DumpJson` | `() -> string` — 导出规范无损的 `ogmr-lexicon/1.0.0` UTF-8 JSON。 |\n\n*查询与诊断记录*：`MeasureInfo(id, name)`、`ConceptInfo(id, name, allowedMeasures, params)`、`ConversionInfo(fromMeasureId, toMeasureId, rate, loss)`、`ConversionRoute(reachable, hops, rate, retention)`、`ValidationError(code, instanceId, nodeId, exitKind, measureId, toMeasureId, conceptId, value)`、`JsonError(byteOffset, line, column, code)`。\n\n#### `GraphBuilder` 与 `Graph`\n\n| 对象 | 操作 | 签名与行为 |\n|---|---|---|\n| `GraphBuilder` | `Create` | `(lexicon) -> GraphBuilder` — 创建绑定至 `lexicon` 的空图构建器。 |\n| `GraphBuilder` | `AddNode` | `(measureId?, conceptId?, threshold, leak, params) -> NodeId` — 添加直接本地节点（`instanceId = 0`），校验概念白名单、参数个数与有限非负的 `threshold`/`leak`。 |\n| `GraphBuilder` | `AddInstance` | `(graph) -> InstanceId` — 将同 `Context` 已编译子图（`entryCount >= 0`）实例化为连续节点切片，校验全部符号均存在于目标 `Lexicon`。 |\n| `GraphBuilder` | `GetInstanceNode` | `(instanceId, childNodeId) -> NodeId` — 将 `instanceId` 内的 1 基子节点 ID 映射为父图中的统一 `NodeId`（`firstNodeId + childNodeId - 1`）。 |\n| `GraphBuilder` | `AddChannel` | `(fromNodeId, toNodeId, exitKind, weight, bandwidth) -> Status` — 在任意两个统一节点间添加直接信道（`instanceId = 0`；`weight` $\\in [0, 1]$，`bandwidth` $\\in [0, +\\infty]$ 且 `0` 降阶为 $+\\infty$）。 |\n| `GraphBuilder` | `LoadJson` | `(namedGraphs, json) -> (Status, JsonError)` — 解析递归 `ogmr-graph/1.0.0` 及外部 `(name, graph)` 资产，成功时原子替换暂存内容（出错回滚）。 |\n| `GraphBuilder` | `Clear` | `() -> Status` — 清空暂存节点、实例与信道，局部 `NodeId` 与 `InstanceId` 重新从 `1` 编号。 |\n| `GraphBuilder` | `Build` | `() -> Graph` — 校验并编译暂存拓扑、子图实例 DAG、溯源与（`entryCount >= 1` 时的）可执行 Core IR（构建器保持原状；0 节点空图报 `EMPTY_GRAPH`）。 |\n| `GraphBuilder` | `GetLastError` | `() -> ValidationError` — 拷贝最近一次结构化校验错误，不修改构建器状态。 |\n| `GraphBuilder` | `Release` | `()` — 销毁独占构建器，不影响已构建的图。 |\n| `Graph` | `GetNodeCount` / `GetNodeAt` / `GetNodeInfo` | `() -> count`；`(index) -> NodeInfo`；`(nodeId) -> NodeInfo` — 只读统一节点元数据与溯源（`id = index + 1`）。 |\n| `Graph` | `GetChannelCount` / `GetChannelAt` | `() -> count`；`(index) -> ChannelInfo` — 只读内部信道元数据与溯源。 |\n| `Graph` | `GetInstanceCount` / `GetInstanceAt` / `GetInstanceInfo` | `() -> count`；`(index) -> InstanceInfo`；`(instanceId) -> InstanceInfo` — 只读直接子图实例元数据（`id = index + 1`；`InstanceInfo.graph` 为借用视图）。 |\n| `Graph` | `GetEntryCount` / `GetEntryAt` | `() -> count`；`(index) -> GraphEntryInfo` — 按规范开启序只读查询自动 `IN` 入口（0 入口可复用图返回 `0`）。 |\n| `Graph` | `DumpJson` | `() -> string` — 导出规范扁平的 `ogmr-graph/1.0.0` UTF-8 JSON。 |\n\n*查询记录*：`NodeInfo(id, instanceId, sourceNodeId, measureId, conceptId, threshold, leak, params)`、`ChannelInfo(fromNodeId, toNodeId, exitKind, instanceId, weight, bandwidth)`、`InstanceInfo(id, firstNodeId, nodeCount, graph)`、`GraphEntryInfo(measureId, topologyBandwidth)`。\n\n#### `AdapterBuilder` 与 `Adapter`\n\n| 对象 | 操作 | 签名与行为 |\n|---|---|---|\n| `AdapterBuilder` | `Create` | `(ctx) -> AdapterBuilder` — 创建绑定至 `ctx` 的构建器，全部回调与特化处理器均为空，`strictFlags = NONE`，`unhandledLocusPolicy = REST`。 |\n| `AdapterBuilder` | 全局 `IN`/`OUT` 设置器（7 项） | `SetInChannelOpen`、`SetInChannelStep`、`SetInChannelClose`、`SetOutChannelOpen`、`SetOutChannelPulse`、`SetOutChannelStream`、`SetOutChannelClose` — 设置或清除全局回退回调（全局 `IN` 若设任一项须设 `inChannelStep`；构建时全局 4 项 `OUT` 回调须全设或全不设）。 |\n| `AdapterBuilder` | 全局钩子设置器（4 项） | `SetMergeLoci`、`SetDiagnostic`、`SetCancelResidual`、`SetClassifyLocus` — 设置或清除可选全局钩子（缺失 `classifyLocus` 时所有 Locus 视为标签 `0`）。 |\n| `AdapterBuilder` | `SetStrictFlags` | `(strictFlags) -> Status` — 设置 5 位 `AdapterStrictFlags` 掩码（默认 `NONE`；超出 `ALL` 的未知位返回 `INVALID_ARGUMENT`）。 |\n| `AdapterBuilder` | `SetUnhandledLocusPolicy` | `(policy) -> Status` — 设置运行时 `UnhandledLocusPolicy`（`REST` 或 `OUT_NONE`；默认 `REST`；未知枚举值返回 `INVALID_ARGUMENT`）。 |\n| `AdapterBuilder` | `SetInHandler` | `(locusTag, measureId, handler?) -> Status` — 注册、替换或移除（缺省）键为 `(locusTag, measureId)` 的特化 `InHandler`（`measureId` 须非零，`handler.step` 必填）。 |\n| `AdapterBuilder` | `SetOutHandler` | `(locusTag, measureId, conceptId, handler?) -> Status` — 注册、替换或移除（缺省）特化 `OutHandler`。`conceptId != 0` 要求 4 个回调均非空；`conceptId = 0`（`OUT(NONE)`）禁止 `(locusTag != 0, 0, 0)`，要求 `open`/`close` 缺省且 `pulse`/`stream` 必填。 |\n| `AdapterBuilder` | `SetMergeLociForLocus` | `(locusTag, fn?) -> Status` — 为非零 `locusTag` 注册、替换或移除（缺省）按 Locus 的 `mergeLoci` 覆盖（全部待合并条目分类为同一非零标签时优先调用）。 |\n| `AdapterBuilder` | `Clear` | `() -> Status` — 清除全部全局回调、特化处理器、`classifyLocus` 与 `mergeLociForLocus` 覆盖，并将 `strictFlags` 重置为 `NONE`、`unhandledLocusPolicy` 重置为 `REST`，同时保留 `Context` 绑定。 |\n| `AdapterBuilder` | `Build` | `() -> Adapter` — 校验全局 `IN` 合法（设 `inChannelStep`）或全空且至少注册一项 `SetInHandler`，且全局 `OUT` 4 项全设或全空（部分全局集或无 `IN` 覆盖返回 `VALIDATION_FAILED`），编译无状态不可变 `Adapter`（构建器保持原状）。 |\n| `AdapterBuilder` | `Release` | `()` — 销毁独占构建器，不影响已构建的适配器。 |\n| `Adapter` | `ValidateGraph` | `(graph) -> (Status, ValidationError)` — 纯只读、线程安全的前置校验，在投影图上执行与 `Execution.Create` 相同的静态覆盖检查（同 `Context`、`entryCount >= 1`、全部 `IN` 入口、`OUT(concept)` 节点以及全部 5 类静态 `OUT(NONE)` 发射源：投影后 `< 1` 路由分流、`threshold > 0` 或 `leak > 0`、含中间跳源测度的有损转换跳、（4a）非 LIF 零延迟环可达节点（量子截断）与（4b）正权重无穷带宽环上的概念节点（含经 LIF 介导环路，重入阻断），以及 `OUT_NONE` 策略旁路）。 |\n\n#### `Execution`\n\n| 操作 | 签名与行为 |\n|---|---|\n| `Execution.Create` | `(graph, adapter, desc?) -> Execution` — 绑定同 `Context` 的 `graph`（要求 `entryCount >= 1`）与 `adapter`，先执行与 `Adapter.ValidateGraph` 相同的静态覆盖校验（0 入口或覆盖不足返回 `VALIDATION_FAILED`），再创建 `ACTIVE` 运行实例。可选 `desc`：`initialLocus`（默认空）、`sourceTag`（默认 `0`）、`stepMode`（默认 `FIXED`）。拷贝 `initialLocus`；触发 **0 次回调**。 |\n| `Execution.Step` | `(dTau, world) -> Status` — 按有限 `dTau >= 0` 推进 `ACTIVE` 实例，将 `world` 传入本次触发的全部回调；执行按实例非重入保护。 |\n| `Execution.Cancel` | `(world) -> Status` — 以 `CANCELLED` 关闭所有开放的 `IN` 与 `OUT(concept)` 信道，按四阶段顺序经可选 `cancelResidual` 排空正量持仓余量、清零持仓并转入 `CANCELLED`。 |\n| `Execution.GetState` | `() -> ExecutionState` — 返回 `ACTIVE`、`FINISHED` 或 `CANCELLED`（抽象模型中哨兵 `0` 或不存在 ID 返回 `FINISHED`；不得对已释放句柄调用）。 |\n| `Execution.Release` | `()` — 销毁 `Execution` 并触发 **0 次回调**（如需关闭或余量通知，须先调用 `Cancel`）。 |\n\n#### 回调作用域令牌（`OpenScope`、`InScope`、`OutScope`、`LocusSink`）\n\n| 令牌 | 操作 | 签名与行为 |\n|---|---|---|\n| `OpenScope` | `SetBandwidth` | `(bandwidth) -> Status` — 设置边界有效带宽 $B_{\\text{eff}}$（最后写入生效；默认 $+\\infty$；`0` = 密封持仓；`< 0`/`NaN`/$-\\infty$ 钳制为 `0` 并报告 `BANDWIDTH_CLAMPED`）。 |\n| `OpenScope` | `SetOutLocus` | `(locus) -> Status` — 立即拷贝初始世界自有 `outLocus`（最后写入生效；与 `inLocus` 隔离）。 |\n| `OpenScope` | `Close` | `() -> Status` — 请求立即以 `BY_WORLD` 关闭（在 `outChannelOpen` 上保持原 `flowKind` 将到达测度导向 `REST`）。 |\n| `InScope` | `Supply` | `(amount) -> Status` — 提交连续外部供给（最后写入生效；默认 `0`；钳制至 `[0, budget]` 并报告 `SUPPLIED_CLAMPED`）。 |\n| `InScope` | `SetOutLocus` | `(locus) -> Status` — 立即拷贝更新后的持久 `outLocus`（最后写入生效；与 `inLocus` 隔离并随发射令牌传播）。 |\n| `InScope` | `Close` | `() -> Status` — 排期在当前 `inChannelStep` 结束时以 `BY_WORLD` 关闭（派发可选 `inChannelClose`）。 |\n| `OutScope` | `Consume` | `(amount) -> Status` — 提交从 `budget` 消耗的测度（最后写入生效；默认 `0`；钳制至 `[0, budget]` 并报告 `CONSUMED_CLAMPED`）。 |\n| `OutScope` | `AddMatch` | `(hitLocus, gain) -> Status` — 追加目标耦合份额并作用于未消耗余量池；`< 0` 或非有限 `gain` 返回 `INVALID_ARGUMENT`；单次回调内总和 `> 1` 按比例归一化并报告 `MATCH_GAIN_CLAMPED`。 |\n| `OutScope` | `SetOutLocus` | `(locus) -> Status` — 立即拷贝更新后的持久 `outLocus`（最后写入生效；与 `inLocus` 隔离并随后续回调与出口传播）。 |\n| `OutScope` | `Close` | `() -> Status` — 在 `outChannelStream` 中排期以 `BY_WORLD` 关闭并将 $q_{\\text{after}}$ 以 `PULSE` 解封；在 `outChannelPulse` 中为返回 `OK` 的空操作（脉冲恒以 `DEPLETED` 关闭）。 |\n| `LocusSink` | `Write` | `(locus) -> Status` — 在 `mergeLoci` 内拷贝合并后的 Locus 字节（最后一次成功写入生效）。 |"
   , ifaceSec3ApiCbsHead      := "3.3 适配器回调与触发时序"
-  , ifaceSec3ApiCbsBody      := "每个回调均接收本次 `Execution.Step(dTau, world)` 或 `Execution.Cancel(world)` 传入的宿主 `world`。借用载荷视图（`inLocus`、`outLocus`、`locus`、`params`、`entries`）与作用域令牌在回调返回时立即失效。任何回调均不暴露图拓扑、节点 ID、实例 ID 或下游出口权重（`FLOW`、`MATCH`、`REST`）。\n\n| 回调 | 必填 | 触发时机 | 载荷字段 | 作用域令牌 | 默认行为（可选时）/ 宿主契约 |\n|---|---|---|---|---|---|\n| `inChannelOpen` | 可选 | 首次 `Step`（Stage 0）按规范顺序对每条自动 `IN` 入口调用一次。 | `channelId`、`measureId`、`entryIndex`（0 基）、`entryCount`、`topologyBandwidth`、`inLocus`、`sourceTag` | `OpenScope` | 默认：$B_{\\text{eff}} = +\\infty$，`outLocus = inLocus`，保持开放。 |\n| `inChannelStep` | **必填** | 每次 `Step`（Stage 1）对每条开放 `IN` 信道调用一次，含 $\\Delta\\tau = 0$（`budget = 0`）。 | `channelId`、`measureId`、`dTau`、`budget`、`inLocus`、`outLocus`、`sourceTag` | `InScope` | 通过 `InScope.Supply` 提交供给（默认 `0`，钳制至 `[0, budget]`），可选更新 `outLocus` 或 `Close`。 |\n| `inChannelClose` | 可选 | 开放 `IN` 信道关闭时调用一次（`BY_WORLD` 或 `CANCELLED`；`Release` 跳过）。 | `channelId`、`measureId`、`reason`、`inLocus`、`outLocus`、`sourceTag` | 无（只读） | 默认：空操作。 |\n| `outChannelOpen` | **必填** | 开启 `OUT(concept)` 信道时调用（Stage 0–2；`OUT(NONE)` 与连续 `StreamKey` 复用时不调用）。 | `channelId`、`flowKind`、`measureId`、`conceptId`、`params`、`topologyBandwidth`、`inLocus`、`sourceTag` | `OpenScope` | 配置 $B_{\\text{eff}}$（默认 $+\\infty$；`0` = 密封持仓）、`outLocus` 或立即 `Close`（保持原 `flowKind` 导向 `REST`）。 |\n| `outChannelPulse` | **必填** | 瞬时 `OUT(concept)`（`PULSE` 且 $B_{\\text{eff}} = +\\infty$）或离散只读 `OUT(NONE)` 溢出（`conceptId = 0`）。 | `channelId`、`measureId`、`conceptId`、`params`、`budget`、`inLocus`、`outLocus`、`sourceTag` | `OutScope`（`OUT(NONE)` 为 `none`） | `OUT(concept)` 上：`Consume` / `AddMatch` / `SetOutLocus`（`Close` 为空操作；恒以 `DEPLETED` 关闭）。`OUT(NONE)` 上：只读、不可拒收。 |\n| `outChannelStream` | **必填** | 按时间步进的 `OUT(concept)`（`CONTINUOUS` 或有限 $B_{\\text{eff}}$ 的 `PULSE`）或合并连续 `OUT(NONE)` 刷新（`conceptId = 0`，Stage 2 末每活跃流来源每步一次）。 | `channelId`、`measureId`、`conceptId`、`params`、`dTau`、`budget`、`inLocus`、`outLocus`、`sourceTag` | `OutScope`（`OUT(NONE)` 为 `none`） | `OUT(concept)` 上：`Consume` / `AddMatch` / `SetOutLocus` / `Close`（以 `PULSE` 解封 $q_{\\text{after}}$ 并以 `BY_WORLD` 关闭）。`OUT(NONE)` 上：只读、不可拒收。 |\n| `outChannelClose` | **必填** | 在 `DEPLETED`、`BY_WORLD` 或 `CANCELLED` 下与 `outChannelOpen` 1:1 配对（`Release` 跳过；`OUT(NONE)` 不调用）。 | `channelId`、`measureId`、`conceptId`、`reason`、`params`、`inLocus`、`outLocus`、`sourceTag` | 无（只读） | 清理信道绑定或可逆的宿主效果。 |\n| `mergeLoci` | 可选 | $\\ge 2$ 条正权重分支汇聚至共享池（LIF、正排放时的有限带宽管道，或连续 `OUT` 的 `inLocus`）时调用。 | `entries`：`(locus, weight)` 序列（`weight >= 0`；极小相对权重可能缩放为 `0`） | `LocusSink` | 返回布尔值；未设置、返回 `false` 或未写入时回退至确定性首现最大权重条目。 |\n| `diagnostic` | 可选 | 发生任一边界钳制（`BANDWIDTH_CLAMPED`、`SUPPLIED_CLAMPED`、`CONSUMED_CLAMPED`、`MATCH_GAIN_CLAMPED`）或 `ACTIVATION_LIMIT_HIT` 时调用。 | `code`、`channelId`（`ACTIVATION_LIMIT_HIT` 为 `0`）、`reported`、`clamped`、`sourceTag` | 无（只读） | 默认：忽略。 |\n| `cancelResidual` | 可选 | `Execution.Cancel` 关闭全部开放信道后，按四阶段顺序（`outChannels`、`nodeAcc`、`intBufs`、`pendingTokens`）对每个正持仓余量槽位调用一次。 | `measureId`、`amount`、`locus`、`sourceTag` | 无（只读） | 默认：仅抑制余量通知（开放信道关闭回调仍执行）。 |\n\n#### 回调触发时序\n\n```text\nExecution.Create(graph, adapter, desc?)\n  └── 0 回调\n\nExecution.Step(dTau, world)\n  ├── Stage 0: 首步开启自动 IN -> inChannelOpen [可选, OpenScope]\n  │              （可选 diagnostic(BANDWIDTH_CLAMPED)；若关闭 -> inChannelClose(BY_WORLD)）\n  │            解算残留工作与已达阈值 LIF 的初始级联 (*)\n  ├── Stage 1: 每条开放 IN -> inChannelStep [必填, InScope]\n  │              （可选 diagnostic(SUPPLIED_CLAMPED)；若关闭 -> inChannelClose(BY_WORLD)）\n  │            FIXED 模式 LIF 衰减（dTau > 0）+ 零延迟输入级联 (*)\n  ├── Stage 2: 凝聚 DAG 因果波（每次派发后解算级联 (*)）：\n  │              • 有限带宽管道（dTau > 0；>= 2 条正权重时调用 mergeLoci）\n  │              • OUT(concept) 信道：outChannelPulse 或 outChannelStream\n  │                -> diagnostic（发生钳制时）-> 离散 OUT(NONE) outChannelPulse\n  │                -> outChannelClose（脉冲为 DEPLETED；流关闭为 BY_WORLD）\n  │            EXACT_SUBSTEP 尾部 LIF 衰减（dTau > 0）+ 剩余级联 (*)\n  │            连续 OUT(NONE) 合并刷新 -> outChannelStream（OutScope = none）\n  │            触及激活上限且仍有剩余任务 -> diagnostic(ACTIVATION_LIMIT_HIT)\n  └── Stage 3: 关闭已排空 OUT(concept) -> outChannelClose(DEPLETED；连续信道仅在 dTau > 0 时关闭）\n               空 OUT(NONE) 汇内部静默退场（无回调）\n               无保活工作 -> 刷出死态无漏 LIF（outChannelPulse，OUT(NONE)）-> FINISHED\n\n(*) 令牌到达 / LIF 发放级联回调：mergeLoci（>= 2 条正权重）、outChannelOpen（新开启 OUT(concept)）\n    -> 可选 diagnostic(BANDWIDTH_CLAMPED) -> 若立即拒绝开启则 outChannelClose(BY_WORLD)，\n    以及离散 OUT(NONE) 的 outChannelPulse 溢出。\n\nExecution.Cancel(world)\n  ├── 关闭所有开放 IN -> inChannelClose(CANCELLED) [可选]\n  ├── 关闭所有开放 OUT(concept) -> outChannelClose(CANCELLED) [必填]（OUT(NONE) 静默退场）\n  └── 四阶段余量排空（outChannels -> nodeAcc -> intBufs -> pendingTokens）\n        -> cancelResidual [可选]（不触发步进、级联、mergeLoci 或 diagnostic）-> CANCELLED\n\nExecution.Release()\n  └── 0 回调（如需关闭或余量通知，须先调用 Cancel）\n```"
+  , ifaceSec3ApiCbsBody      := "每个回调均接收本次 `Execution.Step(dTau, world)` 或 `Execution.Cancel(world)` 传入的宿主 `world`。借用载荷视图（`inLocus`、`outLocus`、`locus`、`params`、`entries`）与作用域令牌在回调返回时立即失效。任何回调均不暴露图拓扑、节点 ID、实例 ID 或下游出口权重（`FLOW`、`MATCH`、`REST`）。注册特化处理器后，核心在信道开启时经可选 `classifyLocus` 对初始 `inLocus` 分类一次（未配置时为标签 `0`），按第 2.3 节优先级解析并将该处理器固定用于整条信道的 `open -> step -> close` 生命周期；后续连续再注水（可能更新 `inLocus`）或 `SetOutLocus` 更新均不会重新分类或切换已固定的处理器。若开启时无匹配处理器，核心发出 `UNHANDLED_LOCUS` 并按 `UnhandledLocusPolicy` 处理，不调用 `open` 或 `close`。\n\n| 回调 | 必填 | 触发时机 | 载荷字段 | 作用域令牌 | 默认行为（可选时）/ 宿主契约 |\n|---|---|---|---|---|---|\n| `inChannelOpen` | 可选 | 首次 `Step`（Stage 0）按规范顺序对每条自动 `IN` 入口调用一次。 | `channelId`、`measureId`、`entryIndex`（0 基）、`entryCount`、`topologyBandwidth`、`inLocus`、`sourceTag` | `OpenScope` | 默认：$B_{\\text{eff}} = +\\infty$，`outLocus = inLocus`，保持开放。 |\n| `inChannelStep` | **包内必填** | 每次 `Step`（Stage 1）对每条开放 `IN` 信道调用一次，含 $\\Delta\\tau = 0$（`budget = 0`）。 | `channelId`、`measureId`、`dTau`、`budget`、`inLocus`、`outLocus`、`sourceTag` | `InScope` | `InHandler` 与全局 `IN` 回退必填。通过 `InScope.Supply` 提交供给（默认 `0`，钳制至 `[0, budget]`），可选更新 `outLocus` 或 `Close`。 |\n| `inChannelClose` | 可选 | 开放 `IN` 信道关闭时调用一次（`BY_WORLD` 或 `CANCELLED`；`Release` 跳过）。 | `channelId`、`measureId`、`reason`、`inLocus`、`outLocus`、`sourceTag` | 无（只读） | 默认：空操作。 |\n| `outChannelOpen` | **包内必填** | 开启 `OUT(concept)` 信道时调用（Stage 0–2；`OUT(NONE)` 与连续 `StreamKey` 复用时不调用）。 | `channelId`、`flowKind`、`measureId`、`conceptId`、`params`、`topologyBandwidth`、`inLocus`、`sourceTag` | `OpenScope` | `OUT(concept)` `OutHandler` 与全局 `OUT` 回退必填（`OUT(NONE)` 禁止提供）。配置 $B_{\\text{eff}}$（默认 $+\\infty$；`0` = 密封持仓）、`outLocus` 或立即 `Close`（保持原 `flowKind` 导向 `REST`）。 |\n| `outChannelPulse` | **包内必填** | 瞬时 `OUT(concept)`（`PULSE` 且 $B_{\\text{eff}} = +\\infty$）或离散只读 `OUT(NONE)` 溢出（`conceptId = 0`）。 | `channelId`、`measureId`、`conceptId`、`params`、`budget`、`inLocus`、`outLocus`、`sourceTag` | `OutScope`（`OUT(NONE)` 为 `none`） | `OutHandler` 与全局 `OUT` 回退必填。`OUT(concept)` 上：`Consume` / `AddMatch` / `SetOutLocus`（`Close` 为空操作；恒以 `DEPLETED` 关闭）。`OUT(NONE)` 上：只读、不可拒收。 |\n| `outChannelStream` | **包内必填** | 按时间步进的 `OUT(concept)`（`CONTINUOUS` 或有限 $B_{\\text{eff}}$ 的 `PULSE`）或合并连续 `OUT(NONE)` 刷新（`conceptId = 0`，Stage 2 末每活跃流来源每步一次）。 | `channelId`、`measureId`、`conceptId`、`params`、`dTau`、`budget`、`inLocus`、`outLocus`、`sourceTag` | `OutScope`（`OUT(NONE)` 为 `none`） | `OutHandler` 与全局 `OUT` 回退必填。`OUT(concept)` 上：`Consume` / `AddMatch` / `SetOutLocus` / `Close`（以 `PULSE` 解封 $q_{\\text{after}}$ 并以 `BY_WORLD` 关闭）。`OUT(NONE)` 上：只读、不可拒收。 |\n| `outChannelClose` | **包内必填** | 在 `DEPLETED`、`BY_WORLD` 或 `CANCELLED` 下与 `outChannelOpen` 1:1 配对（`Release` 跳过；`OUT(NONE)` 不调用）。 | `channelId`、`measureId`、`conceptId`、`reason`、`params`、`inLocus`、`outLocus`、`sourceTag` | 无（只读） | `OUT(concept)` `OutHandler` 与全局 `OUT` 回退必填（`OUT(NONE)` 禁止提供）。清理信道绑定或可逆的宿主效果。 |\n| `classifyLocus` | 可选 | 信道开启、`OUT(NONE)` 分发与 `mergeLoci` 统一标签判断时调用（携带实时 `world`，受非重入保护）。 | `locus` | 无（只读） | 返回 `LocusTag`（`0` = 通配/未分类）。缺失时所有 Locus 映射为 `0`。 |\n| `mergeLoci` | 可选 | $\\ge 2$ 条正权重分支汇聚至共享池（LIF、正排放时的有限带宽管道，或连续 `OUT` 的 `inLocus`）时调用。 | `entries`：`(locus, weight)` 序列（`weight >= 0`；极小相对权重可能缩放为 `0`） | `LocusSink` | 若全部条目分类为同一非零标签 `L` 则优先检查 `SetMergeLociForLocus(L)`（若该覆盖返回 `false` 或未写入 `LocusSink`，直接回退至首现最大权重而不调用全局 `mergeLoci`）；否则调用全局 `mergeLoci` 及确定性首现最大权重回退。 |\n| `diagnostic` | 可选 | 发生任一边界钳制（`BANDWIDTH_CLAMPED`、`SUPPLIED_CLAMPED`、`CONSUMED_CLAMPED`、`MATCH_GAIN_CLAMPED`）、`ACTIVATION_LIMIT_HIT` 或 `UNHANDLED_LOCUS` 时调用。 | `code`、`channelId`（`ACTIVATION_LIMIT_HIT` 与 `OUT(NONE)` `UNHANDLED_LOCUS` 为 `0`）、`reported`（`UNHANDLED_LOCUS` 时为 `locusTag`）、`clamped`（`UNHANDLED_LOCUS` 时为 `0`）、`sourceTag` | 无（只读） | 默认：忽略。 |\n| `cancelResidual` | 可选 | `Execution.Cancel` 关闭全部开放信道后，按四阶段顺序（`outChannels`、`nodeAcc`、`intBufs`、`pendingTokens`）对每个正持仓余量槽位调用一次。 | `measureId`、`amount`、`locus`、`sourceTag` | 无（只读） | 默认：仅抑制余量通知（开放信道关闭回调仍执行）。 |\n\n#### 回调触发时序\n\n```text\nExecution.Create(graph, adapter, desc?)\n  └── 0 回调（执行 Adapter.ValidateGraph 静态覆盖校验）\n\nExecution.Step(dTau, world)\n  ├── Stage 0: 首步开启自动 IN -> 可选 classifyLocus -> inChannelOpen [可选, OpenScope]\n  │              （若无匹配处理器 -> diagnostic(UNHANDLED_LOCUS) 并以零供给关闭）\n  │              （可选 diagnostic(BANDWIDTH_CLAMPED)；若关闭 -> inChannelClose(BY_WORLD)）\n  │            解算残留工作与已达阈值 LIF 的初始级联 (*)\n  ├── Stage 1: 每条开放 IN -> 已固定的 inChannelStep [InScope]\n  │              （可选 diagnostic(SUPPLIED_CLAMPED)；若关闭 -> inChannelClose(BY_WORLD)）\n  │            FIXED 模式 LIF 衰减（dTau > 0）+ 零延迟输入级联 (*)\n  ├── Stage 2: 凝聚 DAG 因果波（每次派发后解算级联 (*)）：\n  │              • 有限带宽管道（dTau > 0；>= 2 条正权重时调用 mergeLoci）\n  │              • OUT(concept) 信道：已固定的 outChannelPulse 或 outChannelStream\n  │                -> diagnostic（发生钳制时）-> 离散 OUT(NONE) outChannelPulse\n  │                -> 已固定的 outChannelClose（脉冲为 DEPLETED；流关闭为 BY_WORLD）\n  │            EXACT_SUBSTEP 尾部 LIF 衰减（dTau > 0）+ 剩余级联 (*)\n  │            连续 OUT(NONE) 合并刷新 -> 已解析的 outChannelStream（OutScope = none）\n  │              （若无匹配处理器 -> diagnostic(UNHANDLED_LOCUS) 并直接记入 dissipated 账目）\n  │            触及激活上限且仍有剩余任务 -> diagnostic(ACTIVATION_LIMIT_HIT)\n  └── Stage 3: 关闭已排空 OUT(concept) -> 已固定的 outChannelClose(DEPLETED；连续信道仅在 dTau > 0 时关闭）\n               空 OUT(NONE) 汇内部静默退场（无回调）\n               无保活工作 -> 刷出死态无漏 LIF（outChannelPulse，OUT(NONE)）-> FINISHED\n\n(*) 令牌到达 / LIF 发放级联回调：mergeLoci（>= 2 条正权重；统一非零标签时优先检查 mergeLociForLocus）、\n    可选 classifyLocus -> outChannelOpen（新开启 OUT(concept)；若无匹配处理器则触发\n    diagnostic(UNHANDLED_LOCUS) 并按 UnhandledLocusPolicy 路由，跳过 open/close）\n    -> 可选 diagnostic(BANDWIDTH_CLAMPED) -> 若立即拒绝开启则 outChannelClose(BY_WORLD)，\n    以及离散 OUT(NONE) 的 outChannelPulse 溢出。\n\nExecution.Cancel(world)\n  ├── 关闭所有开放 IN -> 已固定的 inChannelClose(CANCELLED) [可选]\n  ├── 关闭所有开放 OUT(concept) -> 已固定的 outChannelClose(CANCELLED)（OUT(NONE) 静默退场）\n  └── 四阶段余量排空（outChannels -> nodeAcc -> intBufs -> pendingTokens）\n        -> cancelResidual [可选]（不触发步进、级联、mergeLoci 或 diagnostic）-> CANCELLED\n\nExecution.Release()\n  └── 0 回调（如需关闭或余量通知，须先调用 Cancel）\n```"
   , ifaceSec4Heading         := "4. 构建、嵌套组合与 JSON 互换"
   , ifaceSec4Intro           := "OGMR 提供三类可组合的构建流程，编译产出经校验的不可变资产：\n\n- **词典构建**：测度与概念使用独立 UTF-8 命名空间，经全局无套利校验编译最优转换路由，并支持原子且菱形幂等的 `Import`。\n- **统一 `GraphBuilder` 与 `Graph`**：支持直接添加节点与信道，或通过 `AddInstance` + `GetInstanceNode` 任意深度嵌套子图。非空 0 入口图可作为可复用片段构建（`Execution.Create` 要求 `entryCount >= 1`），冷路径溯源查询与运行期回调隔离。\n- **JSON 互换**：`ogmr-lexicon/1.0.0` 与递归 `ogmr-graph/1.0.0` 支持原子 `LoadJson` 替换与规范 `DumpJson` 导出（细则见第 4.2 节）。"
   , ifaceSec4JsonExHead      := "4.1 示例：嵌套图 JSON（`ogmr-graph/1.0.0`）"
@@ -1852,7 +1962,7 @@ def zhStrings : SpecDocStrings :=
   , ifaceSec5ScalarsBody     := "作者层参数、步长与命中增益对越界或非有限值直接返回 `INVALID_ARGUMENT` 拒绝，而运行时开启带宽、供给与消耗回调对越界输入执行钳制并触发诊断事件：\n\n| 操作与参数 | 合法值域 | 特殊取值 | 越界行为 |\n|---|---|---|---|\n| `Context.Create`（`quantumEpsilon`） | 有限 $\\ge 0$ | `0` 选用默认值 `1e-9` | $< 0$、`NaN` 或 $\\pm\\infty$ 时**拒绝**（`INVALID_ARGUMENT`） |\n| `Context.Create`（`maxActivationsPerStep`） | 非负整数 | `0` 选用默认值 `65536` | $< 0$ 或非整数时**拒绝**（`INVALID_ARGUMENT`；无符号整数类型下恒合法） |\n| `LexiconBuilder.AddConversion`（`rate`） | 有限 $> 0$ | — | $\\le 0$、`NaN` 或 $\\pm\\infty$ 时**拒绝**（`INVALID_ARGUMENT`） |\n| `LexiconBuilder.AddConversion`（`loss`） | 有限 $[0, 1)$ | `0` = 无损 | $< 0$、$\\ge 1$、`NaN` 或 $\\pm\\infty$ 时**拒绝**（`INVALID_ARGUMENT`） |\n| `LexiconBuilder.AddConcept`（`ParamDesc.range`） | `min <= max`，无 `NaN` | `min` 允许 $-\\infty$（不可 $+\\infty$）；`max` 允许 $+\\infty$（不可 $-\\infty$） | `NaN`、`min > max`、`min` $= +\\infty$ 或 `max` $= -\\infty$ 时**拒绝**（`INVALID_ARGUMENT`） |\n| `GraphBuilder.AddNode`（`threshold`、`leak`） | 有限 $\\ge 0$ | `threshold = 0` 允许任意有限 `leak >= 0`（降阶时忽略） | $< 0$、`NaN` 或 $\\pm\\infty$ 时**拒绝**（`INVALID_ARGUMENT`） |\n| `GraphBuilder.AddNode`（`params[i]`） | 任意有限 binary64 | 超出 `[min, max]` 的有限值会被接受并在编译期钳制 | `NaN` 或 $\\pm\\infty$ 时**拒绝**（`INVALID_ARGUMENT`） |\n| `GraphBuilder.AddChannel`（`weight`） | 有限 $[0, 1]$ | 出边组和落在 $(1, 1 + n \\cdot 2^{-52}]$ 时于 `Build` 阶段在 Core IR 向下投影 | $< 0$、$> 1$、`NaN` 或 $\\pm\\infty$ 时**拒绝**（`INVALID_ARGUMENT`；组和 $> 1 + n \\cdot 2^{-52}$ 时 `Build` 返回 `VALIDATION_FAILED`） |\n| `GraphBuilder.AddChannel`（`bandwidth`）*（作者层内部）* | $[0, +\\infty]$（无 `NaN`） | **`0` 与 $+\\infty$ 均降阶为无界 $+\\infty$**（对照下方 `OpenScope.SetBandwidth`） | $< 0$、`NaN` 或 $-\\infty$ 时**拒绝**（`INVALID_ARGUMENT`） |\n| `Execution.Step`（`dTau`） | 有限 $\\ge 0$ | `0` = 零时长步进（零有限带宽容量；瞬时工作与关闭仍可执行） | $< 0$、`NaN` 或 $\\pm\\infty$ 时**拒绝**（`INVALID_ARGUMENT`，在 `REENTRANT_CALL` 之后检查） |\n| `OpenScope.SetBandwidth`（`bandwidth`）*（运行时边界）* | $[0, +\\infty]$ | 默认 $+\\infty$；**`0` 将信道密封保持持仓**（对照上方作者层内部 `bandwidth`） | $< 0$、`NaN` 或 $-\\infty$ **钳制**为 `0`（`OK` + `BANDWIDTH_CLAMPED`） |\n| `InScope.Supply` / `OutScope.Consume`（`amount`） | 有限 $[0, \\text{budget}]$ | 默认 `0` | $< 0$ 或非有限**钳制**为 `0`，有限 $> \\text{budget}$ **钳制**为 `budget`（`OK` + `SUPPLIED_CLAMPED` / `CONSUMED_CLAMPED`） |\n| `OutScope.AddMatch`（`gain`） | 有限 $\\ge 0$ | 单次回调内总和 $> 1$ 时按比例归一化该次回调的全部增益（`MATCH_GAIN_CLAMPED`） | $< 0$、`NaN` 或 $\\pm\\infty$ 时**拒绝**（`INVALID_ARGUMENT`） |"
   , ifaceSec5MatrixHead      := "5.3 回调作用域权限矩阵"
   , ifaceSec5FirewallHead    := "5.4 输入钳制与诊断"
-  , ifaceSec5FirewallNote    := "输入钳制规则与诊断触发条件见 [runtime.zh-CN.md](runtime.zh-CN.md#输入钳制与诊断)（第 4 节）。在抽象接口边界上，`OutScope.AddMatch` 在追加前即以 `INVALID_ARGUMENT` 拒绝负增益或非有限增益（见第 5.2 节），因此 `MATCH_GAIN_CLAMPED` 仅在单次回调内正增益之和 $> 1$ 时触发。"
+  , ifaceSec5FirewallNote    := "输入钳制规则与诊断触发条件见 [runtime.zh-CN.md](runtime.zh-CN.md#输入钳制与诊断)（第 4 节），`UnhandledLocusPolicy` 下的 `UNHANDLED_LOCUS` 分发见第 2.3 节。在抽象接口边界上，`OutScope.AddMatch` 在追加前即以 `INVALID_ARGUMENT` 拒绝负增益或非有限增益（见第 5.2 节），因此 `MATCH_GAIN_CLAMPED` 仅在单次回调内正增益之和 $> 1$ 时触发。"
   , ifaceSec5FormalHead      := "5.5 非重入与令牌隔离"
   , ifaceSec5ReentrancyIntro := ""
   , ifaceSec6Heading         := "6. 抽象接口投影要求"

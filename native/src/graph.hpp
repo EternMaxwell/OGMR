@@ -4,6 +4,8 @@
 
 #include <array>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <utility>
 
 struct OgmrGraphImpl;
@@ -17,6 +19,13 @@ inline constexpr bool canAppendEdge(size_t count, size_t limit = UINT32_MAX) noe
 struct NodeOrigin {
     OgmrInstanceId instanceId = OGMR_INSTANCE_ID_NONE;
     OgmrNodeId sourceNodeId = OGMR_NODE_ID_NONE;
+};
+
+struct OutNoneRequirement {
+    uint32_t authoredNodeIdx;
+    OgmrInstanceId instanceId;
+    OgmrNodeId nodeId;
+    OgmrMeasureId measureId;
 };
 
 struct GraphInstanceRecord {
@@ -68,6 +77,8 @@ struct OgmrGraphImpl : public ogmr::detail::RefCounted<OgmrGraphImpl> {
     // Precomputed O(1) runtime complement weights (1 - sum w_i)
     ogmr::detail::CoreVec<ogmr::detail::ScaledPos> outRemWeight;
     ogmr::detail::CoreVec<std::array<ogmr::detail::ScaledPos, 3>> exitRemWeight;
+    // Unique (authored node, measure) pairs in validation order, independent of the adapter.
+    ogmr::detail::CoreVec<ogmr::detail::OutNoneRequirement> outNoneRequirements;
     uint32_t maxOutDegree = 0;
 
     // Intrusive teardown link for O(1)-stack iterative destruction of deep child graph chains

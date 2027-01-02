@@ -1,6 +1,6 @@
 # OGMR TypeScript Examples & Blueprint Studio
 
-Multi-world OGMR v1.0.0 examples, reusable kits, layered lexicons, schema/behavior audits, and the interactive Blueprint Studio.
+Multi-world OGMR examples, reusable kits, layered lexicons, strict specialized world adapters, schema/specialization/behavior audits, and the interactive Blueprint Studio.
 
 All shell commands below run from the **repository root** (omit `--prefix examples/ts` if your working directory is already `examples/ts/`).
 
@@ -34,9 +34,10 @@ npm --prefix examples/ts ci
 | --- | --- |
 | `npm --prefix examples/ts run typecheck` | Strict TypeScript check (`tsc -p .`) resolving `@ogmr/node` via `node_modules/@ogmr/node`. |
 | `npm --prefix examples/ts run audit:schemas` | Strict JSON Schema Draft 2020-12 audit registering all 3 OGMR schemas (`lexicon`, `graph`, `vectors`) and validating all 76 conformance vectors plus negative probes. |
-| `npm --prefix examples/ts run audit:studio` | Multi-lexicon Blueprint Studio, headless editor, raw HTTP, SSE, and static-asset path-safety audit. |
-| `npm --prefix examples/ts run audit:examples` | 4-tier behavioral audit across all 5 layered lexicons, 8 worlds, presets, cards, and wands. |
-| `npm --prefix examples/ts test` | Runs `audit:schemas`, `audit:studio`, and `audit:examples` in sequence. |
+| `npm --prefix examples/ts run audit:specialization` | Live-world adapter specialization audit (`AdapterStrictFlags`, `Adapter.validateGraph`, `setClassifyLocus`, `setInHandler`/`setOutHandler`, `setMergeLociForLocus`, and `UnhandledLocusPolicy` conservation). |
+| `npm --prefix examples/ts run audit:studio` | Multi-lexicon Blueprint Studio, headless editor, native `adapter.validateGraph()` pre-flight, raw HTTP, SSE, and static-asset path-safety audit. |
+| `npm --prefix examples/ts run audit:examples` | 4-tier behavioral audit across all 5 layered lexicons, 8 worlds (using strict specialized adapters with zero global IN/OUT callbacks), presets, cards, and wands. |
+| `npm --prefix examples/ts test` | Runs `audit:schemas`, `audit:specialization`, `audit:studio`, and `audit:examples` in sequence. |
 | `npm --prefix examples/ts run viz` | Launches the interactive Sandbox & Blueprint Studio server. |
 
 ## Blueprint Studio Server

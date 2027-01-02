@@ -1,7 +1,7 @@
 {
   "name": "ogmr-ts-examples",
-  "version": "1.0.0",
-  "description": "OGMR v1.0.0 TypeScript multi-world examples, kits, and Blueprint Studio",
+  "version": "1.1.0",
+  "description": "OGMR multi-domain TypeScript examples, kits, and Blueprint Studio",
   "license": "MIT",
   "type": "module",
   "private": true,
@@ -10,8 +10,9 @@
   },
   "scripts": {
     "typecheck": "tsc -p .",
-    "test": "npm run audit:schemas && npm run audit:studio && npm run audit:examples",
+    "test": "npm run audit:schemas && npm run audit:specialization && npm run audit:studio && npm run audit:examples",
     "audit:schemas": "node test/schemas.test.ts",
+    "audit:specialization": "node test/adapter-specialization.test.ts",
     "audit:studio": "node viz/studio-audit.ts",
     "audit:examples": "node presets/audit.ts",
     "viz": "node viz/server.ts"

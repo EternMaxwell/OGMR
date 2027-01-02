@@ -19,8 +19,8 @@ foreach(declaration IN LISTS declarations)
 endforeach()
 list(REMOVE_DUPLICATES expected)
 list(LENGTH expected count)
-if(NOT count EQUAL 82)
-    message(FATAL_ERROR "Expected 82 distinct OGMR declarations in '${OGMR_HEADER}', found ${count}.")
+if(NOT count EQUAL 89)
+    message(FATAL_ERROR "Expected 89 distinct OGMR declarations in '${OGMR_HEADER}', found ${count}.")
 endif()
 
 # Read the actual export table, including non-OGMR names and C++ symbols.

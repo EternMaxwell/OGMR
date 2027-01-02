@@ -23,7 +23,7 @@ import {
   type CompiledLexiconRegistry,
 } from '../presets/lexicon.ts';
 import type { LexiconId, V1GraphDoc } from '../presets/types.ts';
-import { isSpatialLocus } from '../kits/locus.ts';
+import { isSpatialLocus, type SpatialShape } from '../kits/locus.ts';
 import type { Vec3 } from '../kits/vec.ts';
 import type { OccultSession } from '../worlds/occult/adapter.ts';
 import {
@@ -40,9 +40,11 @@ import { lookOf, type Drawable, type Panel } from './draw.ts';
 import {
   describeLexiconWorldIncompatibility,
   flattenGraphDoc,
+  formatValidationError,
   isAutoInNode,
   isCompiledLexiconRegistry,
   isLexiconCompatibleWithWorld,
+  type FormattedValidationError,
 } from './lexicons-api.ts';
 
 /* ========================================================================= */
@@ -84,6 +86,7 @@ export interface TraceArea {
   forward?: Vec3;
   radius: number;
   coneCos: number;
+  shape?: SpatialShape;
   concept?: string;
   sign?: number;
   strength?: number;
@@ -118,6 +121,7 @@ export interface TraceRunStats {
   cancelled: boolean;
   t: number;
   error: string | null;
+  validationError?: FormattedValidationError | null;
   adapterErrors: number;
   imbalance: number;
   delivered: number;
@@ -339,6 +343,54 @@ export function hasContinuousJet(
         return true;
       }
     }
+    if (concept === 'raycast') {
+      // Sustained cutting/laser beams (e.g., luminous-drill, plasma-cutter, digging-bolt)
+      // route `raycast --match-->` directly into un-gated `excavate`/`manifest` effects
+      // without intermediate targeting/delay/teleport/swap/area-shaper stages.
+      let hasDirectBeamEffect = false;
+      let hasNonBeamTarget = false;
+      for (const edge of outEdges[u]!) {
+        if (edge.exit !== 'match') continue;
+        const tn = flat.nodes[edge.to]!.node;
+        const tThresh =
+          typeof tn.threshold === 'number' && Number.isFinite(tn.threshold) ? tn.threshold : 0;
+        const tc = typeof tn.concept === 'string' ? tn.concept : null;
+        if (tThresh > 0 || tc === null) {
+          hasNonBeamTarget = true;
+        } else if (tc === 'excavate' || tc === 'manifest') {
+          hasDirectBeamEffect = true;
+        } else {
+          hasNonBeamTarget = true;
+        }
+      }
+      if (hasDirectBeamEffect && !hasNonBeamTarget) {
+        return true;
+      }
+    }
+    if (concept === 'area_cone') {
+      // Sustained cutting/spray cones (e.g., chainsaw, flame-cone, acid-terrain-melt, liquid jets)
+      // route `area_cone --flow-->` directly into un-gated `manifest`/`excavate` effects
+      // without `barrier`, `hold`, `pulse_repeat`, `launch`, or `repel` stages.
+      let hasDirectConeEffect = false;
+      let hasNonJetTarget = false;
+      for (const edge of outEdges[u]!) {
+        if (edge.exit !== 'flow') continue;
+        const tn = flat.nodes[edge.to]!.node;
+        const tThresh =
+          typeof tn.threshold === 'number' && Number.isFinite(tn.threshold) ? tn.threshold : 0;
+        const tc = typeof tn.concept === 'string' ? tn.concept : null;
+        if (tThresh > 0 || tc === null) {
+          hasNonJetTarget = true;
+        } else if (tc === 'manifest' || tc === 'excavate') {
+          hasDirectConeEffect = true;
+        } else if (tc === 'hold' || tc === 'barrier' || tc === 'pulse_repeat' || tc === 'teleport' || tc === 'swap') {
+          hasNonJetTarget = true;
+        }
+      }
+      if (hasDirectConeEffect && !hasNonJetTarget) {
+        return true;
+      }
+    }
     if (concept && PULSE_ONLY_CONCEPTS.has(concept)) {
       continue;
     }
@@ -497,7 +549,7 @@ export function recordTrace(
         ? registryOrLex.byId[declaredLex]
         : worldLex
       : registryOrLex;
-    const compatible =
+    let compatible =
       unknownDeclaredLex === null && isLexiconCompatibleWithWorld(validationLex.id, scene.name);
 
     const look = lookOf(scene);
@@ -540,6 +592,7 @@ export function recordTrace(
     const seenRipples = new Set<string>();
 
     let error: string | null = null;
+    let validationError: FormattedValidationError | null = null;
     let adapterErrors = 0;
     let maxImbalance = 0;
     let t = 0;
@@ -589,6 +642,7 @@ export function recordTrace(
             ...(em.forward ? { forward: [em.forward[0], em.forward[1], em.forward[2]] } : {}),
             radius: em.radius,
             coneCos: em.coneCos,
+            ...(em.shape ? { shape: em.shape } : {}),
             ...(firstPart?.concept ? { concept: firstPart.concept } : {}),
             sign: 1,
             path: [pt],
@@ -596,6 +650,7 @@ export function recordTrace(
         } else {
           existing.pos = pt;
           existing.radius = Math.max(existing.radius, em.radius);
+          if (em.shape && !existing.shape) existing.shape = em.shape;
           if (existing.path) appendUniquePoint(existing.path, pt);
         }
       }
@@ -611,6 +666,7 @@ export function recordTrace(
             ...(m.forward ? { forward: [m.forward[0], m.forward[1], m.forward[2]] } : {}),
             radius: m.radius,
             coneCos: m.coneCos,
+            ...(m.shape ? { shape: m.shape } : {}),
             concept: m.measure ?? m.concept,
             strength: m.strength,
           });
@@ -621,6 +677,7 @@ export function recordTrace(
         const pt = resolveCoord(g.pos, g.actorId, coords);
         if (!pt) continue;
         const key = `g:${g.id}`;
+        const gateShape = (g as typeof g & { shape?: SpatialShape }).shape;
         if (!areas.has(key)) {
           areas.set(key, {
             kind: 'gate',
@@ -628,6 +685,7 @@ export function recordTrace(
             ...(g.forward ? { forward: [g.forward[0], g.forward[1], g.forward[2]] } : {}),
             radius: g.radius,
             coneCos: g.coneCos,
+            ...(gateShape ? { shape: gateShape } : {}),
             trigger: g.trigger,
           });
         }
@@ -723,62 +781,73 @@ export function recordTrace(
         // 2. Compile execution Graph on the world's runtime lexicon for 1:1 Adapter ID parity
         graph = compileGraphDoc(worldLex.lexicon, graphDoc);
 
-        const streamTicks = hasContinuousJet(graphDoc, validationLex) ? 24 : 1;
-        const { execution } = scene.cast(graph, budget, { locus, streamTicks });
+        const adapterErr = scene.validateGraph(graph);
+        if (adapterErr !== null) {
+          validationError = formatValidationError(worldLex, adapterErr, graphDoc);
+          error = `Adapter rejected graph (${validationError?.name ?? adapterErr.code})`;
+          if (graph.getEntryCount() >= 1) {
+            compatible = false;
+          }
+          adapterErrors++;
+          done = false;
+        } else {
+          const streamTicks = hasContinuousJet(graphDoc, validationLex) ? 24 : 1;
+          const { execution } = scene.cast(graph, budget, { locus, streamTicks });
 
-        let stepCount = 0;
-        let quiet = 0;
-        while (stepCount < maxSteps) {
-          if (stepCount > 0) {
-            const activeNow = scene.activeRunCount() > 0;
-            if (activeNow) {
-              if (t >= maxSeconds) break;
+          let stepCount = 0;
+          let quiet = 0;
+          while (stepCount < maxSteps) {
+            if (stepCount > 0) {
+              const activeNow = scene.activeRunCount() > 0;
+              if (activeNow) {
+                if (t >= maxSeconds) break;
+              } else {
+                if (quiet >= settle || t >= maxSeconds + settle) break;
+              }
+            }
+
+            scene.step(dt);
+            stepCount++;
+            t += dt;
+
+            const coords = look.nodeCoords?.();
+            const view = scene.getView();
+            recordViewSnapshot(view, coords);
+
+            const ledger = scene.getLedger();
+            const totalIn = sumValues(ledger.inflow);
+            const totalAbs = sumValues(ledger.absorbed);
+            const totalUnh = sumValues(ledger.unhandled);
+            const totalCan = ledgerScalar((ledger as { cancelled?: unknown }).cancelled);
+            const sceneMaxImb =
+              typeof (ledger as { maxImbalance?: unknown }).maxImbalance === 'number'
+                ? (ledger as { maxImbalance: number }).maxImbalance
+                : 0;
+            const rawImb = Math.max(0, totalAbs + totalUnh + totalCan - totalIn, sceneMaxImb);
+            if (rawImb > 1e-9 && rawImb > maxImbalance) {
+              maxImbalance = rawImb;
+            }
+
+            if (scene.activeRunCount() === 0) {
+              if (settle > 0) {
+                quiet += dt;
+              }
             } else {
-              if (quiet >= settle || t >= maxSeconds + settle) break;
+              quiet = 0;
+            }
+
+            if (stepCount % every === 0) {
+              pushFrame(t);
             }
           }
 
-          scene.step(dt);
-          stepCount++;
-          t += dt;
-
-          const coords = look.nodeCoords?.();
-          const view = scene.getView();
-          recordViewSnapshot(view, coords);
-
-          const ledger = scene.getLedger();
-          const totalIn = sumValues(ledger.inflow);
-          const totalAbs = sumValues(ledger.absorbed);
-          const totalUnh = sumValues(ledger.unhandled);
-          const totalCan = ledgerScalar((ledger as { cancelled?: unknown }).cancelled);
-          const sceneMaxImb =
-            typeof (ledger as { maxImbalance?: unknown }).maxImbalance === 'number'
-              ? (ledger as { maxImbalance: number }).maxImbalance
-              : 0;
-          const rawImb = Math.max(0, totalAbs + totalUnh + totalCan - totalIn, sceneMaxImb);
-          if (rawImb > 1e-9 && rawImb > maxImbalance) {
-            maxImbalance = rawImb;
+          const finalState = execution.getState();
+          if (finalState === ExecutionState.ACTIVE || scene.activeRunCount() > 0) {
+            cancelled = true;
+            scene.cancelAll();
           }
-
-          if (scene.activeRunCount() === 0) {
-            if (settle > 0) {
-              quiet += dt;
-            }
-          } else {
-            quiet = 0;
-          }
-
-          if (stepCount % every === 0) {
-            pushFrame(t);
-          }
+          done = true;
         }
-
-        const finalState = execution.getState();
-        if (finalState === ExecutionState.ACTIVE || scene.activeRunCount() > 0) {
-          cancelled = true;
-          scene.cancelAll();
-        }
-        done = true;
       } catch (err) {
         error = err instanceof OgmrError ? err.message : err instanceof Error ? err.message : String(err);
         adapterErrors++;
@@ -879,6 +948,7 @@ export function recordTrace(
         cancelled,
         t,
         error,
+        ...(validationError ? { validationError } : {}),
         adapterErrors,
         imbalance: maxImbalance,
         delivered: totalAbsorbed,

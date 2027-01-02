@@ -39,6 +39,15 @@ import { createOccultAdapter, type OccultSession } from '../worlds/occult/adapte
 import type { OccultWorld } from '../worlds/occult/world.ts';
 import { TILE, type RpgWorld } from '../worlds/rpg/world.ts';
 import {
+  CELL as SAND_CELL,
+  ICE as SAND_ICE,
+  METAL as SAND_METAL,
+  STONE as SAND_STONE,
+  WOOD as SAND_WOOD,
+  type SandWorld,
+} from '../worlds/sand/world.ts';
+import type { VoxelWorld } from '../worlds/voxel/world.ts';
+import {
   createScene,
   WORLD_META,
   type ChannelPulse,
@@ -53,7 +62,7 @@ import {
 } from '../worlds/scenes.ts';
 import { createSocialAdapter, type SocialSession } from '../worlds/social/adapter.ts';
 import type { SocialWorld } from '../worlds/social/world.ts';
-import { createSpatialAdapter, type SpatialWorldSession } from '../worlds/spatial-adapter.ts';
+import { createSpatialAdapter, SpatialWorldSession } from '../worlds/spatial-adapter.ts';
 import { isValidWorldName } from './catalogue.ts';
 import { lookOf, type Drawable, type Panel, type WorldLook } from './draw.ts';
 import {
@@ -108,6 +117,7 @@ export interface LiveRipplePacket {
   concept?: string;
   sign?: number;
   label?: string;
+  actorId?: string;
 }
 
 export interface LiveNodePulse {
@@ -210,10 +220,13 @@ interface WirePulseTarget {
 }
 
 interface RunGraphMeta {
+  readonly nodesByFlatIdx: NodePulseTarget[];
   readonly autoInNodes: NodePulseTarget[];
   readonly nodesByConcept: Map<string, NodePulseTarget[]>;
   readonly outWiresByFlatIdx: Map<number, WirePulseTarget[]>;
   readonly inWiresByFlatIdx: Map<number, WirePulseTarget[]>;
+  readonly inEdgesByFlatIdx: Map<number, Array<{ fromFlatIdx: number; wire: WirePulseTarget }>>;
+  readonly outEdgesByFlatIdx: Map<number, Array<{ toFlatIdx: number; wire: WirePulseTarget }>>;
 }
 
 interface ExtraRipple {
@@ -225,6 +238,7 @@ interface ExtraRipple {
   concept?: string;
   sign?: number;
   label?: string;
+  actorId?: string;
 }
 
 export function buildRunGraphMeta(
@@ -240,6 +254,8 @@ export function buildRunGraphMeta(
   const inDegree = new Array<number>(flat.nodes.length).fill(0);
   const outWiresByFlatIdx = new Map<number, WirePulseTarget[]>();
   const inWiresByFlatIdx = new Map<number, WirePulseTarget[]>();
+  const inEdgesByFlatIdx = new Map<number, Array<{ fromFlatIdx: number; wire: WirePulseTarget }>>();
+  const outEdgesByFlatIdx = new Map<number, Array<{ toFlatIdx: number; wire: WirePulseTarget }>>();
 
   const pushWire = (
     map: Map<number, WirePulseTarget[]>,
@@ -259,8 +275,21 @@ export function buildRunGraphMeta(
     const wire: WirePulseTarget = { key: edge.wireKey, exit: edge.exit };
     pushWire(outWiresByFlatIdx, edge.fromFlatIdx, wire);
     pushWire(inWiresByFlatIdx, edge.toFlatIdx, wire);
+    let inArr = inEdgesByFlatIdx.get(edge.toFlatIdx);
+    if (!inArr) {
+      inArr = [];
+      inEdgesByFlatIdx.set(edge.toFlatIdx, inArr);
+    }
+    inArr.push({ fromFlatIdx: edge.fromFlatIdx, wire });
+    let outArr = outEdgesByFlatIdx.get(edge.fromFlatIdx);
+    if (!outArr) {
+      outArr = [];
+      outEdgesByFlatIdx.set(edge.fromFlatIdx, outArr);
+    }
+    outArr.push({ toFlatIdx: edge.toFlatIdx, wire });
   }
 
+  const nodesByFlatIdx: NodePulseTarget[] = [];
   const autoInNodes: NodePulseTarget[] = [];
   const nodesByConcept = new Map<string, NodePulseTarget[]>();
 
@@ -278,6 +307,7 @@ export function buildRunGraphMeta(
       measure,
       concept,
     };
+    nodesByFlatIdx[fn.flatIdx] = target;
     if (isAutoInNode(fn.node, inDegree[i] ?? 0)) {
       autoInNodes.push(target);
     }
@@ -292,10 +322,13 @@ export function buildRunGraphMeta(
   }
 
   return {
+    nodesByFlatIdx,
     autoInNodes,
     nodesByConcept,
     outWiresByFlatIdx,
     inWiresByFlatIdx,
+    inEdgesByFlatIdx,
+    outEdgesByFlatIdx,
   };
 }
 
@@ -505,6 +538,9 @@ export class LiveSession {
             this.casterPos = [caster.x * TILE, caster.y * TILE, 0];
           }
         }
+        if (sc.session instanceof SpatialWorldSession) {
+          sc.session.setCasterPos(this.casterPos);
+        }
         this.casterForward = norm(defLocus.forward, [1, 0, 0]);
         this.casterNormal = norm(defLocus.normal, [0, 0, 1]);
         this.casterDims = sc.domain === 'spatial-3d' ? 3 : 2;
@@ -704,6 +740,42 @@ export class LiveSession {
     }
   }
 
+  private pulseForwardConceptless(meta: RunGraphMeta, startFlatIdx: number, kind: string): void {
+    const visited = new Set<number>([startFlatIdx]);
+    const queue: number[] = [startFlatIdx];
+    while (queue.length > 0) {
+      const u = queue.shift()!;
+      for (const edge of meta.outEdgesByFlatIdx.get(u) ?? []) {
+        const dst = meta.nodesByFlatIdx[edge.toFlatIdx];
+        if (!dst || dst.concept !== null) continue;
+        this.recordWirePulses([edge.wire], kind);
+        if (!visited.has(dst.flatIdx)) {
+          visited.add(dst.flatIdx);
+          this.recordPulseForNode(dst, kind);
+          queue.push(dst.flatIdx);
+        }
+      }
+    }
+  }
+
+  private pulseUpstreamConceptless(meta: RunGraphMeta, startFlatIdx: number, kind: string): void {
+    const visited = new Set<number>([startFlatIdx]);
+    const queue: number[] = [startFlatIdx];
+    while (queue.length > 0) {
+      const v = queue.shift()!;
+      for (const edge of meta.inEdgesByFlatIdx.get(v) ?? []) {
+        const src = meta.nodesByFlatIdx[edge.fromFlatIdx];
+        if (!src || src.concept !== null) continue;
+        this.recordWirePulses([edge.wire], kind);
+        if (!visited.has(src.flatIdx)) {
+          visited.add(src.flatIdx);
+          this.recordPulseForNode(src, kind);
+          queue.push(src.flatIdx);
+        }
+      }
+    }
+  }
+
   private ingestChannelPulses(pulses: readonly ChannelPulse[]): void {
     for (const cp of pulses) {
       const meta = this.runDocs.get(cp.runId);
@@ -715,6 +787,7 @@ export class LiveSession {
         for (const t of targets) {
           this.recordPulseForNode(t, 'in');
           this.recordWirePulses(meta.outWiresByFlatIdx.get(t.flatIdx), 'in');
+          this.pulseForwardConceptless(meta, t.flatIdx, 'in');
         }
         continue;
       }
@@ -728,12 +801,15 @@ export class LiveSession {
           this.recordPulseForNode(t, cp.kind);
           if (cp.kind === 'out-open') {
             this.recordWirePulses(meta.inWiresByFlatIdx.get(t.flatIdx), cp.kind);
+            this.pulseUpstreamConceptless(meta, t.flatIdx, cp.kind);
           } else if (cp.kind === 'stream') {
             this.recordWirePulses(meta.outWiresByFlatIdx.get(t.flatIdx), cp.kind, 'flow');
+            this.pulseUpstreamConceptless(meta, t.flatIdx, cp.kind);
           } else if (cp.kind === 'close') {
             this.recordWirePulses(meta.outWiresByFlatIdx.get(t.flatIdx), cp.kind, 'rest');
           } else if (cp.kind === 'pulse') {
             this.recordWirePulses(meta.inWiresByFlatIdx.get(t.flatIdx), cp.kind);
+            this.pulseUpstreamConceptless(meta, t.flatIdx, cp.kind);
             this.recordWirePulses(meta.outWiresByFlatIdx.get(t.flatIdx), cp.kind, 'match');
             this.recordWirePulses(meta.outWiresByFlatIdx.get(t.flatIdx), cp.kind, 'rest');
           }
@@ -772,12 +848,25 @@ export class LiveSession {
       }
     }
 
-    // Sync RPG caster entity position if pushed by an impulse
+    // Sync playable caster position across ALL spatial worlds (RPG entity + virtual caster in non-RPG worlds)
     if (this.worldId === 'rpg') {
       const w = sc.world as RpgWorld;
       const caster = w.entities.find((e) => e.name === 'caster');
       if (caster && caster.hp > 0) {
         this.casterPos = [caster.x * TILE, caster.y * TILE, 0];
+        if (sc.session instanceof SpatialWorldSession) {
+          sc.session.setCasterPos(this.casterPos);
+        }
+      }
+    } else if (sc.domain !== 'graph-0d' && sc.session instanceof SpatialWorldSession && sc.session.casterPos) {
+      const sp = sc.session.casterPos;
+      if (
+        Math.abs(sp[0] - this.casterPos[0]) > 1e-6 ||
+        Math.abs(sp[1] - this.casterPos[1]) > 1e-6 ||
+        Math.abs(sp[2] - this.casterPos[2]) > 1e-6
+      ) {
+        this.casterPos = this.clampSpatialPos(sp, 0, 0.5);
+        sc.session.setCasterPos(this.casterPos);
       }
     }
 
@@ -952,18 +1041,22 @@ export class LiveSession {
       let locus: SandboxLocus;
 
       if (sc.domain === 'graph-0d') {
+        const isLiveTarget = (id: string | undefined): id is string => {
+          if (!id) return false;
+          return this.worldId === 'social'
+            ? Boolean((sc.world as SocialWorld).actor(id))
+            : Boolean((sc.world as OccultWorld).entity(id));
+        };
+        const validOptActor = isLiveTarget(opts.actorId) ? opts.actorId : '';
         let presetActorId = '';
-        if (!opts.actorId && typeof opts.preset === 'string' && opts.preset) {
-          if (this.worldId === 'social' && (sc.world as SocialWorld).actor(opts.preset)) {
-            presetActorId = opts.preset;
-          } else if (this.worldId === 'occult' && (sc.world as OccultWorld).entity(opts.preset)) {
-            presetActorId = opts.preset;
-          }
+        if (!validOptActor && typeof opts.preset === 'string' && isLiveTarget(opts.preset)) {
+          presetActorId = opts.preset;
         }
+        const validCurrentActor = isLiveTarget(this.casterActorId) ? this.casterActorId : '';
         const targetId =
-          opts.actorId ||
+          validOptActor ||
           presetActorId ||
-          this.casterActorId ||
+          validCurrentActor ||
           (this.worldId === 'social' ? 'tavern' : 'chalice');
         this.casterActorId = targetId;
         locus =
@@ -1001,12 +1094,30 @@ export class LiveSession {
           const caster = (sc.world as RpgWorld).entities.find((e) => e.name === 'caster');
           if (caster) sourceId = String(caster.id);
         }
+        if (sc.session instanceof SpatialWorldSession) {
+          sc.session.setCasterPos(this.casterPos);
+        }
         locus = makeSpatialLocusData(
           [this.casterPos[0], this.casterPos[1], this.casterPos[2]],
           [this.casterForward[0], this.casterForward[1], this.casterForward[2]],
           [this.casterNormal[0], this.casterNormal[1], this.casterNormal[2]],
           ...(sourceId !== undefined ? [{ sourceId }] : []),
         );
+      }
+
+      const adapterErr = sc.validateGraph(graph);
+      if (adapterErr !== null) {
+        const validationError = formatValidationError(
+          worldLex,
+          adapterErr,
+          parsedDoc,
+          jsonText,
+        );
+        return {
+          ok: false,
+          error: `Adapter rejected graph (${validationError?.name ?? adapterErr.code})`,
+          validationError,
+        };
       }
 
       const streamTicks = parsedDoc && hasContinuousJet(parsedDoc, validationLex) ? 24 : 1;
@@ -1029,6 +1140,7 @@ export class LiveSession {
             meta.outWiresByFlatIdx.get(entryNode.flatIdx),
             'in',
           );
+          this.pulseForwardConceptless(meta, entryNode.flatIdx, 'in');
         }
       }
 
@@ -1075,27 +1187,90 @@ export class LiveSession {
     if (this.worldId === 'rpg') {
       const w = this.scene.world as RpgWorld;
       const caster = w.entities.find((e) => e.name === 'caster');
-      if (caster && caster.hp > 0) {
-        const curX = caster.x;
-        const curY = caster.y;
-        const nextX = clamp(curX + delta[0] / TILE, 0.8, w.w - 0.8);
-        const nextY = clamp(curY + delta[1] / TILE, 0.8, w.h - 0.8);
-        if (!w.isWall(nextX, curY)) {
-          caster.x = nextX;
-        }
-        if (!w.isWall(caster.x, nextY)) {
-          caster.y = nextY;
-        }
-        this.casterPos = [caster.x * TILE, caster.y * TILE, 0];
+      if (!caster || caster.hp <= 0) {
         return;
       }
+      const curX = caster.x;
+      const curY = caster.y;
+      const nextX = clamp(curX + delta[0] / TILE, 0.8, w.w - 0.8);
+      const nextY = clamp(curY + delta[1] / TILE, 0.8, w.h - 0.8);
+      if (!w.isWall(nextX, curY)) {
+        caster.x = nextX;
+      }
+      if (!w.isWall(caster.x, nextY)) {
+        caster.y = nextY;
+      }
+      this.casterPos = [caster.x * TILE, caster.y * TILE, 0];
+      if (this.scene.session instanceof SpatialWorldSession) {
+        this.scene.session.setCasterPos(this.casterPos);
+      }
+      return;
     }
+
+    if (this.worldId === 'sand') {
+      const w = this.scene.world as SandWorld;
+      const clamped = this.clampSpatialPos(
+        [this.casterPos[0] + delta[0], this.casterPos[1] + delta[1], 0],
+        panelIdx,
+        0.5,
+      );
+      const candX = clamped[0];
+      const candY = Math.max(1.25, clamped[1]);
+      const isSandSolid = (mx: number, my: number): boolean => {
+        const cx = Math.floor(mx / SAND_CELL);
+        const cy = Math.floor(my / SAND_CELL);
+        if (!w.inside(cx, cy)) return true;
+        const m = w.get(cx, cy);
+        return m === SAND_STONE || m === SAND_WOOD || m === SAND_METAL || m === SAND_ICE;
+      };
+      let nx = this.casterPos[0];
+      let ny = Math.max(1.25, this.casterPos[1]);
+      if (!isSandSolid(candX, ny)) nx = candX;
+      if (!isSandSolid(nx, candY) || (isSandSolid(nx, ny) && candY > ny)) ny = candY;
+      this.casterPos = [nx, ny, 0];
+      if (this.scene.session instanceof SpatialWorldSession) {
+        this.scene.session.setCasterPos(this.casterPos);
+      }
+      return;
+    }
+
+    if (this.worldId === 'voxel3d') {
+      const w = this.scene.world as VoxelWorld;
+      const clamped = this.clampSpatialPos(
+        [
+          this.casterPos[0] + delta[0],
+          this.casterPos[1] + delta[1],
+          this.casterPos[2] + delta[2],
+        ],
+        panelIdx,
+        0.5,
+      );
+      const isClear = (x: number, y: number, z: number): boolean =>
+        !w.solidAt([x, y, z]) && !w.solidAt([x, y, Math.max(0, z - 0.2)]);
+      let nx = this.casterPos[0];
+      let ny = this.casterPos[1];
+      let nz = this.casterPos[2];
+      if (isClear(clamped[0], ny, nz)) nx = clamped[0];
+      if (isClear(nx, clamped[1], nz)) ny = clamped[1];
+      if (isClear(nx, ny, clamped[2]) || (w.solidAt([nx, ny, nz]) && clamped[2] > nz)) {
+        nz = clamped[2];
+      }
+      this.casterPos = [nx, ny, nz];
+      if (this.scene.session instanceof SpatialWorldSession) {
+        this.scene.session.setCasterPos(this.casterPos);
+      }
+      return;
+    }
+
     const next: Vec3 = [
       this.casterPos[0] + delta[0],
       this.casterPos[1] + delta[1],
       this.casterPos[2] + delta[2],
     ];
     this.casterPos = this.clampSpatialPos(next, panelIdx, 0.5);
+    if (this.scene.session instanceof SpatialWorldSession) {
+      this.scene.session.setCasterPos(this.casterPos);
+    }
   }
 
   aimAt3D(x: number, y: number, z: number): void {
@@ -1260,6 +1435,7 @@ export class LiveSession {
             radius: 0.08,
             kind: 'spawn',
             label: `+${newest.name}`,
+            actorId: newest.id,
           });
         }
       } else if (this.worldId === 'occult') {
@@ -1273,6 +1449,7 @@ export class LiveSession {
             radius: 0.08,
             kind: 'spawn',
             label: `+${newest.name}`,
+            actorId: newest.id,
           });
         }
       }
@@ -1374,7 +1551,15 @@ export class LiveSession {
     } else if (action === 'aim-preset' && typeof cmd.preset === 'string') {
       this.applyAimPreset(cmd.preset);
     } else if (action === 'select-actor' && typeof cmd.actorId === 'string') {
-      this.casterActorId = cmd.actorId;
+      const id = cmd.actorId;
+      const valid =
+        this.scene.domain !== 'graph-0d' ||
+        (this.worldId === 'social'
+          ? Boolean((this.scene.world as SocialWorld).actor(id))
+          : Boolean((this.scene.world as OccultWorld).entity(id)));
+      if (valid) {
+        this.casterActorId = id;
+      }
     } else if (action === 'spawn') {
       if (Array.isArray(cmd.pos) && cmd.pos.length === 3) {
         this.spawnAt3D(Number(cmd.pos[0]), Number(cmd.pos[1]), Number(cmd.pos[2]));
@@ -1443,6 +1628,7 @@ export class LiveSession {
         ...(r.concept !== undefined ? { concept: r.concept } : {}),
         ...(r.sign !== undefined ? { sign: r.sign } : {}),
         ...(r.label !== undefined ? { label: r.label } : {}),
+        ...(rActorId !== undefined ? { actorId: rActorId } : {}),
       });
     }
     for (const r of this.extraRipples) {
@@ -1457,6 +1643,7 @@ export class LiveSession {
         ...(r.concept !== undefined ? { concept: r.concept } : {}),
         ...(r.sign !== undefined ? { sign: r.sign } : {}),
         ...(r.label !== undefined ? { label: r.label } : {}),
+        ...(r.actorId !== undefined ? { actorId: r.actorId } : {}),
       });
     }
 

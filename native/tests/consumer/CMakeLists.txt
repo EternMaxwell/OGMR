@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 project(ogmr_consumer LANGUAGES C CXX)
 
-find_package(OGMR 1.0 CONFIG REQUIRED)
+find_package(OGMR 1.1 CONFIG REQUIRED)
 get_target_property(ogmr_type OGMR::ogmr TYPE)
 
 add_executable(ogmr_consumer_c main.c)

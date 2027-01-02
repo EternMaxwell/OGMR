@@ -11,9 +11,9 @@
 #endif
 
 _Static_assert(OGMR_VERSION_MAJOR == 1u, "OGMR_VERSION_MAJOR mismatch");
-_Static_assert(OGMR_VERSION_MINOR == 0u, "OGMR_VERSION_MINOR mismatch");
+_Static_assert(OGMR_VERSION_MINOR == 1u, "OGMR_VERSION_MINOR mismatch");
 _Static_assert(((OGMR_VERSION_PATCH) == 0 || (OGMR_VERSION_PATCH) > 0) && ((uint64_t)(OGMR_VERSION_PATCH) <= 0xFFFu), "OGMR_VERSION_PATCH must lie in [0, 4095]");
-_Static_assert(OGMR_MAKE_VERSION(1u, 0u, 0u) == ((1u << 22) | (0u << 12) | 0u), "OGMR_MAKE_VERSION baseline packing mismatch");
+_Static_assert(OGMR_MAKE_VERSION(1u, 1u, 0u) == ((1u << 22) | (1u << 12) | 0u), "OGMR_MAKE_VERSION baseline packing mismatch");
 _Static_assert(OGMR_MAKE_VERSION(1u, 2u, 3u) == ((1u << 22) | (2u << 12) | 3u), "OGMR_MAKE_VERSION asymmetric packing mismatch");
 _Static_assert(OGMR_MAKE_VERSION(0x3FFu, 0x3FFu, 0xFFFu) == 0xFFFFFFFFu, "OGMR_MAKE_VERSION full-range packing mismatch");
 _Static_assert(OGMR_MAKE_VERSION(0u, 0u, (1u << 0)) == (1u << 0), "OGMR_MAKE_VERSION patch bit 0 mismatch");
@@ -130,6 +130,7 @@ _Static_assert((uint32_t)OGMR_DIAGNOSTIC_CODE_SUPPLIED_CLAMPED == 2u, "OGMR_DIAG
 _Static_assert((uint32_t)OGMR_DIAGNOSTIC_CODE_CONSUMED_CLAMPED == 3u, "OGMR_DIAGNOSTIC_CODE_CONSUMED_CLAMPED value mismatch");
 _Static_assert((uint32_t)OGMR_DIAGNOSTIC_CODE_MATCH_GAIN_CLAMPED == 4u, "OGMR_DIAGNOSTIC_CODE_MATCH_GAIN_CLAMPED value mismatch");
 _Static_assert((uint32_t)OGMR_DIAGNOSTIC_CODE_ACTIVATION_LIMIT_HIT == 5u, "OGMR_DIAGNOSTIC_CODE_ACTIVATION_LIMIT_HIT value mismatch");
+_Static_assert((uint32_t)OGMR_DIAGNOSTIC_CODE_UNHANDLED_LOCUS == 6u, "OGMR_DIAGNOSTIC_CODE_UNHANDLED_LOCUS value mismatch");
 _Static_assert((uint32_t)OGMR_DIAGNOSTIC_CODE_FORCE32 == 2147483647u, "OGMR_DIAGNOSTIC_CODE_FORCE32 value mismatch");
 
 _Static_assert(sizeof(OgmrJsonErrorCode) == 4, "OgmrJsonErrorCode must be 4 bytes");
@@ -156,7 +157,26 @@ _Static_assert((uint32_t)OGMR_VALIDATION_ERROR_UNRESOLVED_MEASURE == 7u, "OGMR_V
 _Static_assert((uint32_t)OGMR_VALIDATION_ERROR_INVALID_PARAM_COUNT == 8u, "OGMR_VALIDATION_ERROR_INVALID_PARAM_COUNT value mismatch");
 _Static_assert((uint32_t)OGMR_VALIDATION_ERROR_INVALID_EXIT_KIND == 9u, "OGMR_VALIDATION_ERROR_INVALID_EXIT_KIND value mismatch");
 _Static_assert((uint32_t)OGMR_VALIDATION_ERROR_UNRESOLVED_CONCEPT == 10u, "OGMR_VALIDATION_ERROR_UNRESOLVED_CONCEPT value mismatch");
+_Static_assert((uint32_t)OGMR_VALIDATION_ERROR_UNHANDLED_IN_MEASURE == 11u, "OGMR_VALIDATION_ERROR_UNHANDLED_IN_MEASURE value mismatch");
+_Static_assert((uint32_t)OGMR_VALIDATION_ERROR_UNHANDLED_OUT_CONCEPT == 12u, "OGMR_VALIDATION_ERROR_UNHANDLED_OUT_CONCEPT value mismatch");
+_Static_assert((uint32_t)OGMR_VALIDATION_ERROR_UNHANDLED_OUT_NONE == 13u, "OGMR_VALIDATION_ERROR_UNHANDLED_OUT_NONE value mismatch");
 _Static_assert((uint32_t)OGMR_VALIDATION_ERROR_FORCE32 == 2147483647u, "OGMR_VALIDATION_ERROR_FORCE32 value mismatch");
+
+_Static_assert(sizeof(OgmrAdapterStrictFlags) == 4, "OgmrAdapterStrictFlags must be 4 bytes");
+_Static_assert((uint32_t)OGMR_ADAPTER_STRICT_NONE == 0u, "OGMR_ADAPTER_STRICT_NONE value mismatch");
+_Static_assert((uint32_t)OGMR_ADAPTER_STRICT_IN == 1u, "OGMR_ADAPTER_STRICT_IN value mismatch");
+_Static_assert((uint32_t)OGMR_ADAPTER_STRICT_OUT_CONCEPT == 2u, "OGMR_ADAPTER_STRICT_OUT_CONCEPT value mismatch");
+_Static_assert((uint32_t)OGMR_ADAPTER_STRICT_OUT_CONCEPT_EXACT == 4u, "OGMR_ADAPTER_STRICT_OUT_CONCEPT_EXACT value mismatch");
+_Static_assert((uint32_t)OGMR_ADAPTER_STRICT_OUT_NONE == 8u, "OGMR_ADAPTER_STRICT_OUT_NONE value mismatch");
+_Static_assert((uint32_t)OGMR_ADAPTER_STRICT_LOCUS_TOTAL == 16u, "OGMR_ADAPTER_STRICT_LOCUS_TOTAL value mismatch");
+_Static_assert((uint32_t)OGMR_ADAPTER_STRICT_DEFAULT == 3u, "OGMR_ADAPTER_STRICT_DEFAULT value mismatch");
+_Static_assert((uint32_t)OGMR_ADAPTER_STRICT_ALL == 31u, "OGMR_ADAPTER_STRICT_ALL value mismatch");
+_Static_assert((uint32_t)OGMR_ADAPTER_STRICT_FORCE32 == 2147483647u, "OGMR_ADAPTER_STRICT_FORCE32 value mismatch");
+
+_Static_assert(sizeof(OgmrUnhandledLocusPolicy) == 4, "OgmrUnhandledLocusPolicy must be 4 bytes");
+_Static_assert((uint32_t)OGMR_UNHANDLED_LOCUS_POLICY_REST == 0u, "OGMR_UNHANDLED_LOCUS_POLICY_REST value mismatch");
+_Static_assert((uint32_t)OGMR_UNHANDLED_LOCUS_POLICY_OUT_NONE == 1u, "OGMR_UNHANDLED_LOCUS_POLICY_OUT_NONE value mismatch");
+_Static_assert((uint32_t)OGMR_UNHANDLED_LOCUS_POLICY_FORCE32 == 2147483647u, "OGMR_UNHANDLED_LOCUS_POLICY_FORCE32 value mismatch");
 
 /* 64-bit LP64/LLP64 struct layout checks (documented verified ABI is 64-bit; typedef/field-type checks remain unconditional on all targets) */
 #if UINTPTR_MAX > 0xFFFFFFFFu
@@ -620,7 +640,31 @@ typedef double CheckFieldType_OgmrCancelResidualInfo_amount;
 typedef OgmrBytesView CheckFieldType_OgmrCancelResidualInfo_locus;
 typedef uint64_t CheckFieldType_OgmrCancelResidualInfo_sourceTag;
 
-/* Exact C11 typedef signature checks for all 14 callback function-pointer types */
+#if UINTPTR_MAX > 0xFFFFFFFFu
+_Static_assert(sizeof(OgmrInHandler) == 24, "sizeof(OgmrInHandler) != 24");
+_Static_assert(alignof(OgmrInHandler) == 8, "alignof(OgmrInHandler) != 8");
+_Static_assert(offsetof(OgmrInHandler, open) == 0, "offsetof(OgmrInHandler, open) != 0");
+_Static_assert(offsetof(OgmrInHandler, step) == 8, "offsetof(OgmrInHandler, step) != 8");
+_Static_assert(offsetof(OgmrInHandler, close) == 16, "offsetof(OgmrInHandler, close) != 16");
+#endif
+typedef OgmrInChannelOpenFn CheckFieldType_OgmrInHandler_open;
+typedef OgmrInChannelStepFn CheckFieldType_OgmrInHandler_step;
+typedef OgmrInChannelCloseFn CheckFieldType_OgmrInHandler_close;
+
+#if UINTPTR_MAX > 0xFFFFFFFFu
+_Static_assert(sizeof(OgmrOutHandler) == 32, "sizeof(OgmrOutHandler) != 32");
+_Static_assert(alignof(OgmrOutHandler) == 8, "alignof(OgmrOutHandler) != 8");
+_Static_assert(offsetof(OgmrOutHandler, open) == 0, "offsetof(OgmrOutHandler, open) != 0");
+_Static_assert(offsetof(OgmrOutHandler, pulse) == 8, "offsetof(OgmrOutHandler, pulse) != 8");
+_Static_assert(offsetof(OgmrOutHandler, stream) == 16, "offsetof(OgmrOutHandler, stream) != 16");
+_Static_assert(offsetof(OgmrOutHandler, close) == 24, "offsetof(OgmrOutHandler, close) != 24");
+#endif
+typedef OgmrOutChannelOpenFn CheckFieldType_OgmrOutHandler_open;
+typedef OgmrOutChannelPulseFn CheckFieldType_OgmrOutHandler_pulse;
+typedef OgmrOutChannelStreamFn CheckFieldType_OgmrOutHandler_stream;
+typedef OgmrOutChannelCloseFn CheckFieldType_OgmrOutHandler_close;
+
+/* Exact C11 typedef signature checks for all 15 callback function-pointer types */
 typedef void* (OGMR_EXPECTED_CALL *CheckCb_OgmrAllocateFn)(void* userdata, size_t size, size_t alignment);
 typedef void* (OGMR_EXPECTED_CALL *CheckCb_OgmrReallocateFn)(void* userdata, void* ptr, size_t oldSize, size_t newSize, size_t alignment);
 typedef void (OGMR_EXPECTED_CALL *CheckCb_OgmrDeallocateFn)(void* userdata, void* ptr, size_t size, size_t alignment);
@@ -634,9 +678,10 @@ typedef void (OGMR_EXPECTED_CALL *CheckCb_OgmrOutChannelCloseFn)(void* userdata,
 typedef OgmrBool (OGMR_EXPECTED_CALL *CheckCb_OgmrMergeLociFn)(void* userdata, uint32_t entryCount, const OgmrLocusMergeEntry* entries, OgmrLocusSink sink);
 typedef void (OGMR_EXPECTED_CALL *CheckCb_OgmrDiagnosticFn)(void* userdata, const OgmrDiagnostic* diagnostic);
 typedef void (OGMR_EXPECTED_CALL *CheckCb_OgmrCancelResidualFn)(void* userdata, const OgmrCancelResidualInfo* info);
+typedef uint32_t (OGMR_EXPECTED_CALL *CheckCb_OgmrClassifyLocusFn)(void* userdata, OgmrBytesView locus);
 typedef void (OGMR_EXPECTED_CALL *CheckCb_OgmrStringSinkFn)(void* userdata, OgmrStringView text);
 
-/* Exact C11 function-pointer signature checks for all 82 exported C11 API functions */
+/* Exact C11 function-pointer signature checks for all 89 exported C11 API functions */
 typedef OgmrStatus (OGMR_EXPECTED_CALL *CheckFn_ogmrContextCreate)(const OgmrContextDesc* desc, OgmrContext* outContext);
 typedef void (OGMR_EXPECTED_CALL *CheckFn_ogmrContextAddRef)(OgmrContext context);
 typedef void (OGMR_EXPECTED_CALL *CheckFn_ogmrContextRelease)(OgmrContext context);
@@ -698,10 +743,17 @@ typedef OgmrStatus (OGMR_EXPECTED_CALL *CheckFn_ogmrAdapterBuilderSetOutChannelC
 typedef OgmrStatus (OGMR_EXPECTED_CALL *CheckFn_ogmrAdapterBuilderSetMergeLoci)(OgmrAdapterBuilder builder, OgmrMergeLociFn fn);
 typedef OgmrStatus (OGMR_EXPECTED_CALL *CheckFn_ogmrAdapterBuilderSetDiagnostic)(OgmrAdapterBuilder builder, OgmrDiagnosticFn fn);
 typedef OgmrStatus (OGMR_EXPECTED_CALL *CheckFn_ogmrAdapterBuilderSetCancelResidual)(OgmrAdapterBuilder builder, OgmrCancelResidualFn fn);
+typedef OgmrStatus (OGMR_EXPECTED_CALL *CheckFn_ogmrAdapterBuilderSetStrictFlags)(OgmrAdapterBuilder builder, uint32_t strictFlags);
+typedef OgmrStatus (OGMR_EXPECTED_CALL *CheckFn_ogmrAdapterBuilderSetUnhandledLocusPolicy)(OgmrAdapterBuilder builder, OgmrUnhandledLocusPolicy policy);
+typedef OgmrStatus (OGMR_EXPECTED_CALL *CheckFn_ogmrAdapterBuilderSetClassifyLocus)(OgmrAdapterBuilder builder, OgmrClassifyLocusFn fn);
+typedef OgmrStatus (OGMR_EXPECTED_CALL *CheckFn_ogmrAdapterBuilderSetInHandler)(OgmrAdapterBuilder builder, uint32_t locusTag, OgmrMeasureId measureId, const OgmrInHandler* handler);
+typedef OgmrStatus (OGMR_EXPECTED_CALL *CheckFn_ogmrAdapterBuilderSetOutHandler)(OgmrAdapterBuilder builder, uint32_t locusTag, OgmrMeasureId measureId, OgmrConceptId conceptId, const OgmrOutHandler* handler);
+typedef OgmrStatus (OGMR_EXPECTED_CALL *CheckFn_ogmrAdapterBuilderSetMergeLociForLocus)(OgmrAdapterBuilder builder, uint32_t locusTag, OgmrMergeLociFn fn);
 typedef OgmrStatus (OGMR_EXPECTED_CALL *CheckFn_ogmrAdapterBuilderClear)(OgmrAdapterBuilder builder);
 typedef OgmrStatus (OGMR_EXPECTED_CALL *CheckFn_ogmrAdapterBuilderBuild)(OgmrAdapterBuilder builder, OgmrAdapter* outAdapter);
 typedef void (OGMR_EXPECTED_CALL *CheckFn_ogmrAdapterBuilderRelease)(OgmrAdapterBuilder builder);
 typedef void (OGMR_EXPECTED_CALL *CheckFn_ogmrAdapterAddRef)(OgmrAdapter adapter);
+typedef OgmrStatus (OGMR_EXPECTED_CALL *CheckFn_ogmrAdapterValidateGraph)(OgmrAdapter adapter, OgmrGraph graph, OgmrValidationError* outError);
 typedef void (OGMR_EXPECTED_CALL *CheckFn_ogmrAdapterRelease)(OgmrAdapter adapter);
 typedef OgmrStatus (OGMR_EXPECTED_CALL *CheckFn_ogmrChannelOpenContextSetBandwidth)(OgmrChannelOpenContext context, double bandwidth);
 typedef OgmrStatus (OGMR_EXPECTED_CALL *CheckFn_ogmrChannelOpenContextSetOutLocus)(OgmrChannelOpenContext context, OgmrBytesView outLocus);
@@ -758,6 +810,7 @@ size_t ogmr_abi_verify_signatures_and_link(void) {
     { CheckCb_OgmrMergeLociFn* p1 = (OgmrMergeLociFn*)0; OgmrMergeLociFn* p2 = (CheckCb_OgmrMergeLociFn*)0; (void)p1; (void)p2; }
     { CheckCb_OgmrDiagnosticFn* p1 = (OgmrDiagnosticFn*)0; OgmrDiagnosticFn* p2 = (CheckCb_OgmrDiagnosticFn*)0; (void)p1; (void)p2; }
     { CheckCb_OgmrCancelResidualFn* p1 = (OgmrCancelResidualFn*)0; OgmrCancelResidualFn* p2 = (CheckCb_OgmrCancelResidualFn*)0; (void)p1; (void)p2; }
+    { CheckCb_OgmrClassifyLocusFn* p1 = (OgmrClassifyLocusFn*)0; OgmrClassifyLocusFn* p2 = (CheckCb_OgmrClassifyLocusFn*)0; (void)p1; (void)p2; }
     { CheckCb_OgmrStringSinkFn* p1 = (OgmrStringSinkFn*)0; OgmrStringSinkFn* p2 = (CheckCb_OgmrStringSinkFn*)0; (void)p1; (void)p2; }
     { OgmrBytesView dummy = {0};
         CheckFieldType_OgmrBytesView_data* pf_data = &dummy.data; (void)pf_data;
@@ -974,6 +1027,17 @@ size_t ogmr_abi_verify_signatures_and_link(void) {
         CheckFieldType_OgmrCancelResidualInfo_locus* pf_locus = &dummy.locus; (void)pf_locus;
         CheckFieldType_OgmrCancelResidualInfo_sourceTag* pf_sourceTag = &dummy.sourceTag; (void)pf_sourceTag;
     }
+    { OgmrInHandler dummy = {0};
+        CheckFieldType_OgmrInHandler_open* pf_open = &dummy.open; (void)pf_open;
+        CheckFieldType_OgmrInHandler_step* pf_step = &dummy.step; (void)pf_step;
+        CheckFieldType_OgmrInHandler_close* pf_close = &dummy.close; (void)pf_close;
+    }
+    { OgmrOutHandler dummy = {0};
+        CheckFieldType_OgmrOutHandler_open* pf_open = &dummy.open; (void)pf_open;
+        CheckFieldType_OgmrOutHandler_pulse* pf_pulse = &dummy.pulse; (void)pf_pulse;
+        CheckFieldType_OgmrOutHandler_stream* pf_stream = &dummy.stream; (void)pf_stream;
+        CheckFieldType_OgmrOutHandler_close* pf_close = &dummy.close; (void)pf_close;
+    }
     { CheckFn_ogmrContextCreate p_ogmrContextCreate = &ogmrContextCreate; sink = (OgmrOpaqueFnPtr)p_ogmrContextCreate; count += (sink != (OgmrOpaqueFnPtr)0) ? 1u : 0u; }
     { CheckFn_ogmrContextAddRef p_ogmrContextAddRef = &ogmrContextAddRef; sink = (OgmrOpaqueFnPtr)p_ogmrContextAddRef; count += (sink != (OgmrOpaqueFnPtr)0) ? 1u : 0u; }
     { CheckFn_ogmrContextRelease p_ogmrContextRelease = &ogmrContextRelease; sink = (OgmrOpaqueFnPtr)p_ogmrContextRelease; count += (sink != (OgmrOpaqueFnPtr)0) ? 1u : 0u; }
@@ -1035,10 +1099,17 @@ size_t ogmr_abi_verify_signatures_and_link(void) {
     { CheckFn_ogmrAdapterBuilderSetMergeLoci p_ogmrAdapterBuilderSetMergeLoci = &ogmrAdapterBuilderSetMergeLoci; sink = (OgmrOpaqueFnPtr)p_ogmrAdapterBuilderSetMergeLoci; count += (sink != (OgmrOpaqueFnPtr)0) ? 1u : 0u; }
     { CheckFn_ogmrAdapterBuilderSetDiagnostic p_ogmrAdapterBuilderSetDiagnostic = &ogmrAdapterBuilderSetDiagnostic; sink = (OgmrOpaqueFnPtr)p_ogmrAdapterBuilderSetDiagnostic; count += (sink != (OgmrOpaqueFnPtr)0) ? 1u : 0u; }
     { CheckFn_ogmrAdapterBuilderSetCancelResidual p_ogmrAdapterBuilderSetCancelResidual = &ogmrAdapterBuilderSetCancelResidual; sink = (OgmrOpaqueFnPtr)p_ogmrAdapterBuilderSetCancelResidual; count += (sink != (OgmrOpaqueFnPtr)0) ? 1u : 0u; }
+    { CheckFn_ogmrAdapterBuilderSetStrictFlags p_ogmrAdapterBuilderSetStrictFlags = &ogmrAdapterBuilderSetStrictFlags; sink = (OgmrOpaqueFnPtr)p_ogmrAdapterBuilderSetStrictFlags; count += (sink != (OgmrOpaqueFnPtr)0) ? 1u : 0u; }
+    { CheckFn_ogmrAdapterBuilderSetUnhandledLocusPolicy p_ogmrAdapterBuilderSetUnhandledLocusPolicy = &ogmrAdapterBuilderSetUnhandledLocusPolicy; sink = (OgmrOpaqueFnPtr)p_ogmrAdapterBuilderSetUnhandledLocusPolicy; count += (sink != (OgmrOpaqueFnPtr)0) ? 1u : 0u; }
+    { CheckFn_ogmrAdapterBuilderSetClassifyLocus p_ogmrAdapterBuilderSetClassifyLocus = &ogmrAdapterBuilderSetClassifyLocus; sink = (OgmrOpaqueFnPtr)p_ogmrAdapterBuilderSetClassifyLocus; count += (sink != (OgmrOpaqueFnPtr)0) ? 1u : 0u; }
+    { CheckFn_ogmrAdapterBuilderSetInHandler p_ogmrAdapterBuilderSetInHandler = &ogmrAdapterBuilderSetInHandler; sink = (OgmrOpaqueFnPtr)p_ogmrAdapterBuilderSetInHandler; count += (sink != (OgmrOpaqueFnPtr)0) ? 1u : 0u; }
+    { CheckFn_ogmrAdapterBuilderSetOutHandler p_ogmrAdapterBuilderSetOutHandler = &ogmrAdapterBuilderSetOutHandler; sink = (OgmrOpaqueFnPtr)p_ogmrAdapterBuilderSetOutHandler; count += (sink != (OgmrOpaqueFnPtr)0) ? 1u : 0u; }
+    { CheckFn_ogmrAdapterBuilderSetMergeLociForLocus p_ogmrAdapterBuilderSetMergeLociForLocus = &ogmrAdapterBuilderSetMergeLociForLocus; sink = (OgmrOpaqueFnPtr)p_ogmrAdapterBuilderSetMergeLociForLocus; count += (sink != (OgmrOpaqueFnPtr)0) ? 1u : 0u; }
     { CheckFn_ogmrAdapterBuilderClear p_ogmrAdapterBuilderClear = &ogmrAdapterBuilderClear; sink = (OgmrOpaqueFnPtr)p_ogmrAdapterBuilderClear; count += (sink != (OgmrOpaqueFnPtr)0) ? 1u : 0u; }
     { CheckFn_ogmrAdapterBuilderBuild p_ogmrAdapterBuilderBuild = &ogmrAdapterBuilderBuild; sink = (OgmrOpaqueFnPtr)p_ogmrAdapterBuilderBuild; count += (sink != (OgmrOpaqueFnPtr)0) ? 1u : 0u; }
     { CheckFn_ogmrAdapterBuilderRelease p_ogmrAdapterBuilderRelease = &ogmrAdapterBuilderRelease; sink = (OgmrOpaqueFnPtr)p_ogmrAdapterBuilderRelease; count += (sink != (OgmrOpaqueFnPtr)0) ? 1u : 0u; }
     { CheckFn_ogmrAdapterAddRef p_ogmrAdapterAddRef = &ogmrAdapterAddRef; sink = (OgmrOpaqueFnPtr)p_ogmrAdapterAddRef; count += (sink != (OgmrOpaqueFnPtr)0) ? 1u : 0u; }
+    { CheckFn_ogmrAdapterValidateGraph p_ogmrAdapterValidateGraph = &ogmrAdapterValidateGraph; sink = (OgmrOpaqueFnPtr)p_ogmrAdapterValidateGraph; count += (sink != (OgmrOpaqueFnPtr)0) ? 1u : 0u; }
     { CheckFn_ogmrAdapterRelease p_ogmrAdapterRelease = &ogmrAdapterRelease; sink = (OgmrOpaqueFnPtr)p_ogmrAdapterRelease; count += (sink != (OgmrOpaqueFnPtr)0) ? 1u : 0u; }
     { CheckFn_ogmrChannelOpenContextSetBandwidth p_ogmrChannelOpenContextSetBandwidth = &ogmrChannelOpenContextSetBandwidth; sink = (OgmrOpaqueFnPtr)p_ogmrChannelOpenContextSetBandwidth; count += (sink != (OgmrOpaqueFnPtr)0) ? 1u : 0u; }
     { CheckFn_ogmrChannelOpenContextSetOutLocus p_ogmrChannelOpenContextSetOutLocus = &ogmrChannelOpenContextSetOutLocus; sink = (OgmrOpaqueFnPtr)p_ogmrChannelOpenContextSetOutLocus; count += (sink != (OgmrOpaqueFnPtr)0) ? 1u : 0u; }

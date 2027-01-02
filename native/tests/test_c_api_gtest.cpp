@@ -551,11 +551,11 @@ static bool loadFileText(const std::filesystem::path& p, std::string& out) {
 } // namespace
 
 /* ========================================================================= */
-/* 1. Pure C11 Fixture Smoke Test (82 Exports + Full v1.0 C11 Pipeline)      */
+/* 1. Pure C11 Fixture Smoke Test (89 Exports + Full v1.0 C11 Pipeline)      */
 /* ========================================================================= */
 
 TEST(CApiAbi, PureC11FixtureSmoke) {
-    EXPECT_EQ(ogmr_abi_verify_signatures_and_link(), 82u);
+    EXPECT_EQ(ogmr_abi_verify_signatures_and_link(), 89u);
     EXPECT_EQ(ogmr_c11_smoke_test(), 0);
 }
 
@@ -3299,6 +3299,12 @@ struct BuilderHooks {
             EXPECT_EQ(ogmrAdapterBuilderSetOutChannelClose(ab, noopCloseOut), busy);
             EXPECT_EQ(ogmrAdapterBuilderSetMergeLoci(ab, nullptr), busy);
             EXPECT_EQ(ogmrAdapterBuilderSetDiagnostic(ab, nullptr), busy);
+            EXPECT_EQ(ogmrAdapterBuilderSetStrictFlags(ab, 0), busy);
+            EXPECT_EQ(ogmrAdapterBuilderSetUnhandledLocusPolicy(ab, OGMR_UNHANDLED_LOCUS_POLICY_REST), busy);
+            EXPECT_EQ(ogmrAdapterBuilderSetClassifyLocus(ab, nullptr), busy);
+            EXPECT_EQ(ogmrAdapterBuilderSetInHandler(ab, 0, 1, nullptr), busy);
+            EXPECT_EQ(ogmrAdapterBuilderSetOutHandler(ab, 0, 1, 0, nullptr), busy);
+            EXPECT_EQ(ogmrAdapterBuilderSetMergeLociForLocus(ab, 1, nullptr), busy);
             EXPECT_EQ(ogmrAdapterBuilderClear(ab), busy);
             EXPECT_EQ(ogmrAdapterBuilderBuild(ab, &adpRes), busy);
             EXPECT_EQ(adpRes, nullptr);
@@ -3426,6 +3432,13 @@ TEST(CApiTcb, BuilderAllocatorReentrancy) {
     ASSERT_EQ(ogmrAdapterBuilderSetOutChannelStream(h.ab, noopStepStream), OGMR_STATUS_OK);
     ASSERT_EQ(ogmrAdapterBuilderSetOutChannelClose(h.ab, noopCloseOut), OGMR_STATUS_OK);
     h.active = BuilderHooks::Adapter;
+    const OgmrInHandler in{nullptr, noopStepIn, nullptr};
+    const OgmrOutHandler none{nullptr, noopStepPulse, noopStepStream, nullptr};
+    ASSERT_EQ(ogmrAdapterBuilderSetInHandler(h.ab, 1, m, &in), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrAdapterBuilderSetOutHandler(h.ab, 1, m, 0, &none), OGMR_STATUS_OK);
+    ASSERT_EQ(ogmrAdapterBuilderSetMergeLociForLocus(h.ab, 1,
+        [](void*, uint32_t, const OgmrLocusMergeEntry*, OgmrLocusSink) -> OgmrBool { return OGMR_FALSE; }),
+        OGMR_STATUS_OK);
     OgmrAdapter builtAdp = nullptr;
     ASSERT_EQ(ogmrAdapterBuilderBuild(h.ab, &builtAdp), OGMR_STATUS_OK);
     h.active = BuilderHooks::Idle;

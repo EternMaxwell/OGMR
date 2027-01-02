@@ -1269,7 +1269,7 @@ import {
 } from "@ogmr/node";
 
 assert.equal(VERSION.major, 1);
-assert.equal(VERSION.minor, 0);
+assert.equal(VERSION.minor, 1);
 assert.equal(VERSION.patch, 0);
 
 const locusBytes = encodeJsonLocus({ room: "alpha", x: 3 });
@@ -1460,6 +1460,7 @@ assert.equal(world.consumed, 100.0);
       `
 import {
   AdapterBuilder,
+  AdapterStrictFlags,
   CloseReason,
   Context,
   DiagnosticCode,
@@ -1470,9 +1471,11 @@ import {
   GraphBuilder,
   JsonErrorCode,
   LexiconBuilder,
+  LOCUS_TAG_ANY,
   OgmrError,
   Status,
   StepMode,
+  UnhandledLocusPolicy,
   ValidationErrorCode,
   VERSION,
   decodeJsonLocus,
@@ -1480,13 +1483,19 @@ import {
 } from "@ogmr/node";
 import type {
   Adapter,
+  ClassifyLocusFn,
   ContextDesc,
   ExecutionDesc,
   Graph,
+  InHandler,
   JsonError,
   Lexicon,
+  LocusTag,
   OutChannelContext,
   OutChannelStreamInfo,
+  OutConceptHandler,
+  OutHandler,
+  OutNoneHandler,
   ValidationError,
 } from "@ogmr/node";
 
@@ -1509,25 +1518,44 @@ export function buildAndStep(desc: ContextDesc, execDesc: ExecutionDesc): number
   const graph: Graph = gb.build();
   using _graph = graph;
 
-  using ab = new AdapterBuilder<MyWorld>(ctx);
-  ab.setInChannelOpen(() => {})
-    .setInChannelStep((_w, _info, stepCtx) => {
+  const classify: ClassifyLocusFn<MyWorld> = (_w, _locus): LocusTag => LOCUS_TAG_ANY;
+  const inH: InHandler<MyWorld> = {
+    step: (_w, _info, stepCtx) => {
       stepCtx.supply(10);
       stepCtx.close();
-    })
-    .setInChannelClose(() => {})
-    .setOutChannelOpen(() => {})
-    .setOutChannelPulse(() => {})
-    .setOutChannelStream((w: MyWorld, info: OutChannelStreamInfo, outCtx: OutChannelContext | null) => {
+    },
+  };
+  const outConceptH: OutConceptHandler<MyWorld> = {
+    open: () => {},
+    pulse: () => {},
+    stream: (w: MyWorld, info: OutChannelStreamInfo, outCtx: OutChannelContext | null) => {
       w.total += info.budget;
       outCtx?.consume(info.budget);
-    })
-    .setOutChannelClose((_w, info) => {
+    },
+    close: (_w, info) => {
       const _closed: boolean = info.reason === CloseReason.DEPLETED;
       void _closed;
-    });
+    },
+  };
+  const outNoneH: OutNoneHandler<MyWorld> = {
+    pulse: () => {},
+    stream: () => {},
+  };
+  const outAnyH: OutHandler<MyWorld> = outConceptH;
+
+  using ab = new AdapterBuilder<MyWorld>(ctx);
+  ab.setStrictFlags(AdapterStrictFlags.DEFAULT | AdapterStrictFlags.LOCUS_TOTAL)
+    .setUnhandledLocusPolicy(UnhandledLocusPolicy.REST)
+    .setClassifyLocus(classify)
+    .setInHandler(LOCUS_TAG_ANY, mana, inH)
+    .setOutHandler(LOCUS_TAG_ANY, mana, beam, outAnyH)
+    .setOutHandler(LOCUS_TAG_ANY, mana, 0, outNoneH)
+    .setMergeLociForLocus(1, () => false);
   const adapter: Adapter<MyWorld> = ab.build();
   using _adapter = adapter;
+
+  const preflight: ValidationError | null = adapter.validateGraph(graph);
+  void preflight;
 
   using exec = new Execution<MyWorld>(graph, adapter, {
     ...execDesc,
@@ -1553,9 +1581,13 @@ export function buildAndStep(desc: ContextDesc, execDesc: ExecutionDesc): number
     VERSION.packed,
     ExecutionState.FINISHED,
     FlowKind.CONTINUOUS,
-    DiagnosticCode.NONE,
+    DiagnosticCode.UNHANDLED_LOCUS,
     JsonErrorCode.NONE,
-    ValidationErrorCode.NONE,
+    ValidationErrorCode.UNHANDLED_IN_MEASURE,
+    ValidationErrorCode.UNHANDLED_OUT_CONCEPT,
+    ValidationErrorCode.UNHANDLED_OUT_NONE,
+    AdapterStrictFlags.ALL,
+    UnhandledLocusPolicy.OUT_NONE,
     decodeJsonLocus<{ tag: string }>(new Uint8Array(0)),
   ];
   void _enums;

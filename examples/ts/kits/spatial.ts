@@ -31,6 +31,8 @@ export interface Hit {
   t: number;
   kind?: 'surface' | 'body';
   id?: string | number;
+  /** Optional world surface tag (e.g. `'stone'`, `'wall'`, `'barrier'`, `'boundary'`). */
+  surfaceTag?: string;
 }
 
 /**
@@ -119,8 +121,8 @@ export function scatterDirections(
   }
 
   const out: Vec3[] = [];
+  const fullCircle = spread >= Math.PI * 2 - 1e-3;
   if (dims === 2) {
-    const fullCircle = spread >= Math.PI * 2 - 1e-9;
     for (let i = 0; i < n; i++) {
       const ang = fullCircle
         ? (2 * Math.PI * i) / n
@@ -131,10 +133,43 @@ export function scatterDirections(
     return out;
   }
 
+  if (fullCircle) {
+    if (n === 2) {
+      return [frame.forward, scale(frame.forward, -1)];
+    }
+    for (let i = 0; i < n; i++) {
+      const z = 1 - (2 * i) / (n - 1);
+      const r = Math.sqrt(Math.max(0, 1 - z * z));
+      const phi = i * GOLDEN_ANGLE;
+      const radial = add(
+        scale(frame.side, r * Math.cos(phi)),
+        scale(frame.normal, r * Math.sin(phi)),
+      );
+      out.push(norm(add(scale(frame.forward, z), radial), frame.forward));
+    }
+    return out;
+  }
+
   const halfAngle = Math.min(spread * 0.5, Math.PI);
+  if (n === 2) {
+    for (const ang of [-halfAngle, halfAngle]) {
+      const dir = add(scale(frame.forward, Math.cos(ang)), scale(frame.side, Math.sin(ang)));
+      out.push(norm(dir, frame.forward));
+    }
+    return out;
+  }
+  if (n === 3) {
+    out.push(frame.forward);
+    for (const ang of [-halfAngle, halfAngle]) {
+      const dir = add(scale(frame.forward, Math.cos(ang)), scale(frame.side, Math.sin(ang)));
+      out.push(norm(dir, frame.forward));
+    }
+    return out;
+  }
+
   const cosHalf = Math.cos(halfAngle);
   for (let i = 0; i < n; i++) {
-    const z = 1 - ((i + 0.5) / n) * (1 - cosHalf);
+    const z = 1 - (i / (n - 1)) * (1 - cosHalf);
     const r = Math.sqrt(Math.max(0, 1 - z * z));
     const phi = i * GOLDEN_ANGLE;
     const radial = add(scale(frame.side, r * Math.cos(phi)), scale(frame.normal, r * Math.sin(phi)));
@@ -377,6 +412,35 @@ export function solveProjectileStep(input: ProjectileStepInput): ProjectileStepR
         ignoredAdded,
         stopped: false,
       };
+    }
+
+    if (
+      hit.kind !== 'body' &&
+      piercesLeft >= 1 &&
+      hit.surfaceTag !== 'boundary' &&
+      hit.surfaceTag !== 'barrier'
+    ) {
+      piercesLeft--;
+      const pierceAt = flattenPos(hit.point, origin, nrm, dims);
+      contacts.push({ pos: pierceAt, normal: back, forward, hit, kind: 'pierce' });
+      const segDir = norm(seg, forward);
+      // Step past one masonry tile/voxel thickness so wall-boring carriers do not
+      // exhaust all remaining pierces inside the first millimeter of a solid wall.
+      const boreStride = Math.max(1.0, radius * 2);
+      curPos = flattenPos(addScaled(hit.point, segDir, boreStride), origin, nrm, dims);
+      if (dot(sub(p1, curPos), segDir) <= 1e-9) {
+        return {
+          pos: p1,
+          vel,
+          forward,
+          bouncesLeft,
+          piercesLeft,
+          contacts,
+          ignoredAdded,
+          stopped: false,
+        };
+      }
+      continue;
     }
 
     contacts.push({ pos: at, normal: back, forward, hit, kind: 'impact' });

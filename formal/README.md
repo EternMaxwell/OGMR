@@ -16,11 +16,11 @@ Install [`elan`](https://github.com/leanprover/elan) and run all commands below 
 lake build
 ```
 
-[`lakefile.toml`](lakefile.toml) (`version = "1.0.0"`) builds three default targets with `moreLeanArgs = ["-M", "3072", "-j", "2"]` to keep per-worker memory and intra-module parallelism predictable on workstations and CI runners:
+[`lakefile.toml`](lakefile.toml) (`version = "1.1.0"`) builds three default targets with `moreLeanArgs = ["-M", "3072", "-j", "2"]` to keep per-worker memory and intra-module parallelism predictable on workstations and CI runners:
 
 | Target | Entrypoint | Role |
 | --- | --- | --- |
-| `OGMR` | `OGMR.lean` | 27-module formal library (Tiers 0–3, examples, doc strings, zh-CN registry) |
+| `OGMR` | `OGMR.lean` | 28-module formal library (Tiers 0–3 including `OGMR.Interface.AdapterSpecialization`, examples, doc strings, zh-CN registry) |
 | `ogmr_verify` | `Main.lean` | Verified scenario runner and batch differential oracle |
 | `ogmr_spec_gen` | `SpecGen.lean` | Specification, C11 header, and ABI verification compiler |
 

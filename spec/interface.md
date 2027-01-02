@@ -1,8 +1,8 @@
-# OGMR Abstract Interface Specification (v1.0)
+# OGMR Abstract Interface Specification (v1.1)
 
 > Tier 2 — Language-Agnostic Object Model, Abstract API, Authoring, JSON Interchange, and Callback Permissions
 
-This document defines OGMR's language-agnostic abstract interface: object ownership and lifetimes (§2), the complete abstract API and 10-callback contract (§3), modular graph composition and canonical JSON interchange (§4), status codes, scalar input domains, and scoped callback permissions (§5), and binding projection requirements (§6).
+This document defines OGMR's language-agnostic abstract interface: object ownership, adapter specialization, and lifetimes (§2), the complete abstract API and callback contract (§3), modular graph composition and canonical JSON interchange (§4), status codes, scalar input domains, and scoped callback permissions (§5), and binding projection requirements (§6).
 
 See [runtime.md](runtime.md) for stepping semantics, [c-api.md](c-api.md) for the concrete native binary ABI projection, and [verification.md](verification.md) for Lean 4 theorem signatures and host TCB obligations.
 
@@ -23,7 +23,7 @@ See [runtime.md](runtime.md) for stepping semantics, [c-api.md](c-api.md) for th
 OGMR partitions compiled rules, stateless callback dispatch, live execution state, and host world data into four layers:
 
 - **Immutable compiled assets** (`Lexicon`, `Graph`): validated once and shared lock-free across threads and executions.
-- **Stateless callback table** (`Adapter`): a reusable 10-callback dispatch interface (5 required, 5 optional) with no embedded world state.
+- **Stateless callback table** (`Adapter`): a reusable dispatch table combining optional global fallbacks with specialized `(LocusTag, MeasureId, ConceptId)` handlers, configurable `AdapterStrictFlags`, optional `classifyLocus`, and `UnhandledLocusPolicy`, with no embedded world state.
 - **Single-owner live run** (`Execution`): holds one run's mutable buffers, accumulators, and monotonic `ChannelId`s.
 - **Per-call host state** (`world`): passed directly into `Step(dTau, world)` and `Cancel(world)` on every call — never stored inside `Adapter` or `Execution`.
 
@@ -31,11 +31,13 @@ OGMR partitions compiled rules, stateless callback dispatch, live execution stat
 Context (allocator policy, guard limits, global Measure/Concept IDs)
   ├── LexiconBuilder  ──Build()──▶  Lexicon  (shared, immutable, lock-free reads)
   ├── GraphBuilder    ──Build()──▶  Graph    (shared, immutable; reusable asset / Core IR when executable)
-  ├── AdapterBuilder  ──Build()──▶  Adapter  (shared, immutable, stateless 10 callbacks)
+  ├── AdapterBuilder  ──Build()──▶  Adapter  (shared, immutable, stateless dispatch + specializations)
+  │                                   └── ValidateGraph(Graph)  [read-only pre-flight coverage check]
   │
-  └── Execution.Create(Graph, Adapter)  [0 callbacks; requires entryCount >= 1]
+  └── Execution.Create(Graph, Adapter)  [0 callbacks; static coverage + entryCount >= 1]
         │
         ├── Step(dTau, world)  ──▶  Adapter callbacks + stack-frame tokens:
+        │                             • classifyLocus (optional)       ──▶ LocusTag (pinned at open)
         │                             • inChannelOpen / outChannelOpen ──▶ OpenScope
         │                             • inChannelStep                  ──▶ InScope
         │                             • outChannelPulse / Stream       ──▶ OutScope (none on OUT(NONE))
@@ -66,7 +68,7 @@ dst = gB.AddNode(concept = bolt)                                 // inherits uni
 gB.AddChannel(from = src, to = dst, exit = NONE, weight = 1.0)   // 0/omitted internal bandwidth -> unbounded
 graph = gB.Build()                                               // check status == OK
 
-// 4. Build a stateless Adapter (all 5 required callbacks registered; 5 optional omitted)
+// 4. Build a stateless Adapter (global IN/OUT fallback callbacks; specialized handlers & optional hooks omitted)
 adpB = AdapterBuilder.Create(ctx)
 adpB.SetInChannelStep(|world, info, inScope| { inScope.Supply(min(10.0, info.budget)); inScope.Close() })
 adpB.SetOutChannelOpen(|world, info, openScope| { /* optional B_eff / outLocus / Close */ })
@@ -88,9 +90,9 @@ exec.Release()                                                   // 0 callbacks;
 
 | Profile | Capabilities | Stability & Verification |
 |---|---|---|
-| **Core Minimal Interface** | `Context`, `Lexicon`, `Graph`, stateless 10-callback `Adapter` (5 required, 5 optional), `Execution` lifecycle (`Create`/`Step`/`Cancel`/`Release`/`GetState`), value `ChannelId`, 4 scoped callback tokens, and read-only queries. | Required for Core v1.0 conformance; stable across 1.x. |
-| **Modular Authoring** | Multi-source `Lexicon` import (diamond-idempotent), unified `GraphBuilder` (`AddNode`/`AddInstance`/`GetInstanceNode`/`AddChannel`), acyclic subgraph instance DAGs, cold-path provenance queries, 1-ULP downward weight projection, `GetLastError`, and `Clear`. | Required for Core v1.0 conformance; lowers into Core IR while preserving runtime callback orthogonality. |
-| **JSON Interchange** | Canonical `ogmr-lexicon/1.0.0` and recursive `ogmr-graph/1.0.0` (inline `subgraphs` up to depth 64, symmetric `from`/`to` endpoints, optional `id`/`lexicon` metadata), atomic `LoadJson`, and canonical `DumpJson`. | Required for Core v1.0 conformance; lexical parsing and JSON Schema checks sit at the host interchange boundary. |
+| **Core Minimal Interface** | `Context`, `Lexicon`, `Graph`, stateless `Adapter` (10 legacy global fallback callbacks plus optional `classifyLocus` — 11 callback kinds total — alongside additive `(LocusTag, MeasureId, ConceptId)` handler specialization, `AdapterStrictFlags`, `UnhandledLocusPolicy`, per-locus `mergeLoci`, and `ValidateGraph`), `Execution` lifecycle (`Create`/`Step`/`Cancel`/`Release`/`GetState`), value `ChannelId`, 4 scoped callback tokens, and read-only queries. | Required for Core 1.x conformance (additive and source/binary compatible with v1.0); stable across 1.x. |
+| **Modular Authoring** | Multi-source `Lexicon` import (diamond-idempotent), unified `GraphBuilder` (`AddNode`/`AddInstance`/`GetInstanceNode`/`AddChannel`), acyclic subgraph instance DAGs, cold-path provenance queries, 1-ULP downward weight projection, `GetLastError`, and `Clear`. | Required for Core 1.x conformance; lowers into Core IR while preserving runtime callback orthogonality. |
+| **JSON Interchange** | Canonical `ogmr-lexicon/1.0.0` and recursive `ogmr-graph/1.0.0` (inline `subgraphs` up to depth 64, symmetric `from`/`to` endpoints, optional `id`/`lexicon` metadata), atomic `LoadJson`, and canonical `DumpJson`. | Required for Core 1.x conformance; lexical parsing and JSON Schema checks sit at the host interchange boundary. |
 | **Future Extensions & Sugar** | Higher-level builders, batch helpers, typed wrappers, and domain-specific loaders. | Optional outside Core conformance; must lower through validated Core flow graphs without breaking runtime invariants or callback orthogonality. |
 
 ---
@@ -112,8 +114,8 @@ Every OGMR object falls into one of three observable ownership classes:
 | `Context` | Core | Root shared handle owning allocation policy, step guard thresholds, and global Measure/Concept ID namespaces. Safe for concurrent shared use; stays alive while any dependent object references it, under arbitrary release order. |
 | `Lexicon` | Core | Immutable arbitrage-free vocabulary with precomputed optimal conversion routes. Supports lock-free concurrent reads; stays alive while any dependent builder, `Graph`, or `Execution` references it, under arbitrary release order. |
 | `Graph` | Core / Authoring | Immutable compiled `Graph` asset retaining authored topology, acyclic child instance DAG, bidirectional provenance, and executable Core IR (compiled when `entryCount >= 1`). Reusable via `AddInstance` for any `entryCount >= 0`, executable when `entryCount >= 1`, with lock-free concurrent reads and arbitrary release order. Borrowed child graphs from `InstanceInfo.graph` stay valid while the parent lives; retain independent ownership before storing past the parent's lifetime. |
-| `Adapter` | Core | Stateless immutable 10-callback dispatch table (5 required, 5 optional; see §3.3) bound at `Execution.Create`. Building an `Adapter` missing a required callback returns `VALIDATION_FAILED`. Safe to share across worlds and concurrent Executions under arbitrary release order. |
-| `Execution` | Core | Single-owner mutable run created from an executable `Graph` (`entryCount >= 1`; 0-entry graphs return `VALIDATION_FAILED`). Receives live world state on `Step`/`Cancel`, invokes zero callbacks on `Create`/`Release`, and is per-instance non-reentrant. Abstract `GetState` returns `FINISHED` for sentinel `0` or absent/released IDs; concrete bindings must invalidate released handles instead of dereferencing destroyed objects. |
+| `Adapter` | Core | Stateless immutable dispatch table supporting global fallback callbacks, optional `(LocusTag, MeasureId, ConceptId)` specialized handlers, optional stateless `classifyLocus`, configurable `AdapterStrictFlags`, `UnhandledLocusPolicy`, per-locus `mergeLoci`, and thread-safe read-only `ValidateGraph` pre-flight checking (see §2.4 and §3.3). Safe to share across worlds and concurrent Executions under arbitrary release order. |
+| `Execution` | Core | Single-owner mutable run created from an executable `Graph` (`entryCount >= 1`) and a covering `Adapter` (0-entry graphs or uncovered graph nodes under the `Adapter`'s `AdapterStrictFlags` return `VALIDATION_FAILED`). Receives live world state on `Step`/`Cancel`, invokes zero callbacks on `Create`/`Release`, pins each channel's resolved handler once at open time, and is per-instance non-reentrant. Abstract `GetState` returns `FINISHED` for sentinel `0` or absent/released IDs; concrete bindings must invalidate released handles instead of dereferencing destroyed objects. |
 | `OpenScope / InScope / OutScope / LocusSink` | Core | Non-owning stack-frame tokens valid only in their issuing `Context` during the active open, input-step, output-step (`OUT(NONE)` mints no writable token), or `mergeLoci` callback. Absent tokens return `INVALID_ARGUMENT`; expired tokens return `INVALID_STATE`. |
 | `LexiconBuilder / GraphBuilder / AdapterBuilder` | Core / Authoring | Single-owner mutable builders paired 1:1 with `Lexicon`, `Graph`, and `Adapter`. Require external synchronization, stay intact across `Build`, and reset via `Clear`. Authoring builders (`LexiconBuilder`, `GraphBuilder`) also support atomic `LoadJson` replacement and structured `GetLastError` diagnostics (see §4). |
 
@@ -147,12 +149,12 @@ while the `Context` tracks the active callback stack and monotonic scope IDs acr
 
 **Key Properties**
 
-- **Zero-Callback Execution Creation and Release**: `Execution.Create` and `Execution.Release` invoke zero `Adapter` callbacks (required or
-  optional; see §3.3) and never modify host world state. Creation binds a validated stateless
-  `Adapter` (omitting any required callback fails `AdapterBuilder.Build` with `VALIDATION_FAILED`)
-  to a fresh execution ID; release (including sentinel `0` no-ops) leaves all other concurrent
-  Executions untouched. Automatic `IN` channels open on the first `Step`; hosts that need
-  `CANCELLED` close notifications or residual drains must call `Cancel` before `Release`.
+- **Zero-Callback Execution Creation and Release**: `Execution.Create` and `Execution.Release` invoke zero `Adapter` callbacks (global or
+  specialized; see §3.3) and never modify host world state. Creation binds a validated stateless
+  `Adapter` (incomplete global callback sets or missing `IN` handlers fail `AdapterBuilder.Build`
+  with `VALIDATION_FAILED`) to a fresh execution ID; release (including sentinel `0` no-ops) leaves
+  all other concurrent Executions untouched. Automatic `IN` channels open on the first `Step`; hosts
+  that need `CANCELLED` close notifications or residual drains must call `Cancel` before `Release`.
 - **Cross-Execution State Isolation and Terminal-State Guards**: Stepping or cancelling an active `Execution` preserves all runtime conservation and structural
   invariants across the `Context` while leaving every other concurrent `Execution` untouched, and
   `Cancel` transitions `Execution.GetState` to `CANCELLED`. Calling `Step` or `Cancel` on a
@@ -174,6 +176,113 @@ while the `Context` tracks the active callback stack and monotonic scope IDs acr
 
 > **Formal verification**: [Proof and theorem signatures → verification.md#proof-iface_multirun](verification.md#proof-iface_multirun)
 
+#### Adapter Specialization, Strict Coverage, and Locus Dispatch
+
+A `SpecializedAdapter` extends the stateless `Adapter` dispatch table with optional
+`(LocusTag, MeasureId, ConceptId)` handler specializations, an optional stateless locus classifier
+`classifyLocus`, configurable 5-bit `AdapterStrictFlags`, an `UnhandledLocusPolicy`, and optional
+per-locus `mergeLoci` overrides.
+
+- **Strict total-order precedence** (zero diamond ambiguity):
+  - `OUT(concept)` for `(L, m, c)`: `(L, m, c)` (when `L != 0`) > `(L, 0, c)` (when `L != 0` and
+    not `OUT_CONCEPT_EXACT`) > `(0, m, c)` > `(0, 0, c)` (when not `OUT_CONCEPT_EXACT`) > global
+    `(0, 0, 0)` (when neither `OUT_CONCEPT` nor `OUT_CONCEPT_EXACT`).
+  - `IN` for `(L, m)`: `(L, m)` (when `L != 0`) > `(0, m)` > global `(0, 0)` (when not `IN`).
+  - `OUT(NONE)` for `(L, m)`: `(L, m, 0)` (when `L != 0`) > `(0, m, 0)` > default `OUT(NONE)`
+    handler `(0, 0, 0)` > global `outChannelPulse`/`outChannelStream` (when not `OUT_NONE`).
+    Registering `(L != 0, 0, 0)` for `OUT(NONE)` is forbidden, eliminating diamond ambiguity.
+  - `mergeLoci`: when `entryCount < 2`, Core returns the deterministic `maxWeightLocus` result
+    directly without invoking any merge callback; when `entryCount >= 2` and `classifyLocus` is
+    present and all incoming entries classify to the same non-zero tag `L` with a registered
+    `mergeLociForLocus(L)`, Core invokes that callback (falling back directly to
+    first-maximum-weight if it returns `false` or omits `LocusSink.Write`); otherwise Core checks
+    global `mergeLoci` and then first-maximum-weight.
+- **Static pre-flight coverage on projected Core IR**: `Adapter.ValidateGraph` and
+  `Execution.Create` evaluate coverage on the downward-projected graph (`snapFlowGraphExitWeights`)
+  and verify `entryCount >= 1`, coverage of every automatic `IN` entry and `OUT(concept)` node,
+  and coverage of all five static `OUT(NONE)` emission sources: (1) incomplete projected routing
+  splits (`< 1` on conceptless `NONE` or concept `MATCH`/`REST`, including tolerated binary64
+  sums such as `0.1 + 0.9` that snap below `1`), (2) LIF threshold storage or positive leakage
+  (`threshold > 0` or `leak > 0`), (3) lossy measure conversion hops along positive-weight edges'
+  canonical routes (including intermediate hop source measures attributed to the edge's source
+  node), (4a) non-LIF nodes reachable along zero-latency positive-weight edges from any directed
+  non-LIF zero-latency cycle (quantum cutoff) and (4b) concept nodes lying on any positive-weight
+  infinite-bandwidth directed cycle including LIF-mediated cycles (blocked re-entry), and (5)
+  concept nodes with uncovered `(0, m, c)` dispatch when `unhandledLocusPolicy = OUT_NONE`.
+  Non-zero locus handlers (`L != 0`) never count toward static coverage when `classifyLocus` is
+  absent or `LOCUS_TOTAL` is enabled.
+- **Open-time channel handler pinning**: each channel classifies its initial `inLocus` once at
+  channel open time (tag `0` when `classifyLocus` is absent) and pins the resolved handler for
+  its entire `open -> step -> close` lifecycle; subsequent continuous refills (which may update
+  `inLocus`) and `SetOutLocus` updates never reclassify or switch the pinned handler. If no
+  handler matches at open time, Core emits `UNHANDLED_LOCUS` and applies `UnhandledLocusPolicy`
+  without invoking `open` or `close`.
+
+**Key Properties**
+
+- **Strict-Flag Mask Round-Trip and Precedence Monotonicity**: The 5-bit `AdapterStrictFlags` encoding is a bijection on `[0, 31]` (`strictNone = 0`,
+  `strictDefault = 3`, `strictAll = 31`), rejecting any bit outside `[0, 31]`. Strengthening strict
+  flags monotonically narrows the permitted fallback set for `IN`, `OUT(concept)`, and `OUT(NONE)`
+  resolution, and enabling `OUT_CONCEPT_EXACT` disables both `(L, 0, c)` concept-wildcard matching
+  and global `(0, 0, 0)` fallback regardless of the `OUT_CONCEPT` bit.
+- **Static Coverage Totality under LOCUS_TOTAL**: When `LOCUS_TOTAL` is enabled (or `classifyLocus` is absent), static pre-flight validation
+  (`AdapterValidForGraph`) on the downward-projected graph (`snapFlowGraphExitWeights`) guarantees
+  total runtime resolution for every runtime locus tag `L`: every automatic `IN` entry, every
+  `OUT(concept)` node, and every `OUT(NONE)` requirement across all five static emission sources
+  (`graphRequiresOutNone`: incomplete projected routing splits, LIF threshold/leak, lossy conversion
+  hops including intermediate hop measures, non-LIF zero-latency cycle reachability and concept
+  nodes on positive-weight infinite-bandwidth cycles including LIF-mediated cycles, and `OUT_NONE`
+  policy bypass) resolves to a concrete handler, so runtime dispatch can never trigger
+  `UNHANDLED_LOCUS`.
+- **Binary64 1-ULP Projection Parity for OUT(NONE) Coverage**: Exact IEEE-754 binary64 `0.1 + 0.9` (`36028797018963969 / 36028797018963968 > 1`) is accepted
+  by `snapFlowGraphExitWeights` and projected downward to `36028797018963965 / 36028797018963968 < 1`,
+  triggering `nodeHasIncompleteProjectedRouting` (and therefore `OUT(NONE)` coverage requirements)
+  across all three routing exit kinds (`NONE`, `MATCH`, and `REST`).
+- **Runtime Conservation across All Three Unhandled-Locus Roles**: Across all three unhandled-locus roles:
+  1. Under both `UnhandledLocusPolicy.rest` and `UnhandledLocusPolicy.outNone`, an unhandled
+     `OUT(concept)` arrival emits `UNHANDLED_LOCUS`, invokes neither `open` nor `close`, consumes `0`,
+     retains `0` held measure, preserves `flowKind` and non-negativity on every routed `REST` share,
+     keeps `dissipated >= 0`, and conserves total arriving measure `Q`
+     (`sum(restRoutes) + dissipated + consumed + held = Q`); under `.outNone`, `restRoutes = []`
+     and `dissipated = Q`.
+  2. An unhandled `IN` entry emits `UNHANDLED_LOCUS`, invokes zero callbacks (`open`/`step`/`close`),
+     injects `supplied = 0`, and closes the entry.
+  3. An unhandled `OUT(NONE)` delivery emits `UNHANDLED_LOCUS` with `channelId = 0`, invokes zero
+     output callbacks, and credits full arriving `Q` directly into `dissipated`.
+- **Stateful Channel Handler Pinning and 1:1 Open-Close Pairing**: Stateful channel transition verification of open-time handler pinning and lifecycle pairing:
+  1. When `resolve (classify initialIn) = some h`, across any finite sequence `ops` of active
+     continuous `inLocus` refills (`refillInLocus`) and `outLocus` step updates (`stepUpdateOutLocus`),
+     the pinned handler `h` remains invariant regardless of what `classify` would return on updated
+     loci, with `openCount = 1`, `closeCount = 0`, and every trace event attributed to `h`.
+  2. Terminating via `closeNormal` or `cancel` produces exact 1:1 pairing (`openCount = 1`,
+     `closeCount = 1`) with every event (including `closed h`) dispatched to the same pinned `h`.
+  3. Terminating via `releaseNoCallback` invokes zero teardown callbacks (`closeCount = 0`, trace
+     unchanged).
+  4. When `resolve (classify initialIn) = none`, across any operation sequence the channel stays in
+     `unhandledOpen` with `openCount = 0`, `closeCount = 0`, and trace `[unhandledDiag (classify initialIn)]`.
+- **Unclassified Invariance and v1.0 Callback Identity**: When `classifyLocus` is absent (non-vacuous even for zero-concept lexicons `nC = 0` or `nM = 0`):
+  1. For any `strictFlags`, modifying any non-zero (`L != 0`) entries of `inHandlers`,
+     `outExactHandlers`, `outWildcardHandlers`, `outNoneHandlers`, and `mergeLociForLocus` leaves
+     every runtime resolution (`effectiveLocusTag`, `resolveIn`, `resolveOutConcept`,
+     `resolveOutNone`, `resolveMergeLoci`) and every static coverage predicate (`staticCoversIn`,
+     `staticCoversOutConcept`, `staticCoversOutNone`) strictly identical.
+  2. An unspecialized v1.0 global `Adapter` wrapped via `ofGlobalAdapter` resolves every channel
+     to the exact underlying v1.0 callback bundle, returns `(w, maxWeightLocus fallback entries)`
+     with zero callback calls when `entries.length < 2`, and equals `adp.mergeLoci w entries`
+     whenever `entries.length >= 2`.
+- **Exhaustive Locus-Specialized Merge Dispatch and Rejection Fallback**: Exhaustive deterministic `mergeLoci` dispatch aligned with Tier 1 and native Core:
+  1. When `entries.length < 2`: returns `(w, maxWeightLocus fallback entries)` immediately with
+     zero merge callback invocations (neither `mergeLociForLocus` nor `mergeLociGlobal` is called).
+  2. When `entries.length >= 2`, `classifyLocus = some f`, all entries classify to the same non-zero
+     tag `L`, and `mergeLociForLocus L = some fn`: invokes `fn` — `.accepted loc` returns
+     `(w', loc)`, whereas `.rejected` falls back directly to `(w', maxWeightLocus fallback entries)`
+     without calling `mergeLociGlobal`.
+  3. When `entries.length >= 2` and tags are mixed or zero (`uniformNonZeroTag = none`),
+     `mergeLociForLocus L = none`, or `classifyLocus = none`: ignores `mergeLociForLocus` and uses
+     `mergeLociGlobal` (falling back to `maxWeightLocus` on `.rejected` or `none`).
+
+> **Formal verification**: [Proof and theorem signatures → verification.md#proof-iface_adapter_spec](verification.md#proof-iface_adapter_spec)
+
 ---
 
 ## 3. Abstract API Reference
@@ -190,10 +299,13 @@ This section defines the complete language-agnostic operation surface abstracted
 | `ConceptId` | Context-global 1-based monotonic identifier (`0` = internal node without concept, or read-only `OUT(NONE)` in output callbacks). |
 | `NodeId` | 1-based unified node identifier within a `GraphBuilder` or `Graph` (`0` = none). |
 | `InstanceId` | 1-based direct child subgraph instance identifier within a `GraphBuilder` or `Graph` (`0` = direct local node or channel). |
-| `ChannelId` | 1-based monotonic per-`Execution` boundary channel correlation key (`0` = none, also reported on `ACTIVATION_LIMIT_HIT`). |
+| `ChannelId` | 1-based monotonic per-`Execution` boundary channel correlation key (`0` = none, also reported on `ACTIVATION_LIMIT_HIT` and `OUT(NONE)` `UNHANDLED_LOCUS`). |
+| `LocusTag` | 32-bit unsigned host-assigned locus classification tag returned by optional `classifyLocus` (`0` = wildcard / unclassified; non-zero selects locus-specialized handlers and `mergeLociForLocus` overrides). |
 | `Locus` | Opaque byte sequence owned by the host world (empty sequence allowed). Copied on entry (`Execution.Create`, `SetOutLocus`, `AddMatch`, `LocusSink.Write`) and borrowed read-only inside callbacks. |
 | `Range` | Closed real interval `[min, max]` for concept parameters: `min` permits $-\infty$ (never $+\infty$), `max` permits $+\infty$ (never $-\infty$), neither may be `NaN`, and `min <= max`. |
 | `ParamDesc` | Concept parameter specification `(name?, range)`: optional UTF-8 name (empty = positional only; non-empty names must be unique within a concept) paired with a validated `Range`. |
+| `InHandler` | Specialized `IN` channel handler bundle `(open?, step, close?)` registered via `AdapterBuilder.SetInHandler` (`step` required; `open` and `close` optional). |
+| `OutHandler` | Unified specialized `OUT` handler bundle `(open?, pulse, stream, close?)` registered via `AdapterBuilder.SetOutHandler` (`pulse` and `stream` always required; `open` and `close` required for `conceptId != 0` and forbidden/absent for `conceptId = 0`). |
 
 #### Enumerations
 
@@ -205,9 +317,11 @@ This section defines the complete language-agnostic operation surface abstracted
 | `ExecutionState` | `FINISHED` (naturally drained terminal state), `ACTIVE` (accepts `Step`/`Cancel`), `CANCELLED` (explicitly cancelled terminal state). |
 | `FlowKind` | `CONTINUOUS` (stream from `IN`, finite-bandwidth pipe, or streaming `FLOW` exit), `PULSE` (discrete quantum from LIF firing or unsealing close). |
 | `CloseReason` | `DEPLETED` (natural depletion or pulse completion), `BY_WORLD` (explicit host close via scope token), `CANCELLED` (explicit `Execution.Cancel`). |
-| `DiagnosticCode` | `NONE`, `BANDWIDTH_CLAMPED`, `SUPPLIED_CLAMPED`, `CONSUMED_CLAMPED`, `MATCH_GAIN_CLAMPED`, `ACTIVATION_LIMIT_HIT`. |
+| `DiagnosticCode` | `NONE`, `BANDWIDTH_CLAMPED`, `SUPPLIED_CLAMPED`, `CONSUMED_CLAMPED`, `MATCH_GAIN_CLAMPED`, `ACTIVATION_LIMIT_HIT`, `UNHANDLED_LOCUS`. |
 | `JsonErrorCode` | `NONE`, `SYNTAX`, `SCHEMA_TYPE`, `MISSING_FIELD`, `UNKNOWN_FIELD`, `UNRESOLVED_REF`, `DUPLICATE_NAME`, `VALUE_OUT_OF_RANGE`, `VALIDATION_FAILED`. |
-| `ValidationErrorCode` | `NONE`, `ARBITRAGE_CYCLE`, `EMPTY_GRAPH`, `EXIT_WEIGHT_OVERFLOW`, `ZERO_LATENCY_CYCLE`, `UNREACHABLE_CONVERSION`, `UNALLOWED_MEASURE`, `UNRESOLVED_MEASURE`, `INVALID_PARAM_COUNT`, `INVALID_EXIT_KIND`, `UNRESOLVED_CONCEPT`. |
+| `ValidationErrorCode` | `NONE`, `ARBITRAGE_CYCLE`, `EMPTY_GRAPH`, `EXIT_WEIGHT_OVERFLOW`, `ZERO_LATENCY_CYCLE`, `UNREACHABLE_CONVERSION`, `UNALLOWED_MEASURE`, `UNRESOLVED_MEASURE`, `INVALID_PARAM_COUNT`, `INVALID_EXIT_KIND`, `UNRESOLVED_CONCEPT`, `UNHANDLED_IN_MEASURE`, `UNHANDLED_OUT_CONCEPT`, `UNHANDLED_OUT_NONE`. |
+| `AdapterStrictFlags` | 5-bit mask: `NONE` (`0`), `IN` (`1`), `OUT_CONCEPT` (`2`), `OUT_CONCEPT_EXACT` (`4`), `OUT_NONE` (`8`), `LOCUS_TOTAL` (`16`); presets `DEFAULT` (`3` = `IN \| OUT_CONCEPT`) and `ALL` (`31`). |
+| `UnhandledLocusPolicy` | `REST` (`0`, emit `UNHANDLED_LOCUS` and route arriving `OUT(concept)` measure to `REST` preserving `flowKind`), `OUT_NONE` (`1`, emit `UNHANDLED_LOCUS` and dissipate directly to `OUT(NONE)`, bypassing `REST`). |
 
 ### 3.2 Object Operations
 
@@ -268,18 +382,24 @@ This section defines the complete language-agnostic operation surface abstracted
 
 | Object | Operation | Signature & Behavior |
 |---|---|---|
-| `AdapterBuilder` | `Create` | `(ctx) -> AdapterBuilder` — creates a builder bound to `ctx` with all 10 callback slots unset. |
-| `AdapterBuilder` | Required setters (5) | `SetInChannelStep`, `SetOutChannelOpen`, `SetOutChannelPulse`, `SetOutChannelStream`, `SetOutChannelClose` — sets or clears each required callback (see §3.3). |
-| `AdapterBuilder` | Optional setters (5) | `SetInChannelOpen`, `SetInChannelClose`, `SetMergeLoci`, `SetDiagnostic`, `SetCancelResidual` — sets or clears each optional callback (unset uses defaults in §3.3). |
-| `AdapterBuilder` | `Clear` | `() -> Status` — clears all 10 callback slots while keeping `Context` binding. |
-| `AdapterBuilder` | `Build` | `() -> Adapter` — validates all 5 required callbacks are set (`VALIDATION_FAILED` if any is missing) and compiles a stateless immutable `Adapter` (leaves builder intact). |
+| `AdapterBuilder` | `Create` | `(ctx) -> AdapterBuilder` — creates a builder bound to `ctx` with all callbacks and specialized handlers unset, `strictFlags = NONE`, and `unhandledLocusPolicy = REST`. |
+| `AdapterBuilder` | Global `IN`/`OUT` setters (7) | `SetInChannelOpen`, `SetInChannelStep`, `SetInChannelClose`, `SetOutChannelOpen`, `SetOutChannelPulse`, `SetOutChannelStream`, `SetOutChannelClose` — sets or clears global fallback callbacks (global `IN` requires `inChannelStep` if any global `IN` callback is set; global `OUT` must be all 4 set or all 4 unset at `Build`). |
+| `AdapterBuilder` | Global hook setters (4) | `SetMergeLoci`, `SetDiagnostic`, `SetCancelResidual`, `SetClassifyLocus` — sets or clears optional global hooks (`classifyLocus` absent treats every locus as tag `0`). |
+| `AdapterBuilder` | `SetStrictFlags` | `(strictFlags) -> Status` — sets the 5-bit `AdapterStrictFlags` mask (default `NONE`; rejects unknown bits above `ALL` with `INVALID_ARGUMENT`). |
+| `AdapterBuilder` | `SetUnhandledLocusPolicy` | `(policy) -> Status` — sets runtime `UnhandledLocusPolicy` (`REST` or `OUT_NONE`; default `REST`; rejects unknown values with `INVALID_ARGUMENT`). |
+| `AdapterBuilder` | `SetInHandler` | `(locusTag, measureId, handler?) -> Status` — registers, replaces, or removes (`absent`) a specialized `InHandler` for `(locusTag, measureId)` (`measureId` must be non-zero; `handler.step` required). |
+| `AdapterBuilder` | `SetOutHandler` | `(locusTag, measureId, conceptId, handler?) -> Status` — registers, replaces, or removes (`absent`) a specialized `OutHandler`. For `conceptId != 0`, all 4 callbacks are required. For `conceptId = 0` (`OUT(NONE)`), `(locusTag != 0, 0, 0)` is forbidden, `open`/`close` must be absent, and `pulse`/`stream` are required. |
+| `AdapterBuilder` | `SetMergeLociForLocus` | `(locusTag, fn?) -> Status` — registers, replaces, or removes (`absent`) a locus-specific `mergeLoci` override for non-zero `locusTag` (used when all incoming merge entries classify to the same non-zero tag). |
+| `AdapterBuilder` | `Clear` | `() -> Status` — clears all global callbacks, specialized handlers, `classifyLocus`, and `mergeLociForLocus` overrides, and resets `strictFlags = NONE` and `unhandledLocusPolicy = REST` while keeping `Context` binding. |
+| `AdapterBuilder` | `Build` | `() -> Adapter` — validates that global `IN` is either valid (`inChannelStep` set) or completely unset with at least one `SetInHandler`, and global `OUT` is either all 4 set or all 4 unset (`VALIDATION_FAILED` on partial global sets or missing `IN` coverage), and compiles a stateless immutable `Adapter` (leaves builder intact). |
 | `AdapterBuilder` | `Release` | `()` — destroys the single-owner builder without affecting built adapters. |
+| `Adapter` | `ValidateGraph` | `(graph) -> (Status, ValidationError)` — pure, thread-safe read-only pre-flight check performing the exact static coverage validation run by `Execution.Create` on the projected graph (checks same `Context`, `entryCount >= 1`, every `IN` entry, every `OUT(concept)` node, and all 5 static `OUT(NONE)` sources: incomplete projected splits `< 1`, `threshold > 0` or `leak > 0`, lossy conversion hops including intermediate hop source measures attributed to edge source `nodeId`, (4a) non-LIF zero-latency cycle reachability for quantum cutoff and (4b) concept nodes on positive-weight infinite-bandwidth cycles including LIF-mediated cycles for blocked re-entry, and `OUT_NONE` policy bypass). |
 
 #### `Execution`
 
 | Operation | Signature & Behavior |
 |---|---|
-| `Execution.Create` | `(graph, adapter, desc?) -> Execution` — creates an `ACTIVE` run binding same-`Context` `graph` (`entryCount >= 1`; 0-entry graphs return `VALIDATION_FAILED`) and `adapter`. Optional `desc`: `initialLocus` (default empty), `sourceTag` (default `0`), `stepMode` (default `FIXED`). Copies `initialLocus`; invokes **0 callbacks**. |
+| `Execution.Create` | `(graph, adapter, desc?) -> Execution` — creates an `ACTIVE` run binding same-`Context` `graph` (`entryCount >= 1`) and `adapter` after running the exact static coverage check of `Adapter.ValidateGraph` (0-entry or uncovered graphs return `VALIDATION_FAILED`). Optional `desc`: `initialLocus` (default empty), `sourceTag` (default `0`), `stepMode` (default `FIXED`). Copies `initialLocus`; invokes **0 callbacks**. |
 | `Execution.Step` | `(dTau, world) -> Status` — advances an `ACTIVE` run by finite `dTau >= 0`, passing `world` to all invoked callbacks; enforces per-`Execution` non-reentrancy. |
 | `Execution.Cancel` | `(world) -> Status` — closes all open `IN` and `OUT(concept)` channels (`CANCELLED`), drains positive held residuals in 4-pass order via optional `cancelResidual`, zeroes held measure, and transitions to `CANCELLED`. |
 | `Execution.GetState` | `() -> ExecutionState` — returns `ACTIVE`, `FINISHED`, or `CANCELLED` (sentinel `0` / absent ID returns `FINISHED` in the abstract model; never call on a released handle). |
@@ -303,54 +423,58 @@ This section defines the complete language-agnostic operation surface abstracted
 
 ### 3.3 Adapter Callbacks and Firing Sequence
 
-Every callback receives the per-call host `world` passed to `Execution.Step(dTau, world)` or `Execution.Cancel(world)`. Borrowed payload views (`inLocus`, `outLocus`, `locus`, `params`, `entries`) and scoped tokens expire when the callback returns. No callback exposes graph topology, node IDs, instance IDs, or downstream exit weights (`FLOW`, `MATCH`, `REST`).
+Every callback receives the per-call host `world` passed to `Execution.Step(dTau, world)` or `Execution.Cancel(world)`. Borrowed payload views (`inLocus`, `outLocus`, `locus`, `params`, `entries`) and scoped tokens expire when the callback returns. No callback exposes graph topology, node IDs, instance IDs, or downstream exit weights (`FLOW`, `MATCH`, `REST`). When specialized handlers are registered, Core classifies a channel's initial `inLocus` once at channel open time via optional `classifyLocus` (tag `0` when absent), resolves the highest-precedence handler per §2.3, and pins that handler across the channel's entire `open -> step -> close` lifecycle; subsequent continuous refills (which may update `inLocus`) and `SetOutLocus` updates do not reclassify or switch the pinned handler. If no handler matches at open time, Core emits `UNHANDLED_LOCUS` and applies `UnhandledLocusPolicy` without invoking `open` or `close`.
 
 | Callback | Req. | When Invoked | Payload Fields | Scope Token | Default (if optional) / Host Contract |
 |---|---|---|---|---|---|
 | `inChannelOpen` | Opt. | Once per automatic `IN` entry in canonical order on the first `Step` (Stage 0). | `channelId`, `measureId`, `entryIndex` (0-based), `entryCount`, `topologyBandwidth`, `inLocus`, `sourceTag` | `OpenScope` | Default: $B_{\text{eff}} = +\infty$, `outLocus = inLocus`, stay open. |
-| `inChannelStep` | **Req.** | Once per open `IN` channel on every `Step` (Stage 1), including $\Delta\tau = 0$ (`budget = 0`). | `channelId`, `measureId`, `dTau`, `budget`, `inLocus`, `outLocus`, `sourceTag` | `InScope` | Submit supply via `InScope.Supply` (default `0`, clamped to `[0, budget]`), optionally update `outLocus` or `Close`. |
+| `inChannelStep` | **Bundle** | Once per open `IN` channel on every `Step` (Stage 1), including $\Delta\tau = 0$ (`budget = 0`). | `channelId`, `measureId`, `dTau`, `budget`, `inLocus`, `outLocus`, `sourceTag` | `InScope` | Required inside `InHandler` and global `IN` fallback. Submit supply via `InScope.Supply` (default `0`, clamped to `[0, budget]`), optionally update `outLocus` or `Close`. |
 | `inChannelClose` | Opt. | Once when an open `IN` channel closes (`BY_WORLD` or `CANCELLED`; skipped on `Release`). | `channelId`, `measureId`, `reason`, `inLocus`, `outLocus`, `sourceTag` | None (read-only) | Default: no-op. |
-| `outChannelOpen` | **Req.** | When an `OUT(concept)` channel opens (Stages 0–2; never for `OUT(NONE)` or continuous `StreamKey` reuse). | `channelId`, `flowKind`, `measureId`, `conceptId`, `params`, `topologyBandwidth`, `inLocus`, `sourceTag` | `OpenScope` | Configure $B_{\text{eff}}$ (default $+\infty$; `0` = sealed hold), `outLocus`, or immediate `Close` (routes arrival to `REST` preserving `flowKind`). |
-| `outChannelPulse` | **Req.** | Instantaneous `OUT(concept)` (`PULSE`, $B_{\text{eff}} = +\infty$) or discrete read-only `OUT(NONE)` spill (`conceptId = 0`). | `channelId`, `measureId`, `conceptId`, `params`, `budget`, `inLocus`, `outLocus`, `sourceTag` | `OutScope` (`none` on `OUT(NONE)`) | On `OUT(concept)`: `Consume` / `AddMatch` / `SetOutLocus` (`Close` is a no-op; closes `DEPLETED`). On `OUT(NONE)`: read-only, unrefusable. |
-| `outChannelStream` | **Req.** | Time-stepped `OUT(concept)` (`CONTINUOUS`, or `PULSE` with finite $B_{\text{eff}}$) or coalesced continuous `OUT(NONE)` flush (`conceptId = 0`, once per active stream origin per step at Stage 2 end). | `channelId`, `measureId`, `conceptId`, `params`, `dTau`, `budget`, `inLocus`, `outLocus`, `sourceTag` | `OutScope` (`none` on `OUT(NONE)`) | On `OUT(concept)`: `Consume` / `AddMatch` / `SetOutLocus` / `Close` (unseals $q_{\text{after}}$ as `PULSE`, closes `BY_WORLD`). On `OUT(NONE)`: read-only, unrefusable. |
-| `outChannelClose` | **Req.** | Paired 1:1 with `outChannelOpen` on `DEPLETED`, `BY_WORLD`, or `CANCELLED` (skipped on `Release`; never for `OUT(NONE)`). | `channelId`, `measureId`, `conceptId`, `reason`, `params`, `inLocus`, `outLocus`, `sourceTag` | None (read-only) | Clean up channel-scoped or reversible host effects. |
-| `mergeLoci` | Opt. | Whenever $\ge 2$ positive-weight branches merge into a shared pool (LIF, finite-bandwidth pipe on positive discharge, or continuous `OUT` `inLocus`). | `entries`: sequence of `(locus, weight)` (`weight >= 0`; tiny relative weights may rescale to `0`) | `LocusSink` | Return boolean; unset / `false` / unwritten sink uses deterministic first-maximum-weight fallback. |
-| `diagnostic` | Opt. | On any boundary clamping event (`BANDWIDTH_CLAMPED`, `SUPPLIED_CLAMPED`, `CONSUMED_CLAMPED`, `MATCH_GAIN_CLAMPED`) or `ACTIVATION_LIMIT_HIT`. | `code`, `channelId` (`0` for `ACTIVATION_LIMIT_HIT`), `reported`, `clamped`, `sourceTag` | None (read-only) | Default: ignored. |
+| `outChannelOpen` | **Bundle** | When an `OUT(concept)` channel opens (Stages 0–2; never for `OUT(NONE)` or continuous `StreamKey` reuse). | `channelId`, `flowKind`, `measureId`, `conceptId`, `params`, `topologyBandwidth`, `inLocus`, `sourceTag` | `OpenScope` | Required inside `OUT(concept)` `OutHandler` and global `OUT` fallback (forbidden for `OUT(NONE)`). Configure $B_{\text{eff}}$ (default $+\infty$; `0` = sealed hold), `outLocus`, or immediate `Close` (routes arrival to `REST` preserving `flowKind`). |
+| `outChannelPulse` | **Bundle** | Instantaneous `OUT(concept)` (`PULSE`, $B_{\text{eff}} = +\infty$) or discrete read-only `OUT(NONE)` spill (`conceptId = 0`). | `channelId`, `measureId`, `conceptId`, `params`, `budget`, `inLocus`, `outLocus`, `sourceTag` | `OutScope` (`none` on `OUT(NONE)`) | Required inside `OutHandler` and global `OUT` fallback. On `OUT(concept)`: `Consume` / `AddMatch` / `SetOutLocus` (`Close` is a no-op; closes `DEPLETED`). On `OUT(NONE)`: read-only, unrefusable. |
+| `outChannelStream` | **Bundle** | Time-stepped `OUT(concept)` (`CONTINUOUS`, or `PULSE` with finite $B_{\text{eff}}$) or coalesced continuous `OUT(NONE)` flush (`conceptId = 0`, once per active stream origin per step at Stage 2 end). | `channelId`, `measureId`, `conceptId`, `params`, `dTau`, `budget`, `inLocus`, `outLocus`, `sourceTag` | `OutScope` (`none` on `OUT(NONE)`) | Required inside `OutHandler` and global `OUT` fallback. On `OUT(concept)`: `Consume` / `AddMatch` / `SetOutLocus` / `Close` (unseals $q_{\text{after}}$ as `PULSE`, closes `BY_WORLD`). On `OUT(NONE)`: read-only, unrefusable. |
+| `outChannelClose` | **Bundle** | Paired 1:1 with `outChannelOpen` on `DEPLETED`, `BY_WORLD`, or `CANCELLED` (skipped on `Release`; never for `OUT(NONE)`). | `channelId`, `measureId`, `conceptId`, `reason`, `params`, `inLocus`, `outLocus`, `sourceTag` | None (read-only) | Required inside `OUT(concept)` `OutHandler` and global `OUT` fallback (forbidden for `OUT(NONE)`). Clean up channel-scoped or reversible host effects. |
+| `classifyLocus` | Opt. | On channel open, `OUT(NONE)` dispatch, and `mergeLoci` uniform-tag checks (invoked with live `world` under the non-reentrancy guard). | `locus` | None (read-only) | Returns `LocusTag` (`0` = wildcard/unclassified). Default when absent: every locus maps to `0`. |
+| `mergeLoci` | Opt. | Whenever $\ge 2$ positive-weight branches merge into a shared pool (LIF, finite-bandwidth pipe on positive discharge, or continuous `OUT` `inLocus`). | `entries`: sequence of `(locus, weight)` (`weight >= 0`; tiny relative weights may rescale to `0`) | `LocusSink` | Checks `SetMergeLociForLocus(L)` first when all entries classify to one non-zero tag `L` (if that override returns `false` or omits `LocusSink.Write`, falls back directly to first-maximum-weight without calling global `mergeLoci`); otherwise checks global `mergeLoci` and then first-maximum-weight. |
+| `diagnostic` | Opt. | On any boundary clamping event (`BANDWIDTH_CLAMPED`, `SUPPLIED_CLAMPED`, `CONSUMED_CLAMPED`, `MATCH_GAIN_CLAMPED`), `ACTIVATION_LIMIT_HIT`, or `UNHANDLED_LOCUS`. | `code`, `channelId` (`0` for `ACTIVATION_LIMIT_HIT` and `OUT(NONE)` `UNHANDLED_LOCUS`), `reported` (`locusTag` for `UNHANDLED_LOCUS`), `clamped` (`0` for `UNHANDLED_LOCUS`), `sourceTag` | None (read-only) | Default: ignored. |
 | `cancelResidual` | Opt. | During `Execution.Cancel` after all open channels close, once per positive held residual slot in 4-pass order (`outChannels`, `nodeAcc`, `intBufs`, `pendingTokens`). | `measureId`, `amount`, `locus`, `sourceTag` | None (read-only) | Default: residual notifications suppressed (open-channel close callbacks still run). |
 
 #### Callback Firing Sequence
 
 ```text
 Execution.Create(graph, adapter, desc?)
-  └── 0 callbacks
+  └── 0 callbacks (runs Adapter.ValidateGraph static coverage check)
 
 Execution.Step(dTau, world)
-  ├── Stage 0: First step opens auto-IN -> inChannelOpen [Opt, OpenScope]
+  ├── Stage 0: First step opens auto-IN -> optional classifyLocus -> inChannelOpen [Opt, OpenScope]
+  │              (or diagnostic(UNHANDLED_LOCUS) + zero-supply close if unmatched)
   │              (optional diagnostic(BANDWIDTH_CLAMPED); if closed -> inChannelClose(BY_WORLD))
   │            Initial cascade for carried work & ready LIFs (*)
-  ├── Stage 1: Each open IN -> inChannelStep [Req, InScope]
+  ├── Stage 1: Each open IN -> pinned inChannelStep [InScope]
   │              (optional diagnostic(SUPPLIED_CLAMPED); if closed -> inChannelClose(BY_WORLD))
   │            FIXED-mode LIF decay (dTau > 0) + zero-latency input cascade (*)
   ├── Stage 2: Causal condensation-DAG wave (each dispatch followed by cascade (*)):
   │              • finite-bandwidth pipes (dTau > 0; mergeLoci if >= 2 positive entries)
-  │              • OUT(concept) channels: outChannelPulse or outChannelStream
+  │              • OUT(concept) channels: pinned outChannelPulse or outChannelStream
   │                -> diagnostic (if clamped) -> discrete OUT(NONE) outChannelPulse
-  │                -> outChannelClose (DEPLETED on pulse; BY_WORLD if stream closed)
+  │                -> pinned outChannelClose (DEPLETED on pulse; BY_WORLD if stream closed)
   │            EXACT_SUBSTEP tail LIF decay (dTau > 0) + remaining cascades (*)
-  │            Coalesced continuous OUT(NONE) flush -> outChannelStream (OutScope = none)
+  │            Coalesced continuous OUT(NONE) flush -> resolved outChannelStream (OutScope = none)
+  │              (or diagnostic(UNHANDLED_LOCUS) + direct dissipated ledger record if unmatched)
   │            If activation cap hit with work left -> diagnostic(ACTIVATION_LIMIT_HIT)
-  └── Stage 3: Close drained OUT(concept) -> outChannelClose(DEPLETED; continuous only if dTau > 0)
+  └── Stage 3: Close drained OUT(concept) -> pinned outChannelClose(DEPLETED; continuous only if dTau > 0)
                Retire empty OUT(NONE) sinks (no callback)
                If no keep-alive work -> flush dead lossless LIFs (outChannelPulse, OUT(NONE)) -> FINISHED
 
-(*) Cascade callbacks on token arrival / LIF firing: mergeLoci (>= 2 positive entries),
-    outChannelOpen (new OUT(concept) channels) -> optional diagnostic(BANDWIDTH_CLAMPED)
-    -> optional outChannelClose(BY_WORLD) on immediate open-rejection, and discrete OUT(NONE)
-    outChannelPulse spills.
+(*) Cascade callbacks on token arrival / LIF firing: mergeLoci (>= 2 positive entries; checks
+    mergeLociForLocus on uniform non-zero tag first), optional classifyLocus -> outChannelOpen
+    (new OUT(concept) channels; or diagnostic(UNHANDLED_LOCUS) + UnhandledLocusPolicy routing
+    without open/close) -> optional diagnostic(BANDWIDTH_CLAMPED) -> optional outChannelClose(BY_WORLD)
+    on immediate open-rejection, and discrete OUT(NONE) outChannelPulse spills.
 
 Execution.Cancel(world)
-  ├── Close all open IN -> inChannelClose(CANCELLED) [Opt]
-  ├── Close all open OUT(concept) -> outChannelClose(CANCELLED) [Req]  (OUT(NONE) retired silently)
+  ├── Close all open IN -> pinned inChannelClose(CANCELLED) [Opt]
+  ├── Close all open OUT(concept) -> pinned outChannelClose(CANCELLED)  (OUT(NONE) retired silently)
   └── 4-pass residual drain (outChannels -> nodeAcc -> intBufs -> pendingTokens)
         -> cancelResidual [Opt]  (no step, cascade, mergeLoci, or diagnostic callbacks) -> CANCELLED
 
@@ -632,7 +756,7 @@ and canonical export:
 | `OK` | Operation succeeded. |
 | `INVALID_ARGUMENT` | Missing required input, absent scoped callback token (including on read-only `OUT(NONE)`), empty name, out-of-domain or non-finite scalar on a rejecting domain (see §5.2), out-of-range 0-based positional index (unknown non-zero domain IDs return `NOT_FOUND`), cross-Context asset or live foreign callback token, or sentinel `0` ID. |
 | `INVALID_STATE` | Expired callback token (regardless of former Context), terminal `Execution` (`FINISHED`/`CANCELLED`), or action disallowed for the active callback role. |
-| `VALIDATION_FAILED` | Lexicon arbitrage cycle, empty 0-node graph, sub-Markov exit weight sum exceeding $1 + n \cdot 2^{-52}$, unreachable measure conversion, non-contractive zero-latency cycle, 0-entry `Graph` passed to `Execution.Create`, `Adapter` missing any of the 5 required callbacks (see §3.3), or invalid JSON payload / cyclic subgraph reference. |
+| `VALIDATION_FAILED` | Lexicon arbitrage cycle, empty 0-node graph, sub-Markov exit weight sum exceeding $1 + n \cdot 2^{-52}$, unreachable measure conversion, non-contractive zero-latency cycle, 0-entry `Graph` passed to `Execution.Create` or `Adapter.ValidateGraph`, `Adapter` lacking required `IN` or `OUT` handler coverage on `AdapterBuilder.Build` / `Adapter.ValidateGraph` / `Execution.Create`, or invalid JSON payload / cyclic subgraph reference. |
 | `ALREADY_EXISTS` | Duplicate symbol name within a Lexicon namespace, or distinct-ID name collision during atomic `Import`. |
 | `REENTRANT_CALL` | Control call (`Step` or `Cancel`) targeting an `Execution` that is currently executing an `Adapter` callback (directly or across nested callbacks). Custom allocator callback reentry into mutable builders belongs to Tier 3. |
 | `NOT_FOUND` | Unknown non-zero domain ID (Measure, Concept, Node, or Instance) or absent symbol name in a read-only lookup query (out-of-range positional indices return `INVALID_ARGUMENT`). |
@@ -676,7 +800,7 @@ Authoring inputs, step durations, and match gains reject out-of-domain or non-fi
 
 ### 5.4 Input Clamping and Diagnostics
 
-See [runtime.md](runtime.md#input-clamping-and-diagnostics) (§4) for the clamping rules and diagnostic triggers. At the abstract interface boundary, `OutScope.AddMatch` rejects negative or non-finite gains with `INVALID_ARGUMENT` immediately before appending (see §5.2), so `MATCH_GAIN_CLAMPED` applies only when per-callback positive gains sum to $> 1$.
+See [runtime.md](runtime.md#input-clamping-and-diagnostics) (§4) for the clamping rules and diagnostic triggers, and §2.3 for `UNHANDLED_LOCUS` dispatch under `UnhandledLocusPolicy`. At the abstract interface boundary, `OutScope.AddMatch` rejects negative or non-finite gains with `INVALID_ARGUMENT` immediately before appending (see §5.2), so `MATCH_GAIN_CLAMPED` applies only when per-callback positive gains sum to $> 1$.
 
 ### 5.5 Non-Reentrancy and Token Isolation
 
@@ -713,14 +837,14 @@ Per-`Execution` non-reentrancy is enforced through the `Context`'s active callba
 #### Scoped Callback Token Permissions
 
 The four scoped callback tokens (`OpenScope`, `InScope`, `OutScope`, and `LocusSink`) enforce
-the 11-action permission matrix in §5.3 across all 10 `Adapter` callbacks (see §3.3):
+the 11-action permission matrix in §5.3 across all 11 `Adapter` callbacks (see §3.3):
 
 1. **Role-scoped minting and rejection**: each active callback mints only its designated token and
    rejects actions outside its permitted subset with `INVALID_STATE`. Read-only `OUT(NONE)`
-   deliveries (which never invoke `outChannelOpen`) and read-only notifications (`inChannelClose`,
-   `outChannelClose`, `diagnostic`, `cancelResidual`) mint no writable token; invoking any scoped
-   action with an absent token returns `INVALID_ARGUMENT`, whereas an expired token returns
-   `INVALID_STATE`.
+   deliveries (which never invoke `outChannelOpen`) and read-only callbacks (`inChannelClose`,
+   `outChannelClose`, `classifyLocus`, `diagnostic`, `cancelResidual`) mint no writable token;
+   invoking any scoped action with an absent token returns `INVALID_ARGUMENT`, whereas an expired
+   token returns `INVALID_STATE`.
 2. **Match-gain domain guard**: `OutScope.AddMatch` accepts finite `gain >= 0` and rejects
    negative or non-finite gains with `INVALID_ARGUMENT`.
 3. **Pulse close semantics**: inside `outChannelPulse` for `OUT(concept)`, `OutScope.Close` is a
@@ -741,12 +865,12 @@ the 11-action permission matrix in §5.3 across all 10 `Adapter` callbacks (see 
 
 ## 6. Abstract Interface Projection Requirements
 
-1. **Faithful Core Semantics and Callback Surface**: Preserve zero-callback `Execution.Create`/`Release`, per-call host world state on `Step`/`Cancel`, and stateless immutable `Adapter` handles exposing the 5 required (`inChannelStep`, `outChannelOpen`, `outChannelPulse`, `outChannelStream`, `outChannelClose`) and 5 optional (`inChannelOpen`, `inChannelClose`, `mergeLoci`, `diagnostic`, `cancelResidual`) callbacks. Maintain monotonic value `ChannelId` correlation (`0` = none), logical dissipation accounting across physical callback projections, per-Execution non-reentrancy, and all 8 status outcomes.
+1. **Faithful Core Semantics and Callback Surface**: Preserve zero-callback `Execution.Create`/`Release`, per-call host world state on `Step`/`Cancel`, and stateless immutable `Adapter` handles exposing the global fallback callbacks, optional `(LocusTag, MeasureId, ConceptId)` specialized handlers, optional `classifyLocus`, configurable `AdapterStrictFlags`, `UnhandledLocusPolicy`, per-locus `mergeLoci`, and `Adapter.ValidateGraph`. Maintain open-time channel handler pinning, monotonic value `ChannelId` correlation (`0` = none), logical dissipation accounting across physical callback projections, per-Execution non-reentrancy, and all 8 status outcomes.
 2. **Graph Orthogonality and Locus Isolation**: Keep runtime `Adapter` callbacks independent of subgraph instance IDs, node IDs, internal topology, and downstream exit weights (`FLOW`, `MATCH`, or `REST`; `budget` already excludes the `FLOW` share). Enforce upstream `inLocus` / world-owned `outLocus` isolation ($x_{\text{in}} \perp x_{\text{out}}$), and confine static graph introspection to cold-path `Graph` queries outside callbacks.
 3. **Canonical JSON Interchange and Atomic Loading**: Implement `LoadJson` for `ogmr-lexicon/1.0.0` (with pre-compiled `imports`) and recursive `ogmr-graph/1.0.0` (with external `Graph` assets, acyclic inline `subgraphs` up to depth 64, and symmetric `from`/`to` endpoints) as atomic builder replacement: roll back staged content and ID allocator state on any failure while recording semantic validation errors in `lastError` (see §4.2). Implement `DumpJson` as canonical export — lossless for lexicons, and behaviorally lossless for flattened graphs with exact authored weights and node definitions.
 4. **Observable Ownership, Borrowing, and Error Boundaries**: Preserve observable ownership and error boundaries across concrete bindings: shared immutable handles (`Context`, `Lexicon`, `Graph`, `Adapter`) stay valid under arbitrary release orders while referenced; scoped callback tokens expire on callback return and cannot be retained; borrowed callback views (`inLocus`, `outLocus`, `locus`, `params`, `entries`) must be copied to outlive the call. Borrowed child graphs (`InstanceInfo.graph`) stay valid while their parent lives and require explicit ownership retention to outlive it; released `Execution` handles must be invalidated rather than dereferenced; and higher-level extensions must lower through validated Core flow graphs without breaking status precedence or callback isolation.
 
-> **Concrete Binary ABI Projection**: See [c-api.md](c-api.md) for the concrete native binary ABI reference covering v1.0 Core.
+> **Concrete Binary ABI Projection**: See [c-api.md](c-api.md) for the concrete native binary ABI reference covering v1.1 Core.
 
 ---
 
@@ -759,4 +883,4 @@ Tier 2 interface invariants are proved in Lean 4, and host-runtime boundary obli
 
 ---
 
-*Generated from the Lean 4 formalization by `formal/SpecGen.lean` (`ogmr_spec_gen`, Formal Suite `v1.0.0`).*
+*Generated from the Lean 4 formalization by `formal/SpecGen.lean` (`ogmr_spec_gen`, Formal Suite `v1.1.0`).*

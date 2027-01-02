@@ -1,4 +1,4 @@
-# OGMR Specification (v1.0)
+# OGMR Specification (v1.1)
 
 > Open Graph Measure Runtime — Continuous Theory, Runtime Semantics, Abstract Interface, and C11 ABI
 
@@ -46,14 +46,14 @@ All four tiers share one compatibility baseline (`MAJOR.MINOR`). Formal verifica
 | Track | Format | Increment Rules | Cross-Layer Coupling |
 |---|---|---|---|
 | **Protocol & Spec Baseline (`spec/*.md`, `spec/schemas/`)** | `MAJOR.MINOR` (e.g. `1.0`, `1.1`, `2.0`) | **`MAJOR`** increments on any breaking semantic or ABI change across Tiers 0–3. **`MINOR`** increments on backward-compatible Tier 1–3 additions or refinements while Tier 0 remains frozen. | Synchronizes all four tiers and resets both patch counters (`F = 0`, `P = 0`). |
-| **Formal Verification Suite (`formal/` & spec prose errata)** | `MAJOR.MINOR.F` (currently `1.0.0`, tracked in `formal/lakefile.toml` and spec footers) | Increments on stronger Lean 4 proofs, toolchain or `SpecGen` updates, and prose errata without semantic or ABI changes. | Decoupled from `native/src/` and the `ogmr.h` ABI. Only generated header comments change when shared docstrings update. |
+| **Formal Verification Suite (`formal/` & spec prose errata)** | `MAJOR.MINOR.F` (currently `1.1.0`, tracked in `formal/lakefile.toml` and spec footers) | Increments on stronger Lean 4 proofs, toolchain or `SpecGen` updates, and prose errata without semantic or ABI changes. | Decoupled from `native/src/` and the `ogmr.h` ABI. Only generated header comments change when shared docstrings update. |
 | **Native Runtime & C11 Surface (`native/` & `ogmr.h`)** | `MAJOR.MINOR.P` (`OGMR_VERSION_MAJOR` / `MINOR` / `PATCH`, 12-bit `P`) | Increments on bug fixes, performance improvements, compiler or allocator fixes, and header hygiene without semantic or ABI changes. | Advances `OGMR_VERSION_PATCH` in `ogmr.h` independently; leaves the formal suite revision (`F`), Tiers 0–2 proofs, and normative protocol semantics unchanged (generated Tier 3 version-macro snapshots track `ogmr.h`). |
 
-> **v1.0 Baseline**: `Spec 1.0` (`formal 1.0.0`) freezes Tier 0 ([theory.md](theory.md)) and locks the shared `MAJOR.MINOR` compatibility baseline across all four tiers.
+> **v1.1 Baseline**: `Spec 1.1` (`formal 1.1.0`) freezes Tier 0 ([theory.md](theory.md)) and locks the shared `MAJOR.MINOR` compatibility baseline across all four tiers.
 
 ## Core Scope and Extensions
 
-- **v1.0 Core**: continuous theory, discrete runtime, abstract interface, C11 ABI (`ogmr.h`), read-only inspection queries, and JSON interchange (`LoadJson` / `DumpJson`, with Draft 2020-12 `spec/schemas/` and `spec/vectors/`).
+- **v1.1 Core**: continuous theory, discrete runtime, abstract interface, C11 ABI (`ogmr.h`), read-only inspection queries, and JSON interchange (`LoadJson` / `DumpJson`, with Draft 2020-12 `spec/schemas/` and `spec/vectors/`).
 - **Outside Core**: engine plugins, language bindings, visualizers, and authoring tools. Any new authoring extension admitted to Core must preserve validated flow-graph lowering semantics.
 
 ## Formal Verification
@@ -62,4 +62,4 @@ All normative documents and `native/include/ogmr/ogmr.h` are generated directly 
 
 ---
 
-*Generated from the Lean 4 formalization by `formal/SpecGen.lean` (`ogmr_spec_gen`, Formal Suite `v1.0.0`).*
+*Generated from the Lean 4 formalization by `formal/SpecGen.lean` (`ogmr_spec_gen`, Formal Suite `v1.1.0`).*

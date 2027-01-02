@@ -135,15 +135,19 @@ function buildSanctumFaithWardGraph(): V1GraphDoc {
       makeEntryNode("in", "faith"),
       makeConceptNode("sanctum", "scope_sanctum", undefined, "faith"),
       makeConceptNode("aegis", "ward", { strength: 80, upkeep: 12 }, "faith"),
+      makeConceptNode("self", "bind_ritualist", undefined, "faith"),
+      makeConceptNode("restored", "scope_sanctum", undefined, "faith"),
       makeConceptNode("shatter_echo", "channel", { rate: 0 }, "spirit"),
     ],
     [
       makeChannel("in", "sanctum", { weight: 1 }),
       makeChannel("sanctum", "aegis", { exit: "flow", weight: 1 }),
-      makeChannel("aegis", "shatter_echo", { exit: "rest", weight: 1 }),
+      makeChannel("aegis", "self", { exit: "rest", weight: 1 }),
+      makeChannel("self", "restored", { exit: "flow", weight: 1 }),
+      makeChannel("restored", "shatter_echo", { exit: "flow", weight: 1 }),
     ],
     "occult:sanctum-faith-ward",
-    "Raises a reversible sanctum-wide faith ward with a spirit backlash release on REST.",
+    "Raises a reversible sanctum-wide faith ward that restores the defended sanctum with spirit on REST.",
   );
 }
 
@@ -160,28 +164,31 @@ function buildBloodThornWardGraph(): V1GraphDoc {
       makeChannel("thorn", "retaliate", { exit: "rest", weight: 1 }),
     ],
     "occult:blood-thorn-ward",
-    "Orthogonal blood-measure ward that shatters out REST into retaliatory hex flux.",
+    "Orthogonal blood-measure ward that shatters out REST into retaliatory hex flux against the attacker when broken.",
   );
 }
 
 function buildWardShatterBacklashGraph(): V1GraphDoc {
+  const [wDirect, wWalk] = dyadicBudgetPair(0.5, 1);
   return directGraph(
     OCCULT_LEXICON_ID,
     [
       makeEntryNode("in", "spirit"),
       makeConceptNode("shell", "ward", { strength: 45, upkeep: 10 }, "spirit"),
+      makeConceptNode("recoil", "channel", { rate: 0 }, "dread"),
       makeConceptNode("backlash", "walk_curse", { maxHops: 2, hopDelay: 0.14 }, "dread"),
       makeConceptNode("strike", "channel", { rate: 0 }, "dread"),
       makeConceptNode("tail", "channel", { rate: 0 }, "hex"),
     ],
     [
       makeChannel("in", "shell", { weight: 1 }),
-      makeChannel("shell", "backlash", { exit: "rest", weight: 1 }),
+      makeChannel("shell", "recoil", { exit: "rest", weight: wDirect }),
+      makeChannel("shell", "backlash", { exit: "rest", weight: wWalk }),
       makeChannel("backlash", "strike", { exit: "match", weight: 1 }),
       makeChannel("backlash", "tail", { exit: "rest", weight: 1 }),
     ],
     "occult:ward-shatter-backlash",
-    "Fragile spirit ward designed to test BY_WORLD shatter backlash walking curse ties with dread.",
+    "Fragile spirit ward designed to test BY_WORLD shatter backlash hitting the attacker directly and walking curse ties with dread.",
   );
 }
 
@@ -196,11 +203,11 @@ function buildSpiritWispSummonGraph(): V1GraphDoc {
     ],
     [
       makeChannel("in", "wisp", { weight: 1 }),
-      makeChannel("wisp", "aura", { exit: "flow", weight: 1 }),
+      makeChannel("wisp", "aura", { exit: "flow", weight: 0.75 }),
       makeChannel("wisp", "dismiss", { exit: "rest", weight: 1 }),
     ],
     "occult:spirit-wisp-summon",
-    "Manifests a live reversible spirit node channeling resonance through FLOW while sustained.",
+    "Manifests a live reversible spirit node channeling resonance through FLOW while sustained and releasing spirit on REST banishment.",
   );
 }
 
@@ -215,7 +222,7 @@ function buildBloodFamiliarSummonGraph(): V1GraphDoc {
     ],
     [
       makeChannel("in", "familiar", { weight: 1 }),
-      makeChannel("familiar", "siphon", { exit: "flow", weight: 1 }),
+      makeChannel("familiar", "siphon", { exit: "flow", weight: 0.75 }),
       makeChannel("familiar", "spill", { exit: "rest", weight: 1 }),
     ],
     "occult:blood-familiar-summon",
@@ -234,7 +241,7 @@ function buildNightmareShadeSummonGraph(): V1GraphDoc {
     ],
     [
       makeChannel("in", "shade", { weight: 1 }),
-      makeChannel("shade", "terror_aura", { exit: "flow", weight: 1 }),
+      makeChannel("shade", "terror_aura", { exit: "flow", weight: 0.75 }),
       makeChannel("shade", "malediction", { exit: "rest", weight: 1 }),
     ],
     "occult:nightmare-shade-summon",
@@ -270,7 +277,7 @@ function buildCorruptionOmenWatchGraph(): V1GraphDoc {
     [
       makeEntryNode("in", "corruption"),
       makeConceptNode("sanc", "scope_sanctum", undefined, "corruption"),
-      makeConceptNode("watch", "divine_measure", { threshold: 10, timeout: 8 }, "corruption"),
+      makeConceptNode("watch", "divine_measure", { threshold: 22, timeout: 8 }, "corruption"),
       makeConceptNode("sever", "sever_tie", { strength: 26 }, "hex"),
       makeConceptNode("aegis", "ward", { strength: 60, upkeep: 10 }, "hex"),
       makeConceptNode("fallback", "channel", { rate: 0 }, "dread"),
@@ -289,7 +296,7 @@ function buildCorruptionOmenWatchGraph(): V1GraphDoc {
 }
 
 function buildCurseTieExorcismGraph(): V1GraphDoc {
-  const [wSever, wPurge] = dyadicBudgetPair(0.45, 1);
+  const [wWard, wBless] = dyadicBudgetPair(0.5, 1);
   return directGraph(
     OCCULT_LEXICON_ID,
     [
@@ -299,20 +306,26 @@ function buildCurseTieExorcismGraph(): V1GraphDoc {
       makeConceptNode("cleanse", "purge", { strength: 20 }, "spirit"),
       makeConceptNode("aegis", "ward", { strength: 65, upkeep: 10 }, "faith"),
       makeConceptNode("bless", "channel", { rate: 0 }, "faith"),
+      makeConceptNode("rest_self", "bind_ritualist", undefined, "faith"),
+      makeConceptNode("rest_sanc", "scope_sanctum", undefined, "faith"),
+      makeConceptNode("fallback_ward", "ward", { strength: 65, upkeep: 10 }, "faith"),
       makeConceptNode("fallback", "channel", { rate: 0 }, "faith"),
     ],
     [
       makeChannel("in", "divine", { weight: 1 }),
-      makeChannel("divine", "sever", { exit: "match", weight: wSever }),
-      makeChannel("divine", "cleanse", { exit: "match", weight: wPurge }),
-      makeChannel("sever", "aegis", { exit: "match", weight: 1 }),
-      makeChannel("sever", "fallback", { exit: "rest", weight: 1 }),
-      makeChannel("cleanse", "bless", { exit: "match", weight: 1 }),
-      makeChannel("cleanse", "fallback", { exit: "rest", weight: 1 }),
-      makeChannel("divine", "fallback", { exit: "rest", weight: 1 }),
+      makeChannel("divine", "sever", { exit: "match", weight: 1 }),
+      makeChannel("sever", "cleanse", { exit: "match", weight: 1 }),
+      makeChannel("sever", "rest_self", { exit: "rest", weight: 1 }),
+      makeChannel("cleanse", "aegis", { exit: "match", weight: wWard }),
+      makeChannel("cleanse", "bless", { exit: "match", weight: wBless }),
+      makeChannel("cleanse", "rest_self", { exit: "rest", weight: 1 }),
+      makeChannel("divine", "rest_self", { exit: "rest", weight: 1 }),
+      makeChannel("rest_self", "rest_sanc", { exit: "flow", weight: 1 }),
+      makeChannel("rest_sanc", "fallback_ward", { exit: "flow", weight: wWard }),
+      makeChannel("rest_sanc", "fallback", { exit: "flow", weight: wBless }),
     ],
     "occult:curse-tie-exorcism",
-    "Detects active curse ties, severs them with faith, purges lingering taint, and seals the entity with a faith ward and blessing.",
+    "Detects active curse ties, severs the curse tie first with faith, purges lingering taint on the freed entity, and seals them with a faith ward and blessing (or sanctifies and wards the ritualist's sanctum on REST).",
   );
 }
 
@@ -343,7 +356,7 @@ function buildHexSentinelTrapGraph(): V1GraphDoc {
     [
       makeEntryNode("in", "hex"),
       makeConceptNode("cov", "scope_covenant", undefined, "hex"),
-      makeConceptNode("watch", "divine_measure", { threshold: 12, timeout: 8 }, "hex"),
+      makeConceptNode("watch", "divine_measure", { threshold: 17, timeout: 8 }, "hex"),
       makeConceptNode("retaliate", "walk_curse", { maxHops: 3, hopDelay: 0.14 }, "hex"),
       makeConceptNode("bite", "channel", { rate: 0 }, "hex"),
       makeConceptNode("simmer", "channel", { rate: 0 }, "dread"),
@@ -357,7 +370,7 @@ function buildHexSentinelTrapGraph(): V1GraphDoc {
       makeChannel("watch", "simmer", { exit: "rest", weight: 1 }),
     ],
     "occult:hex-sentinel-trap",
-    "Monitors covenant members for hex residue above 12 and springs a 3-hop curse counterwalk on MATCH.",
+    "Monitors covenant members for hex residue above 17 and springs a 3-hop curse counterwalk on MATCH.",
   );
 }
 
@@ -391,14 +404,14 @@ function buildBloodTitheLifAltarGraph(): V1GraphDoc {
     OCCULT_LEXICON_ID,
     [
       makeEntryNode("in", "blood"),
-      makeLifNode("lif", "blood", 45, 0.12),
+      makeLifNode("lif", "blood", 45, 7.5),
       makeConceptNode("beats", "pulse_repeat", { count: 3, interval: 0.25 }, "blood"),
       makeConceptNode("fam", "summon", { power: 55, upkeep: 11 }, "blood"),
       makeConceptNode("aegis", "ward", { strength: 55, upkeep: 10 }, "blood"),
       makeConceptNode("tithe", "channel", { rate: 0 }, "spirit"),
     ],
     [
-      makeChannel("in", "lif", { weight: 1, bandwidth: 75 }),
+      makeChannel("in", "lif", { weight: 1, bandwidth: 680 }),
       makeChannel("lif", "beats", { weight: 1 }),
       makeChannel("beats", "fam", { exit: "match", weight: wSummon }),
       makeChannel("beats", "aegis", { exit: "match", weight: wWard }),
@@ -521,12 +534,18 @@ function buildBloodlineExorcismChainGraph(): V1GraphDoc {
       makeConceptNode("scan", "divine_tie", { timeout: 4 }, "faith"),
       makeConceptNode("cut", "sever_tie", { strength: 24 }, "faith"),
       makeConceptNode("seal", "channel", { rate: 0 }, "faith"),
+      makeConceptNode("rest_self", "bind_ritualist", undefined, "faith"),
+      makeConceptNode("rest_sanc", "scope_sanctum", undefined, "faith"),
+      makeConceptNode("rest_seal", "channel", { rate: 0 }, "faith"),
     ],
     [
       makeChannel("in", "scan", { weight: 1 }),
       makeChannel("scan", "cut", { exit: "match", weight: 1 }),
       makeChannel("cut", "seal", { exit: "match", weight: 1 }),
-      makeChannel("scan", "seal", { exit: "rest", weight: 1 }),
+      makeChannel("cut", "rest_self", { exit: "rest", weight: 1 }),
+      makeChannel("scan", "rest_self", { exit: "rest", weight: 1 }),
+      makeChannel("rest_self", "rest_sanc", { exit: "flow", weight: 1 }),
+      makeChannel("rest_sanc", "rest_seal", { exit: "flow", weight: 1 }),
     ],
     { id: "exorcism_stage_cut", doc: "Phase 1: divine and sever curse ties, sealing residual faith" },
   );
@@ -544,6 +563,7 @@ function buildBloodlineExorcismChainGraph(): V1GraphDoc {
       makeChannel("wait", "kin", { exit: "rest", weight: 1 }),
       makeChannel("kin", "cleanse", { exit: "flow", weight: 1 }),
       makeChannel("cleanse", "bless", { exit: "match", weight: 1 }),
+      makeChannel("cleanse", "bless", { exit: "rest", weight: 1 }),
     ],
     { id: "exorcism_stage_purge", doc: "Phase 2: bloodline purification sweep with faith blessing" },
   );
@@ -600,13 +620,13 @@ function buildAstralSummonRelayGraph(): V1GraphDoc {
     ],
     [
       makeChannel("in", "conjure", { weight: 1 }),
-      makeChannel("conjure", "relay", { exit: "flow", weight: 1 }),
+      makeChannel("conjure", "relay", { exit: "flow", weight: 0.75 }),
       makeChannel("relay", "shine", { exit: "match", weight: 1 }),
       makeChannel("relay", "collapse", { exit: "rest", weight: 1 }),
       makeChannel("conjure", "collapse", { exit: "rest", weight: 1 }),
     ],
     "occult:astral-summon-relay",
-    "Summons a spirit anchor whose FLOW exit relays aether across newly bound resonance ties.",
+    "Summons a spirit anchor whose FLOW exit relays aether across newly bound resonance ties and releases resonance on REST banishment.",
   );
 }
 
@@ -616,13 +636,13 @@ function buildVitalitySanctuaryLifWellGraph(): V1GraphDoc {
     OCCULT_LEXICON_ID,
     [
       makeEntryNode("in", "vitality"),
-      makeLifNode("lif", "vitality", 40, 0.12),
+      makeLifNode("lif", "vitality", 40, 7.5),
       makeConceptNode("guardian", "summon", { power: 65, upkeep: 11 }, "vitality"),
       makeConceptNode("kin", "scope_bloodline", undefined, "vitality"),
       makeConceptNode("restore", "channel", { rate: 0 }, "vitality"),
     ],
     [
-      makeChannel("in", "lif", { weight: 1, bandwidth: 70 }),
+      makeChannel("in", "lif", { weight: 1, bandwidth: 600 }),
       makeChannel("lif", "guardian", { weight: wGuardian }),
       makeChannel("lif", "kin", { weight: wRestore }),
       makeChannel("kin", "restore", { exit: "flow", weight: 1 }),
@@ -946,13 +966,13 @@ export const OCCULT_PRESETS: readonly PresetEntry[] = [
     id: "occult:sanctum-faith-ward",
     kind: "occult",
     title: "Sanctum Faith Ward",
-    what: "Erects a reversible sanctum-wide faith ward (HP 80) that intercepts hostile corruption/hexes and vents spirit on REST.",
+    what: "Erects a reversible sanctum-wide faith ward (HP 80) that intercepts hostile corruption/hexes and restores the defended sanctum with spirit on REST.",
     domain: "occult",
     group: "occult",
     lexicon: OCCULT_LEXICON_ID,
-    technique: "scope_sanctum -> ward(faith, 80, 12) --REST--> channel(spirit)",
+    technique: "scope_sanctum -> ward(faith, 80, 12) --REST--> bind_ritualist -> scope_sanctum -> channel(spirit)",
     featured: true,
-    cards: ["scope_sanctum", "ward", "channel", "faith", "spirit"],
+    cards: ["scope_sanctum", "bind_ritualist", "ward", "channel", "faith", "spirit"],
     preset: "altar",
     budget: 280,
     graph: buildSanctumFaithWardGraph,
@@ -961,7 +981,7 @@ export const OCCULT_PRESETS: readonly PresetEntry[] = [
     id: "occult:blood-thorn-ward",
     kind: "occult",
     title: "Blood Thorn Ward",
-    what: "Orthogonal blood-measure ward (HP 70) that shatters out REST into retaliatory hex flux when broken or cancelled.",
+    what: "Orthogonal blood-measure ward (HP 70) that shatters out REST into retaliatory hex flux against the attacker when broken.",
     domain: "occult",
     group: "occult",
     lexicon: OCCULT_LEXICON_ID,
@@ -976,11 +996,11 @@ export const OCCULT_PRESETS: readonly PresetEntry[] = [
     id: "occult:ward-shatter-backlash",
     kind: "occult",
     title: "Ward Shatter Backlash",
-    what: "Fragile spirit ward (HP 45) engineered to test BY_WORLD shatter backlash walking 2 curse hops with dread.",
+    what: "Fragile spirit ward (HP 45) engineered to test BY_WORLD shatter backlash striking the attacker directly and walking 2 curse hops with dread.",
     domain: "occult",
     group: "occult",
     lexicon: OCCULT_LEXICON_ID,
-    technique: "ward(spirit, 45, 10) --REST--> walk_curse(2) -> channel(dread)",
+    technique: "ward(spirit, 45, 10) --REST--> channel(dread) + walk_curse(2) -> channel(dread)",
     featured: true,
     cards: ["ward", "walk_curse", "channel", "spirit", "dread", "hex"],
     preset: "heir",
@@ -1177,11 +1197,11 @@ export const OCCULT_PRESETS: readonly PresetEntry[] = [
     id: "occult:corruption-omen-watch",
     kind: "occult",
     title: "Corruption Omen Watch",
-    what: "Watches Ashford crypt corruption for 8s; crossing 10 severs tainted links and chains residual hex into a containment ward.",
+    what: "Watches Ashford crypt corruption for 8s; crossing 22 severs tainted links and chains residual hex into a containment ward.",
     domain: "occult",
     group: "occult",
     lexicon: OCCULT_LEXICON_ID,
-    technique: "scope_sanctum -> divine_measure(corruption>=10, 8s) --MATCH--> sever_tie(hex) -> ward(hex)",
+    technique: "scope_sanctum -> divine_measure(corruption>=22, 8s) --MATCH--> sever_tie(hex) -> ward(hex)",
     cards: ["scope_sanctum", "divine_measure", "sever_tie", "ward", "corruption", "hex", "dread"],
     preset: "reliquary",
     budget: 260,
@@ -1206,11 +1226,11 @@ export const OCCULT_PRESETS: readonly PresetEntry[] = [
     id: "occult:curse-tie-exorcism",
     kind: "occult",
     title: "Curse Tie Exorcism",
-    what: "Detects active curse ties via divine_tie, severs them and purges lingering taint, then seals the entity with a faith ward and blessing.",
+    what: "Detects active curse ties via divine_tie, severs the curse tie first with faith, purges lingering taint on the freed entity, then seals them with a faith ward and blessing.",
     domain: "occult",
     group: "occult",
     lexicon: OCCULT_LEXICON_ID,
-    technique: "divine_tie --MATCH--> sever_tie(faith) -> ward(faith) + purge(spirit) -> channel(faith)",
+    technique: "divine_tie --MATCH--> sever_tie(faith) -> purge(spirit) -> ward(faith) + channel(faith)",
     featured: true,
     cards: ["divine_tie", "sever_tie", "purge", "ward", "channel", "faith", "spirit"],
     preset: "matriarch",
@@ -1260,11 +1280,11 @@ export const OCCULT_PRESETS: readonly PresetEntry[] = [
     id: "occult:hex-sentinel-trap",
     kind: "occult",
     title: "Hex Sentinel Trap",
-    what: "Monitors covenant members for hex residue above 12 over 8s and counters with a 3-hop curse walk on MATCH.",
+    what: "Monitors covenant members for hex residue above 17 over 8s and counters with a 3-hop curse walk on MATCH.",
     domain: "occult",
     group: "occult",
     lexicon: OCCULT_LEXICON_ID,
-    technique: "scope_covenant -> divine_measure(hex>=12, 8s) --MATCH--> walk_curse(3)",
+    technique: "scope_covenant -> divine_measure(hex>=17, 8s) --MATCH--> walk_curse(3)",
     cards: ["scope_covenant", "divine_measure", "walk_curse", "channel", "hex", "dread"],
     preset: "matriarch",
     budget: 260,
@@ -1288,11 +1308,11 @@ export const OCCULT_PRESETS: readonly PresetEntry[] = [
     id: "occult:blood-tithe-lif-altar",
     kind: "occult",
     title: "Blood Tithe LIF Altar",
-    what: "Finite-bandwidth blood offering (B=75) charges a leaky altar LIF threshold (45) before firing 3 summon and ward pulses.",
+    what: "Finite-bandwidth blood offering (B=680) charges a leaky altar LIF threshold (45) before firing 3 summon and ward pulses.",
     domain: "occult",
     group: "occult",
     lexicon: OCCULT_LEXICON_ID,
-    technique: "B=75 -> LIF(45, leak=0.12) -> pulse_repeat(3) -> summon + ward",
+    technique: "B=680 -> LIF(45, leak=7.5) -> pulse_repeat(3) -> summon + ward",
     featured: true,
     cards: ["LIF", "bandwidth", "pulse_repeat", "summon", "ward", "channel", "blood", "spirit"],
     preset: "chalice",
@@ -1417,11 +1437,11 @@ export const OCCULT_PRESETS: readonly PresetEntry[] = [
     id: "occult:sanctum-faith-sentinel",
     kind: "occult",
     title: "Sanctum Faith Sentinel",
-    what: "Watches spirit saturation in the Ashford crypt; exceeding 35 triggers vow purification, an oath ward, and a faith blessing.",
+    what: "Watches spirit saturation in the Ashford crypt for 4s; exceeding 45 triggers vow purification, an oath ward, and a faith blessing (or channels faith on REST).",
     domain: "occult",
     group: "occult",
     lexicon: OCCULT_LEXICON_ID,
-    technique: "scope_sanctum -> divine_measure(spirit>=35) --MATCH--> purge(vow) + ward(vow) + channel(faith)",
+    technique: "scope_sanctum -> divine_measure(spirit>=45, 4s) --MATCH--> purge(vow) + ward(vow) + channel(faith)",
     cards: ["scope_sanctum", "divine_measure", "purge", "ward", "channel", "spirit", "vow", "faith"],
     preset: "chalice",
     budget: 270,
@@ -1431,7 +1451,7 @@ export const OCCULT_PRESETS: readonly PresetEntry[] = [
         doc: "Spirit-triggered sanctum watch activating vow purification, oath warding, and faith sanctification.",
         entryMeasure: "spirit",
         scope: { concept: "scope_sanctum", measure: "spirit" },
-        divination: { concept: "divine_measure", params: { threshold: 35, timeout: 6 }, measure: "spirit" },
+        divination: { concept: "divine_measure", params: { threshold: 45, timeout: 4 }, measure: "spirit" },
         rites: [
           { concept: "purge", measure: "vow", params: { strength: 16 }, weight: 0.35 },
           { concept: "ward", measure: "vow", params: { strength: 65, upkeep: 10 }, weight: 0.35 },
@@ -1444,11 +1464,11 @@ export const OCCULT_PRESETS: readonly PresetEntry[] = [
     id: "occult:vitality-sanctuary-lif-well",
     kind: "occult",
     title: "Vitality Sanctuary LIF Well",
-    what: "Bandwidth-throttled vitality (B=70) fills a leaky LIF well (40) to summon a living guardian and heal bloodline kin.",
+    what: "Bandwidth-throttled vitality (B=600) fills a leaky LIF well (40) to summon a living guardian and heal bloodline kin.",
     domain: "occult",
     group: "occult",
     lexicon: OCCULT_LEXICON_ID,
-    technique: "B=70 -> LIF(40, leak=0.12) -> summon(vitality) + scope_bloodline -> channel(vitality)",
+    technique: "B=600 -> LIF(40, leak=7.5) -> summon(vitality) + scope_bloodline -> channel(vitality)",
     cards: ["LIF", "bandwidth", "summon", "scope_bloodline", "channel", "vitality"],
     preset: "heir",
     budget: 320,

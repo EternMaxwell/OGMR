@@ -35,7 +35,7 @@ export const WANDS: readonly ExampleWand[] = [
     budget: 150,
     cards: ["spark-bolt"],
     noita: ["Spark Bolt"],
-    shows: "pulsed LIF(50, leak=6) arcane bolt discharging focused damage and kinetic impact",
+    shows: "pulsed LIF(110, leak=6) arcane bolt discharging focused damage and kinetic impact",
   },
   {
     id: "trigger-fireball",
@@ -116,7 +116,7 @@ export const WANDS: readonly ExampleWand[] = [
     budget: 220,
     cards: ["wet-trigger", "chain-bolt"],
     noita: ["Critical On Wet", "Chain Bolt"],
-    shows: "sense_substance(water) wet detector paired with a pulsed 5-hop electric chain bolt",
+    shows: "downrange raycast(10) sense_substance(water, timeout=2.5s) --MATCH--> gated 5-hop high-voltage shock chain (silent when dry, triggers on wet targets)",
   },
   {
     id: "wet-cryo-shatter",
@@ -143,16 +143,16 @@ export const WANDS: readonly ExampleWand[] = [
     budget: 150,
     cards: ["speed-up", "teleport-bolt"],
     noita: ["Speed Up", "Teleport Bolt"],
-    shows: "accelerated LIF-pulsed translocation bolt teleporting the caster on MATCH impact or REST expiry",
+    shows: "accelerated single-shot translocation bolt teleporting caster with an arrival ward on MATCH or REST",
   },
   {
     id: "swapper-ambush",
     title: "Swapper Ambush",
     aim: "ahead",
     budget: 200,
-    cards: ["spark-bolt-trigger", "double-spell", "swapper-bolt", "repulsion-field"],
-    noita: ["Spark Bolt With Trigger", "Swapper", "Repulsion Field"],
-    shows: "swaps positions with the target and immediately deploys an outward kinetic push field",
+    cards: ["add-trigger", "swapper-bolt", "repulsion-field"],
+    noita: ["Add Trigger", "Swapper", "Repulsion Field"],
+    shows: "single-shot swapper bolt exchanging caster with target while triggering an outward kinetic push field",
   },
   {
     id: "caster-sanctuary",
@@ -160,7 +160,7 @@ export const WANDS: readonly ExampleWand[] = [
     aim: "ahead",
     budget: 200,
     cards: ["return-caster", "double-spell", "circle-of-vigour", "circle-of-shielding"],
-    noita: ["Return", "Circle of Vigour", "Circle of Shielding"],
+    noita: ["Bind Caster", "Circle of Vigour", "Circle of Shielding"],
     shows: "bind_caster anchors simultaneous cohesion healing and protective barrier around the caster",
   },
   {
@@ -170,7 +170,7 @@ export const WANDS: readonly ExampleWand[] = [
     budget: 260,
     cards: ["speed-up", "black-hole"],
     noita: ["Speed Up", "Black Hole"],
-    shows: "continuous piercing gravity singularity combining FLOW attract aura and high-hardness excavate",
+    shows: "pulsed slow-moving piercing gravity singularity combining FLOW attract/excavate aura and REST collapse",
   },
   {
     id: "luminous-beam-cutter",
@@ -179,7 +179,7 @@ export const WANDS: readonly ExampleWand[] = [
     budget: 160,
     cards: ["luminous-drill"],
     noita: ["Luminous Drill"],
-    shows: "pure FlowKind.CONTINUOUS laser drill with zero LIF gate carving dense terrain",
+    shows: "short-range pure FlowKind.CONTINUOUS cutting laser (6.2m) with zero LIF gate carving dense terrain",
   },
   {
     id: "plasma-twin-drill",
@@ -188,7 +188,7 @@ export const WANDS: readonly ExampleWand[] = [
     budget: 220,
     cards: ["double-spell", "plasma-beam", "plasma-cutter"],
     noita: ["Double Spell", "Plasma Beam", "Plasma Cutter"],
-    shows: "parallel continuous thermal plasma stream and heavy excavation lance",
+    shows: "parallel short-range continuous thermal plasma lance (9m) and heavy excavation torch (6.2m)",
   },
   {
     id: "boomerang-orbiter",
@@ -211,7 +211,7 @@ export const WANDS: readonly ExampleWand[] = [
   {
     id: "bouncing-arc-ricochet",
     title: "Bouncing Arc Ricochet",
-    aim: "floor",
+    aim: "ahead",
     budget: 180,
     cards: ["bouncing", "electric-arc", "bouncing-burst"],
     noita: ["Bounce", "Electric Arc", "Bouncing Burst"],
@@ -242,7 +242,7 @@ export const WANDS: readonly ExampleWand[] = [
     budget: 200,
     cards: ["alpha-echo", "firebolt"],
     noita: ["Alpha", "Firebolt"],
-    shows: "Greek Alpha duplicates the first spell via split_echo(2, 0.50) into LIF-pulsed firebolts",
+    shows: "Greek Alpha duplicates the first spell via high-retention split_echo(2, 0.85) into single-shot firebolts",
   },
   {
     id: "gamma-lightning-salvo",
@@ -285,9 +285,9 @@ export const WANDS: readonly ExampleWand[] = [
     title: "Alchemist Transmuter",
     aim: "ahead",
     budget: 220,
-    cards: ["double-spell", "transmute-oil", "circle-of-acid"],
-    noita: ["Double Spell", "Touch of Oil", "Circle of Acid"],
-    shows: "raycast(10) oil transmutation converting mid-field puddles to oil alongside a corrosive acid circle",
+    cards: ["double-spell", "transmute-oil", "raycast-sight", "circle-of-acid"],
+    noita: ["Double Spell", "Touch of Oil", "Raycast", "Circle of Acid"],
+    shows: "raycast oil transmutation and raycast-aimed circle of acid converging on the same downrange target zone",
   },
   {
     id: "gravity-vortex-snare",

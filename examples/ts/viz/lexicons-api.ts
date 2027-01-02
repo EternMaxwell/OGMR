@@ -19,6 +19,7 @@ import {
   MEASURE_ID_NONE,
   OgmrError,
   ValidationErrorCode,
+  type Graph,
   type JsonError,
   type MeasureId,
   type ValidationError,
@@ -83,6 +84,9 @@ export const VALIDATION_ERROR_NAMES: Readonly<Record<number, string>> = {
   [ValidationErrorCode.INVALID_PARAM_COUNT]: 'INVALID_PARAM_COUNT',
   [ValidationErrorCode.INVALID_EXIT_KIND]: 'INVALID_EXIT_KIND',
   [ValidationErrorCode.UNRESOLVED_CONCEPT]: 'UNRESOLVED_CONCEPT',
+  [ValidationErrorCode.UNHANDLED_IN_MEASURE]: 'UNHANDLED_IN_MEASURE',
+  [ValidationErrorCode.UNHANDLED_OUT_CONCEPT]: 'UNHANDLED_OUT_CONCEPT',
+  [ValidationErrorCode.UNHANDLED_OUT_NONE]: 'UNHANDLED_OUT_NONE',
 };
 
 export const EXIT_KIND_NAMES: Readonly<Record<number, string>> = {
@@ -2197,6 +2201,15 @@ export interface NodeStatusBadge {
   label: string;
 }
 
+export interface GraphValidatorAdapter {
+  validateGraph(graph: Graph): ValidationError | null;
+}
+
+export interface InspectGraphOptions {
+  /** Optional target-world `Adapter` used for native pre-flight `adapter.validateGraph(graph)` coverage checks. */
+  readonly adapter?: GraphValidatorAdapter;
+}
+
 export interface InspectGraphResult {
   ok: boolean;
   lexicon: LexiconId;
@@ -2210,6 +2223,7 @@ export interface InspectGraphResult {
   worldSupport: Record<string, WorldSupportInfo>;
   jsonError: FormattedJsonError | null;
   validationError: FormattedValidationError | null;
+  adapterValidationError?: FormattedValidationError | null;
   // Backward-compatible & Blueprint editor diagnostic fields
   valid: boolean;
   errors: string[];
@@ -2439,6 +2453,7 @@ export function inspectGraphForWorld(
   registryOrLex: CompiledLexiconRegistry | CompiledLexicon,
   worldName: string,
   rawOrDoc: unknown,
+  opts?: InspectGraphOptions,
 ): InspectGraphResult {
   const resolvedWorld: WorldName = hasOwn(WORLD_CAPABILITIES, worldName)
     ? (worldName as WorldName)
@@ -2697,16 +2712,48 @@ export function inspectGraphForWorld(
         }
       }
 
+      let adapterValidationError: FormattedValidationError | null = null;
+      let effectiveCompatible = compatible;
+      let effectiveCompatibilityWarning = compatibilityWarning;
+
+      if (opts?.adapter && entryCount >= 1) {
+        const rawAdapterErr = opts.adapter.validateGraph(graph);
+        if (rawAdapterErr !== null) {
+          try {
+            adapterValidationError = formatValidationError(
+              resolvedLex,
+              rawAdapterErr,
+              parsedDocForLex,
+              jsonText,
+            );
+          } catch {
+            adapterValidationError = formatValidationError(
+              resolvedLex,
+              rawAdapterErr,
+              null,
+              jsonText,
+            );
+          }
+          effectiveCompatible = false;
+          if (!effectiveCompatibilityWarning) {
+            effectiveCompatibilityWarning = `World '${resolvedWorld}' adapter cannot execute this graph (${adapterValidationError?.name ?? rawAdapterErr.code}).`;
+          }
+        }
+      }
+
       return {
         ok: true,
         valid: true,
         lexicon: resolvedLex.id,
         worldLexicon,
-        compatible,
-        ...(compatibilityWarning ? { compatibilityWarning } : {}),
+        compatible: effectiveCompatible,
+        ...(effectiveCompatibilityWarning
+          ? { compatibilityWarning: effectiveCompatibilityWarning }
+          : {}),
         errors: [],
         jsonError: null,
         validationError: null,
+        adapterValidationError,
         autoIn: entries,
         entries,
         nodes,
