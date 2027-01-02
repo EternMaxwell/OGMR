@@ -1,22 +1,42 @@
-# Local tools and diagnostics
-*.log
+# OS, editors, IDEs, and local tool state
 .DS_Store
+Thumbs.db
+Desktop.ini
+*.log
+*.swp
+*.swo
+*~
 .vscode/
 .vs/
+.idea/
+.clangd/
+.cache/
 /.dsh-graph/
+.claude/
+.codex/
+.cursor/
+.gemini/
+.env
+.env.local
+.env.*.local
 
-# Lean, npm and TypeScript outputs
+# Python
+__pycache__/
+*.py[cod]
+
+# Lean 4
 /formal/.lake/
+
+# Node.js and TypeScript
 node_modules/
-.vite/
 *.tsbuildinfo
 /dist/
 /bindings/node/dist/
 /bindings/node/prebuilds/
 /examples/ts/dist/
-/examples/ts/viz/dist/
+coverage/
 
-# Out-of-source builds and local install prefixes
+# Out-of-source builds and local install/staging prefixes
 /build/
 /build-*/
 /_build/
@@ -40,7 +60,7 @@ cmake-build-*/
 /bindings/node/stage/
 /bindings/node/_stage/
 
-# CMake, CTest and generator files from in-source builds
+# CMake, CTest, Ninja, and IDE generator files (in-source builds)
 CMakeUserPresets.json
 CMakeCache.txt
 CMakeFiles/
@@ -73,13 +93,31 @@ build-*.ninja
 /native/ogmr_*_tests[[]*[]]_*.cmake
 /native/ogmr_verify_path.txt
 /native/ogmr_oracle_environment.cmake
+/bindings/node/ogmr-node-*.json
 
-# Local npm packs and OGMR release archives
-/*.tgz
-/native/*.tgz
-/bindings/node/*.tgz
-/examples/ts/*.tgz
+# Compiled native artifacts and debug symbols
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.so.*
+*.dylib
+*.dll
+*.exp
+*.ilk
+*.pdb
+*.node
+*.dSYM/
+
+# Local npm packs and OGMR release staging/archives
+*.tgz
 /ogmr-*.tar.*
 /native/ogmr-*.tar.*
 /ogmr-*.zip
 /native/ogmr-*.zip
+/release-sdk/
+/release-node/
+/release-assets/
+/release-notes.md
+/SHA256SUMS.txt
