@@ -23,7 +23,7 @@ import {
   type CompiledLexiconRegistry,
 } from '../presets/lexicon.ts';
 import type { LexiconId, V1GraphDoc } from '../presets/types.ts';
-import { isSpatialLocus } from '../kits/locus.ts';
+import { isSpatialLocus, type SpatialShape } from '../kits/locus.ts';
 import type { Vec3 } from '../kits/vec.ts';
 import type { OccultSession } from '../worlds/occult/adapter.ts';
 import {
@@ -86,6 +86,7 @@ export interface TraceArea {
   forward?: Vec3;
   radius: number;
   coneCos: number;
+  shape?: SpatialShape;
   concept?: string;
   sign?: number;
   strength?: number;
@@ -342,6 +343,54 @@ export function hasContinuousJet(
         return true;
       }
     }
+    if (concept === 'raycast') {
+      // Sustained cutting/laser beams (e.g., luminous-drill, plasma-cutter, digging-bolt)
+      // route `raycast --match-->` directly into un-gated `excavate`/`manifest` effects
+      // without intermediate targeting/delay/teleport/swap/area-shaper stages.
+      let hasDirectBeamEffect = false;
+      let hasNonBeamTarget = false;
+      for (const edge of outEdges[u]!) {
+        if (edge.exit !== 'match') continue;
+        const tn = flat.nodes[edge.to]!.node;
+        const tThresh =
+          typeof tn.threshold === 'number' && Number.isFinite(tn.threshold) ? tn.threshold : 0;
+        const tc = typeof tn.concept === 'string' ? tn.concept : null;
+        if (tThresh > 0 || tc === null) {
+          hasNonBeamTarget = true;
+        } else if (tc === 'excavate' || tc === 'manifest') {
+          hasDirectBeamEffect = true;
+        } else {
+          hasNonBeamTarget = true;
+        }
+      }
+      if (hasDirectBeamEffect && !hasNonBeamTarget) {
+        return true;
+      }
+    }
+    if (concept === 'area_cone') {
+      // Sustained cutting/spray cones (e.g., chainsaw, flame-cone, acid-terrain-melt, liquid jets)
+      // route `area_cone --flow-->` directly into un-gated `manifest`/`excavate` effects
+      // without `barrier`, `hold`, `pulse_repeat`, `launch`, or `repel` stages.
+      let hasDirectConeEffect = false;
+      let hasNonJetTarget = false;
+      for (const edge of outEdges[u]!) {
+        if (edge.exit !== 'flow') continue;
+        const tn = flat.nodes[edge.to]!.node;
+        const tThresh =
+          typeof tn.threshold === 'number' && Number.isFinite(tn.threshold) ? tn.threshold : 0;
+        const tc = typeof tn.concept === 'string' ? tn.concept : null;
+        if (tThresh > 0 || tc === null) {
+          hasNonJetTarget = true;
+        } else if (tc === 'manifest' || tc === 'excavate') {
+          hasDirectConeEffect = true;
+        } else if (tc === 'hold' || tc === 'barrier' || tc === 'pulse_repeat' || tc === 'teleport' || tc === 'swap') {
+          hasNonJetTarget = true;
+        }
+      }
+      if (hasDirectConeEffect && !hasNonJetTarget) {
+        return true;
+      }
+    }
     if (concept && PULSE_ONLY_CONCEPTS.has(concept)) {
       continue;
     }
@@ -593,6 +642,7 @@ export function recordTrace(
             ...(em.forward ? { forward: [em.forward[0], em.forward[1], em.forward[2]] } : {}),
             radius: em.radius,
             coneCos: em.coneCos,
+            ...(em.shape ? { shape: em.shape } : {}),
             ...(firstPart?.concept ? { concept: firstPart.concept } : {}),
             sign: 1,
             path: [pt],
@@ -600,6 +650,7 @@ export function recordTrace(
         } else {
           existing.pos = pt;
           existing.radius = Math.max(existing.radius, em.radius);
+          if (em.shape && !existing.shape) existing.shape = em.shape;
           if (existing.path) appendUniquePoint(existing.path, pt);
         }
       }
@@ -615,6 +666,7 @@ export function recordTrace(
             ...(m.forward ? { forward: [m.forward[0], m.forward[1], m.forward[2]] } : {}),
             radius: m.radius,
             coneCos: m.coneCos,
+            ...(m.shape ? { shape: m.shape } : {}),
             concept: m.measure ?? m.concept,
             strength: m.strength,
           });
@@ -625,6 +677,7 @@ export function recordTrace(
         const pt = resolveCoord(g.pos, g.actorId, coords);
         if (!pt) continue;
         const key = `g:${g.id}`;
+        const gateShape = (g as typeof g & { shape?: SpatialShape }).shape;
         if (!areas.has(key)) {
           areas.set(key, {
             kind: 'gate',
@@ -632,6 +685,7 @@ export function recordTrace(
             ...(g.forward ? { forward: [g.forward[0], g.forward[1], g.forward[2]] } : {}),
             radius: g.radius,
             coneCos: g.coneCos,
+            ...(gateShape ? { shape: gateShape } : {}),
             trigger: g.trigger,
           });
         }

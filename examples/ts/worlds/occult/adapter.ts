@@ -27,6 +27,7 @@ import {
   CloseReason,
   CONCEPT_ID_NONE,
   Context,
+  FlowKind,
   LOCUS_TAG_ANY,
   MEASURE_ID_NONE,
   UnhandledLocusPolicy,
@@ -280,8 +281,11 @@ interface PulseRepeatState {
   readonly totalBursts: number;
   remainingBursts: number;
   readonly interval: number;
+  readonly totalDuration: number;
+  elapsed: number;
   timer: number;
   anchorId: string;
+  readonly firedLoci: OccultLocusData[];
 }
 
 interface ConduitWalkState {
@@ -315,8 +319,8 @@ type DivinationConceptName = 'divine_entity' | 'divine_measure' | 'divine_tie';
 
 interface ActiveBindingState {
   readonly handle: number;
-  readonly handles: number[];
-  readonly entityIds: string[];
+  handles: number[];
+  entityIds: string[];
   readonly vizId: number;
   readonly runId: number;
   readonly channelId: ChannelId;
@@ -324,7 +328,11 @@ interface ActiveBindingState {
   readonly measureName: string;
   readonly strength: number;
   readonly anchorId: string;
+  readonly locus: OccultLocusData;
+  readonly originId?: string;
+  readonly rite?: string;
   readonly summonId?: string;
+  elapsed?: number;
 }
 
 interface ActiveDivinationState {
@@ -640,8 +648,27 @@ function evaluateDivineMeasure(
   };
 }
 
-function evaluateDivineTie(world: OccultWorld, loc: OccultLocusData): OccultDivinationEval {
-  // Prioritize active curse ties FIRST, then covenant/resonance/bloodline by weight, respecting veils.
+function tieDivinationPriorityForMeasure(measureName: string): Readonly<Record<TieKind, number>> {
+  if (measureName === 'blood') {
+    return { bloodline: 0, curse: 1, covenant: 2, resonance: 3 };
+  }
+  if (measureName === 'aether' || measureName === 'resonance') {
+    return { resonance: 0, curse: 1, covenant: 2, bloodline: 3 };
+  }
+  if (measureName === 'vow') {
+    return { covenant: 0, curse: 1, resonance: 2, bloodline: 3 };
+  }
+  return TIE_DIVINATION_PRIORITY;
+}
+
+function evaluateDivineTie(
+  world: OccultWorld,
+  loc: OccultLocusData,
+  measureName = '',
+): OccultDivinationEval {
+  // Prioritize ties matching the divination measure (curse first for faith/spirit/hex,
+  // bloodline first for blood, resonance first for aether/resonance, covenant first for vow),
+  // breaking ties by weight and respecting veils.
   const originMasked =
     loc.fromEntity !== undefined &&
     loc.fromEntity !== loc.entityId &&
@@ -656,12 +683,13 @@ function evaluateDivineTie(world: OccultWorld, loc: OccultLocusData): OccultDivi
       label: 'veiled',
     };
   }
+  const priority = tieDivinationPriorityForMeasure(measureName);
   const allLinks = world.linksOf(loc.entityId);
   const links = allLinks
     .filter((l) => !world.isMaskedByVeil(l.entity.id, 0))
     .sort(
       (a, b) =>
-        TIE_DIVINATION_PRIORITY[a.kind] - TIE_DIVINATION_PRIORITY[b.kind] ||
+        priority[a.kind] - priority[b.kind] ||
         b.weight - a.weight,
     );
   const best = links[0];
@@ -750,6 +778,7 @@ export class OccultSession {
   readonly divinations = new Map<string, ActiveDivinationState>();
   readonly emitters = new Map<string, ActiveEmitterState>();
   readonly pendingBrokenWardChannels = new Set<number>();
+  readonly pendingBrokenWardAttackers = new Map<number, string>();
 
   readonly inflow = new Map<string, number>();
   readonly absorbed = new Map<string, number>();
@@ -791,6 +820,10 @@ export class OccultSession {
     const broken = this.world.drainBrokenWards();
     for (const handle of broken) {
       this.pendingBrokenWardChannels.add(handle);
+      const attacker = this.world.takeBrokenWardAttacker(handle);
+      if (attacker !== undefined) {
+        this.pendingBrokenWardAttackers.set(handle, attacker);
+      }
     }
   }
 
@@ -953,7 +986,7 @@ export class OccultSession {
   }
 
   getRunResidual(runId: number): number {
-    if (!this.hasActiveChannels(runId)) return 0;
+    if (!this.activeRunIds.has(runId)) return 0;
     const b = this.runLedgers.get(runId);
     if (!b) return 0;
     return Math.max(
@@ -1231,6 +1264,7 @@ export class OccultSession {
     this.divinations.clear();
     this.emitters.clear();
     this.pendingBrokenWardChannels.clear();
+    this.pendingBrokenWardAttackers.clear();
 
     this.inflow.clear();
     this.absorbed.clear();
@@ -1408,6 +1442,14 @@ function makeHoldHandler(mName: MeasureNameResolver): OutConceptHandler<OccultSe
         node: Number(info.channelId),
         actorId: loc.entityId,
       });
+      session.pushPulse({
+        channelId: Number(info.channelId),
+        runId,
+        kind: 'out-open',
+        measure: mName(info.measureId),
+        concept: 'hold',
+        amount: 0,
+      });
     },
     pulse(_session, _info, outCtx) {
       if (outCtx) outCtx.consume(0);
@@ -1450,6 +1492,7 @@ function makePulseRepeatHandler(mName: MeasureNameResolver): OutConceptHandler<O
       const loc = resolveOccultLocus(session.world, info.inLocus);
       const count = Math.max(1, Math.floor(paramAt(info.params, 0, 3)));
       const interval = clamp(paramAt(info.params, 1, 0.25), 0.02, 10);
+      const totalDuration = count * interval;
       session.repeats.set(key, {
         vizId: session.allocVizId(),
         runId,
@@ -1457,8 +1500,11 @@ function makePulseRepeatHandler(mName: MeasureNameResolver): OutConceptHandler<O
         totalBursts: count,
         remainingBursts: count,
         interval,
+        totalDuration,
+        elapsed: 0,
         timer: 0,
         anchorId: loc.entityId,
+        firedLoci: [],
       });
       openCtx.setBandwidth(0);
       openCtx.setOutLocus(encodeLocus(loc));
@@ -1469,8 +1515,17 @@ function makePulseRepeatHandler(mName: MeasureNameResolver): OutConceptHandler<O
         node: Number(info.channelId),
         actorId: loc.entityId,
       });
+      session.pushPulse({
+        channelId: Number(info.channelId),
+        runId,
+        kind: 'out-open',
+        measure: mName(info.measureId),
+        concept: 'pulse_repeat',
+        amount: 0,
+      });
     },
     pulse(_session, _info, outCtx) {
+      // Sealed carrier: bursts advance strictly on timed stream ticks.
       if (outCtx) outCtx.consume(0);
     },
     stream(session, info, outCtx) {
@@ -1482,39 +1537,55 @@ function makePulseRepeatHandler(mName: MeasureNameResolver): OutConceptHandler<O
         outCtx.close();
         return;
       }
-      if (info.dTau <= 0) return;
       const loc = resolveOccultLocus(session.world, info.inLocus);
+      const encoded = encodeLocus(loc);
       rep.anchorId = loc.entityId;
-      rep.timer += info.dTau;
+      outCtx.setOutLocus(encoded);
+      if (info.dTau <= 0) return;
 
-      while (rep.remainingBursts > 0 && rep.timer >= rep.interval) {
-        rep.timer -= rep.interval;
-        rep.remainingBursts--;
+      rep.elapsed += info.dTau;
+      const targetBursts = Math.min(
+        rep.totalBursts,
+        Math.floor((rep.elapsed + 1e-9) / rep.interval),
+      );
+      while (rep.firedLoci.length < targetBursts) {
+        rep.firedLoci.push(loc);
+        rep.remainingBursts = Math.max(0, rep.totalBursts - rep.firedLoci.length);
+        const burstNum = rep.firedLoci.length;
         session.emitRipple({
           ttl: 0.5,
           actorId: rep.anchorId,
           radius: 0.9,
           kind: 'pulse',
           concept: 'pulse_repeat',
-          label: `burst ${rep.totalBursts - rep.remainingBursts}/${rep.totalBursts}`,
+          label: `burst ${burstNum}/${rep.totalBursts}`,
         });
-      }
-
-      if (rep.remainingBursts <= 0) {
-        const encoded = encodeLocus(loc);
-        const gains = makeExactEqualGains(rep.totalBursts, 0.85);
-        outCtx.consume(0);
-        outCtx.setOutLocus(encoded);
-        for (const g of gains) {
-          outCtx.addMatch(encoded, g);
-        }
-        outCtx.close();
         session.pushEvent({
           run: runId,
           type: 'fire',
-          detail: `pulse_repeat released ${rep.totalBursts} burst(s) @ ${rep.anchorId}`,
+          detail: `pulse_repeat burst ${burstNum}/${rep.totalBursts} @ ${rep.anchorId}`,
           node: Number(info.channelId),
           actorId: rep.anchorId,
+        });
+      }
+      rep.timer = Math.max(0, rep.elapsed - rep.firedLoci.length * rep.interval);
+
+      if (rep.firedLoci.length >= rep.totalBursts) {
+        const lastLoc = rep.firedLoci[rep.firedLoci.length - 1] ?? loc;
+        outCtx.consume(0);
+        outCtx.setOutLocus(encodeLocus(lastLoc));
+        const gains = makeExactEqualGains(rep.firedLoci.length, 0.85);
+        for (let i = 0; i < rep.firedLoci.length; i++) {
+          outCtx.addMatch(encodeLocus(rep.firedLoci[i]!), gains[i]!);
+        }
+        outCtx.close();
+        session.pushPulse({
+          channelId: Number(info.channelId),
+          runId,
+          kind: 'stream',
+          measure: mName(info.measureId),
+          concept: 'pulse_repeat',
+          amount: info.budget,
         });
       }
     },
@@ -1574,6 +1645,14 @@ function makeSplitEchoHandler(mName: MeasureNameResolver): OutConceptHandler<Occ
     open(session, info, openCtx) {
       const loc = resolveOccultLocus(session.world, info.inLocus);
       openCtx.setOutLocus(encodeLocus(loc));
+      session.pushPulse({
+        channelId: Number(info.channelId),
+        runId: runIdOf(session, info.sourceTag),
+        kind: 'out-open',
+        measure: mName(info.measureId),
+        concept: 'split_echo',
+        amount: 0,
+      });
     },
     pulse(session, info, outCtx) {
       settle(session, info, outCtx, 'pulse');
@@ -1673,7 +1752,9 @@ function makeChannelHandler(
     const loc = resolveOccultLocus(session.world, info.inLocus);
     session.recordConversionTraffic(info.measureId, info.budget, runId);
     const entityIds = resolveScopedTargets(session.world, loc, fixedScope);
-    const res = session.world.channel(entityIds, measureName, info.budget);
+    const res = session.world.channel(entityIds, measureName, info.budget, {
+      ...(loc.fromEntity !== undefined ? { attackerId: loc.fromEntity } : {}),
+    });
     if (res.brokenWards.length > 0) {
       session.pollBrokenWards();
     }
@@ -1731,6 +1812,14 @@ function makeChannelHandler(
         elapsed: 0,
       });
       openCtx.setOutLocus(encodeLocus(loc));
+      session.pushPulse({
+        channelId: Number(info.channelId),
+        runId,
+        kind: 'out-open',
+        measure: measureName,
+        concept: 'channel',
+        amount: 0,
+      });
     },
     pulse(session, info, outCtx) {
       settle(session, info, outCtx, 'pulse');
@@ -1817,6 +1906,14 @@ function makePurgeHandler(
   return {
     open(session, info, openCtx) {
       openCtx.setOutLocus(encodeLocus(resolveOccultLocus(session.world, info.inLocus)));
+      session.pushPulse({
+        channelId: Number(info.channelId),
+        runId: runIdOf(session, info.sourceTag),
+        kind: 'out-open',
+        measure: mName(info.measureId),
+        concept: 'purge',
+        amount: 0,
+      });
     },
     pulse(session, info, outCtx) {
       settle(session, info, outCtx, 'pulse');
@@ -1897,6 +1994,14 @@ function makeMarkTrueNameHandler(
   return {
     open(session, info, openCtx) {
       openCtx.setOutLocus(encodeLocus(resolveOccultLocus(session.world, info.inLocus)));
+      session.pushPulse({
+        channelId: Number(info.channelId),
+        runId: runIdOf(session, info.sourceTag),
+        kind: 'out-open',
+        measure: resolveMeasure(info.measureId),
+        concept: 'mark_true_name',
+        amount: 0,
+      });
     },
     pulse(session, info, outCtx) {
       settle(session, info, outCtx, 'pulse');
@@ -1933,6 +2038,141 @@ function makeTransfuseHandler(
     const loc = resolveOccultLocus(session.world, info.inLocus);
     session.recordConversionTraffic(info.measureId, info.budget, runId);
     const ratio = clamp(paramAt(info.params, 0, 0.5), 0.1, 1.0);
+    const effectiveScope =
+      fixedScope !== undefined && loc.scope === fixedScope ? fixedScope : loc.scope;
+    const groupTargets =
+      effectiveScope === 'entity' || effectiveScope === 'pair'
+        ? []
+        : resolveScopedTargets(session.world, loc, fixedScope);
+
+    if (groupTargets.length >= 2 && isOccultMeasure(measureName)) {
+      // Multi-entity group transfusion: siphon from scoped members into the ritualist/anchor first,
+      // then circulate any remaining budget across non-anchor relics/peers into living recipients.
+      const anchorId =
+        loc.fromEntity && groupTargets.includes(loc.fromEntity)
+          ? loc.fromEntity
+          : loc.entityId;
+      const donors = groupTargets.filter((id) => id !== anchorId);
+      let remaining = info.budget;
+      let totalAbsorbed = 0;
+      let totalTransferred = 0;
+      const recipients = new Set<string>();
+
+      // Phase 1: siphon evenly from all scoped peers into anchorId (ritualist).
+      for (let pass = 0; pass < 4 && remaining > 1e-9; pass++) {
+        const activeDonors = donors.filter((id) => {
+          const e = session.world.entity(id);
+          return e !== undefined && e.stats[measureName] > 1e-9;
+        });
+        if (activeDonors.length === 0) break;
+        const share = remaining / activeDonors.length;
+        let passAbs = 0;
+        for (const srcId of activeDonors) {
+          if (remaining <= 1e-9) break;
+          const draw = Math.min(remaining, share);
+          const r = session.world.transfuse(srcId, anchorId, measureName, draw, ratio);
+          if (r.absorbed > 0) {
+            remaining -= r.absorbed;
+            totalAbsorbed += r.absorbed;
+            totalTransferred += r.transferred;
+            passAbs += r.absorbed;
+            recipients.add(anchorId);
+          }
+        }
+        if (passAbs <= 1e-9) break;
+      }
+
+      // Phase 2: redistribute remaining budget from non-anchor relics/peers across the group
+      // without draining anchorId's freshly gathered essence.
+      if (remaining > 1e-9) {
+        const donorOrder = (id: string): number => {
+          const e = session.world.entity(id);
+          if (!e) return 2;
+          return e.kind === 'person' ? 1 : 0;
+        };
+        for (let iter = 0; iter < donors.length * 4 && remaining > 1e-9; iter++) {
+          const sortedDonors = donors
+            .map((id) => session.world.entity(id))
+            .filter((e): e is NonNullable<typeof e> => e !== undefined && e.stats[measureName] > 1e-9)
+            .sort(
+              (a, b) =>
+                donorOrder(a.id) - donorOrder(b.id) ||
+                b.stats[measureName] - a.stats[measureName],
+            );
+          if (sortedDonors.length === 0) break;
+          let progressed = false;
+          for (const src of sortedDonors) {
+            if (remaining <= 1e-9) break;
+            const dst = donors
+              .map((id) => session.world.entity(id))
+              .filter(
+                (e): e is NonNullable<typeof e> =>
+                  e !== undefined && e.id !== src.id && 100 - e.stats[measureName] > 1e-9,
+              )
+              .sort(
+                (a, b) =>
+                  (b.kind === 'person' ? 1 : 0) - (a.kind === 'person' ? 1 : 0) ||
+                  a.stats[measureName] - b.stats[measureName],
+              )[0];
+            if (!dst) continue;
+            const r = session.world.transfuse(src.id, dst.id, measureName, remaining, ratio);
+            if (r.absorbed > 0) {
+              remaining -= r.absorbed;
+              totalAbsorbed += r.absorbed;
+              totalTransferred += r.transferred;
+              recipients.add(dst.id);
+              progressed = true;
+            }
+          }
+          if (!progressed) break;
+        }
+      }
+
+      const absorbed = clamp(totalAbsorbed, 0, info.budget);
+      outCtx.consume(absorbed);
+      session.recordAbsorbed(measureName, absorbed, runId);
+      if (totalTransferred > 0) {
+        const recList = [...recipients];
+        const gains = makeExactEqualGains(recList.length, 1.0);
+        for (let i = 0; i < recList.length; i++) {
+          const recId = recList[i]!;
+          const targetLoc = makeOccultLocusData(recId, {
+            scope: 'entity',
+            fromEntity: anchorId,
+            targetEntityId: recId,
+            ...(loc.rite !== undefined ? { rite: loc.rite } : {}),
+          });
+          const encoded = encodeLocus(targetLoc);
+          if (i === 0) outCtx.setOutLocus(encoded);
+          outCtx.addMatch(encoded, gains[i]!);
+        }
+        session.emitRipple({
+          ttl: 0.65,
+          actorId: anchorId,
+          radius: 1.15,
+          kind: 'match',
+          concept: 'transfuse',
+          label: `transfuse +${totalTransferred.toFixed(1)}`,
+        });
+        session.pushEvent({
+          run: runId,
+          type: 'transfuse',
+          detail: `transfused ${totalTransferred.toFixed(1)} ${measureName} across ${groupTargets.length} ${effectiveScope} entities -> ${recList.join(', ')}`,
+          node: Number(info.channelId),
+          actorId: anchorId,
+        });
+      }
+      session.pushPulse({
+        channelId: Number(info.channelId),
+        runId,
+        kind: pulseKind,
+        measure: measureName,
+        concept: 'transfuse',
+        amount: absorbed,
+      });
+      return;
+    }
+
     const { fromId, toId } = resolvePairEndpoints(session.world, loc, fixedScope);
     const res = session.world.transfuse(fromId, toId, measureName, info.budget, ratio);
     const absorbed = clamp(res.absorbed, 0, info.budget);
@@ -1977,6 +2217,14 @@ function makeTransfuseHandler(
   return {
     open(session, info, openCtx) {
       openCtx.setOutLocus(encodeLocus(resolveOccultLocus(session.world, info.inLocus)));
+      session.pushPulse({
+        channelId: Number(info.channelId),
+        runId: runIdOf(session, info.sourceTag),
+        kind: 'out-open',
+        measure: mName(info.measureId),
+        concept: 'transfuse',
+        amount: 0,
+      });
     },
     pulse(session, info, outCtx) {
       settle(session, info, outCtx, 'pulse');
@@ -1993,6 +2241,7 @@ function makeTransfuseHandler(
 function makeSeverTieHandler(
   mName: MeasureNameResolver,
   fixedMeasureName?: string,
+  kindFilter?: TieKind,
 ): OutConceptHandler<OccultSession> {
   const resolveMeasure = (id: MeasureId): string => fixedMeasureName ?? mName(id);
   const settle = (
@@ -2020,7 +2269,7 @@ function makeSeverTieHandler(
       measureName,
       info.budget,
       effStrength,
-      undefined,
+      kindFilter,
       loc.targetEntityId,
     );
     const absorbed = clamp(res.absorbed, 0, info.budget);
@@ -2067,6 +2316,14 @@ function makeSeverTieHandler(
   return {
     open(session, info, openCtx) {
       openCtx.setOutLocus(encodeLocus(resolveOccultLocus(session.world, info.inLocus)));
+      session.pushPulse({
+        channelId: Number(info.channelId),
+        runId: runIdOf(session, info.sourceTag),
+        kind: 'out-open',
+        measure: resolveMeasure(info.measureId),
+        concept: 'sever_tie',
+        amount: 0,
+      });
     },
     pulse(session, info, outCtx) {
       settle(session, info, outCtx, 'pulse');
@@ -2102,15 +2359,25 @@ function makeConduitWalkHandler(
       const measureName = resolveMeasure(info.measureId);
       const loc = resolveOccultLocus(session.world, info.inLocus);
       const maxHops = Math.max(1, Math.floor(paramAt(info.params, 0, 4)));
-      const hopDelay = clamp(Math.min(paramAt(info.params, 1, 0.14), 0.14), 0.05, 0.14);
+      const hopDelay = clamp(paramAt(info.params, 1, 0.35), 0.05, 5.0);
       const cfg = session.runConfigs.get(info.sourceTag);
       const carriedEstimate = cfg ? cfg.totalBudget : session.defaultBudget;
       const preferredIds =
         spec.preferRelicScope && loc.scope === 'relic'
           ? new Set(resolveScopedTargets(session.world, loc, 'relic'))
           : undefined;
+      const isWardRetaliation =
+        loc.fromEntity !== undefined &&
+        loc.fromEntity !== loc.entityId &&
+        loc.targetEntityId === loc.entityId;
       const visited = new Set<string>([loc.entityId]);
+      // Exclude the originating ritualist / ward wearer from remote hostile conduit walks
+      // (such as ward-shatter retaliation) so backlash never strikes the ward wearer.
+      if (spec.isHostile && loc.fromEntity && loc.fromEntity !== loc.entityId) {
+        visited.add(loc.fromEntity);
+      }
       const preview = session.world.stepConduit(loc.entityId, tieKind, visited, preferredIds);
+      const originId = isWardRetaliation ? loc.entityId : (loc.fromEntity ?? loc.entityId);
 
       const st: ConduitWalkState = {
         vizId: session.allocVizId(),
@@ -2119,9 +2386,9 @@ function makeConduitWalkHandler(
         conceptName,
         tieKind,
         measureName,
-        originId: loc.fromEntity ?? loc.entityId,
+        originId,
         currentId: loc.entityId,
-        fromId: loc.fromEntity ?? loc.entityId,
+        fromId: originId,
         previewNextId: preview.nextId,
         ...(loc.rite !== undefined ? { rite: loc.rite } : {}),
         maxHops,
@@ -2201,7 +2468,8 @@ function makeConduitWalkHandler(
           if (spec.isHostile && target && session.world.wardOf(target) > 0) {
             const strike =
               info.budget > 0 ? info.budget : clamp(st.carriedEstimate * 0.3, 18, 220);
-            const inter = session.world.interceptWard(arrived, st.measureName, strike);
+            const attackerId = st.originId !== arrived ? st.originId : st.currentId;
+            const inter = session.world.interceptWard(arrived, st.measureName, strike, attackerId);
             if (inter.brokenWards.length > 0) {
               session.pollBrokenWards();
               session.emitRipple({
@@ -2371,6 +2639,7 @@ function registerOpenedBinding(
   outLoc: OccultLocusData,
   openCtx: { setBandwidth(b: number): void; setOutLocus(b: Uint8Array): void },
   summonId?: string,
+  extra?: { originId?: string; rite?: string },
 ): void {
   const primaryHandle = handles[0] ?? session.allocHandle();
   session.bindings.set(key, {
@@ -2384,6 +2653,9 @@ function registerOpenedBinding(
     measureName,
     strength,
     anchorId,
+    locus: outLoc,
+    ...(extra?.originId !== undefined ? { originId: extra.originId } : {}),
+    ...(extra?.rite !== undefined ? { rite: extra.rite } : {}),
     ...(summonId !== undefined ? { summonId } : {}),
   });
   openCtx.setBandwidth(upkeep);
@@ -2462,6 +2734,25 @@ function recordBindingCloseEvent(
   });
 }
 
+function pickWardRetaliationTarget(world: OccultWorld, wearerId: string): string {
+  const curseLinks = world
+    .linksOf(wearerId, ['curse'])
+    .filter((l) => l.entity.id !== wearerId)
+    .sort((a, b) => b.weight - a.weight);
+  if (curseLinks.length > 0) return curseLinks[0]!.entity.id;
+  let worstId: string | null = null;
+  let worstScore = -1;
+  for (const e of world.entityList()) {
+    if (e.id === wearerId) continue;
+    const score = e.stats.hex + e.stats.corruption + e.stats.dread;
+    if (score > worstScore) {
+      worstScore = score;
+      worstId = e.id;
+    }
+  }
+  return worstId ?? wearerId;
+}
+
 function makeWardHandler(
   mName: MeasureNameResolver,
   fixedScope?: OccultScope,
@@ -2495,6 +2786,11 @@ function makeWardHandler(
         loc.entityId,
         loc,
         openCtx,
+        undefined,
+        {
+          originId: loc.fromEntity ?? loc.entityId,
+          ...(loc.rite !== undefined ? { rite: loc.rite } : {}),
+        },
       );
     },
     pulse(_session, _info, outCtx) {
@@ -2511,32 +2807,113 @@ function makeWardHandler(
         return;
       }
       session.pollBrokenWards();
-      let anyBroken = false;
-      for (const h of b.handles) {
-        if (session.pendingBrokenWardChannels.delete(h)) {
-          anyBroken = true;
+      const aliveHandles: number[] = [];
+      const aliveEntityIds: string[] = [];
+      const brokenHandles: number[] = [];
+      const brokenEntityIds: string[] = [];
+      let recordedAttacker: string | undefined;
+
+      for (let i = 0; i < b.handles.length; i++) {
+        const h = b.handles[i]!;
+        const eid = b.entityIds[i] ?? b.anchorId;
+        const wasBroken = session.pendingBrokenWardChannels.delete(h);
+        const att = session.pendingBrokenWardAttackers.get(h);
+        if (att !== undefined) {
+          session.pendingBrokenWardAttackers.delete(h);
+          if (!recordedAttacker && att !== eid && att !== b.anchorId && session.world.entity(att)) {
+            recordedAttacker = att;
+          }
         }
+        if (wasBroken) {
+          brokenHandles.push(h);
+          brokenEntityIds.push(eid);
+          continue;
+        }
+        if (!session.world.wards.has(h) || !session.world.entity(eid)) {
+          // Handle was externally cleared or its target entity (e.g. a summon) was banished.
+          session.world.removeWard(h);
+          continue;
+        }
+        aliveHandles.push(h);
+        aliveEntityIds.push(eid);
       }
-      if (anyBroken) {
+
+      b.handles = aliveHandles;
+      b.entityIds = aliveEntityIds;
+
+      if (brokenHandles.length > 0) {
+        const brokenWearerId = brokenEntityIds[0] ?? b.anchorId;
+        const safeAnchorId = session.world.entity(b.anchorId)
+          ? b.anchorId
+          : (b.originId && session.world.entity(b.originId)
+              ? b.originId
+              : (session.world.entityList()[0]?.id ?? b.anchorId));
+        const retaliateId =
+          recordedAttacker ?? pickWardRetaliationTarget(session.world, brokenWearerId);
+        const retaliateLoc = makeOccultLocusData(retaliateId, {
+          scope: 'entity',
+          fromEntity: safeAnchorId,
+          targetEntityId: retaliateId,
+          ...(b.rite !== undefined ? { rite: b.rite } : {}),
+        });
+        outCtx.setOutLocus(encodeLocus(retaliateLoc));
         outCtx.consume(0);
-        outCtx.close();
-        session.emitRipple({
-          ttl: 0.8,
-          actorId: b.anchorId,
-          radius: 1.25,
-          kind: 'rest',
-          concept: 'ward',
-          label: 'ward-broken -> REST',
-        });
-        session.pushEvent({
-          run: runId,
-          type: 'ward-break',
-          detail: `ward on ${b.anchorId} shattered; unsealing remaining essence to REST`,
-          node: Number(info.channelId),
-          actorId: b.anchorId,
-        });
+        if (aliveHandles.length === 0) {
+          outCtx.close();
+          session.emitRipple({
+            ttl: 0.8,
+            actorId: retaliateId,
+            radius: 1.25,
+            kind: 'rest',
+            concept: 'ward',
+            label: `ward-broken -> ${retaliateId}`,
+          });
+          session.pushEvent({
+            run: runId,
+            type: 'ward-break',
+            detail: `ward on ${brokenWearerId} shattered; unsealing remaining essence to REST -> ${retaliateId}`,
+            node: Number(info.channelId),
+            actorId: retaliateId,
+          });
+        } else {
+          // Keep intact sibling sanctum/bloodline wards alive while venting this tick's shatter echo.
+          session.emitRipple({
+            ttl: 0.75,
+            actorId: brokenWearerId,
+            radius: 1.15,
+            kind: 'rest',
+            concept: 'ward',
+            label: `ward-shatter (${aliveHandles.length} hold)`,
+          });
+          session.pushEvent({
+            run: runId,
+            type: 'ward-break',
+            detail: `ward on ${brokenWearerId} shattered (${aliveHandles.length} sibling ward(s) hold); venting shatter echo -> ${retaliateId}`,
+            node: Number(info.channelId),
+            actorId: brokenWearerId,
+          });
+        }
         return;
       }
+
+      if (aliveHandles.length === 0) {
+        const fallbackId = session.world.entity(b.anchorId)
+          ? b.anchorId
+          : (b.originId && session.world.entity(b.originId)
+              ? b.originId
+              : (session.world.entityList()[0]?.id ?? 'altar'));
+        const closeLoc = makeOccultLocusData(fallbackId, {
+          scope: 'entity',
+          fromEntity: fallbackId,
+          ...(b.rite !== undefined ? { rite: b.rite } : {}),
+        });
+        outCtx.setOutLocus(encodeLocus(closeLoc));
+        outCtx.consume(0);
+        outCtx.close();
+        return;
+      }
+
+      outCtx.setOutLocus(encodeLocus(b.locus));
       streamBindingUpkeep(
         session,
         runId,
@@ -2555,6 +2932,7 @@ function makeWardHandler(
         for (const h of b.handles) {
           session.world.removeWard(h);
           session.pendingBrokenWardChannels.delete(h);
+          session.pendingBrokenWardAttackers.delete(h);
         }
         session.bindings.delete(key);
         recordBindingCloseEvent(session, info, b);
@@ -2597,6 +2975,11 @@ function makeVeilHandler(
         loc.entityId,
         loc,
         openCtx,
+        undefined,
+        {
+          originId: loc.fromEntity ?? loc.entityId,
+          ...(loc.rite !== undefined ? { rite: loc.rite } : {}),
+        },
       );
     },
     pulse(_session, _info, outCtx) {
@@ -2607,6 +2990,36 @@ function makeVeilHandler(
       const runId = runIdOf(session, info.sourceTag);
       const b = session.bindings.get(chKey(info.sourceTag, info.channelId));
       if (!b) {
+        outCtx.consume(0);
+        outCtx.close();
+        return;
+      }
+      const aliveHandles: number[] = [];
+      const aliveEntityIds: string[] = [];
+      for (let i = 0; i < b.handles.length; i++) {
+        const h = b.handles[i]!;
+        const eid = b.entityIds[i] ?? b.anchorId;
+        if (!session.world.veils.has(h) || !session.world.entity(eid)) {
+          session.world.removeVeil(h);
+          continue;
+        }
+        aliveHandles.push(h);
+        aliveEntityIds.push(eid);
+      }
+      b.handles = aliveHandles;
+      b.entityIds = aliveEntityIds;
+      if (aliveHandles.length === 0) {
+        const fallbackId = session.world.entity(b.anchorId)
+          ? b.anchorId
+          : (b.originId && session.world.entity(b.originId)
+              ? b.originId
+              : (session.world.entityList()[0]?.id ?? 'altar'));
+        const closeLoc = makeOccultLocusData(fallbackId, {
+          scope: 'entity',
+          fromEntity: fallbackId,
+          ...(b.rite !== undefined ? { rite: b.rite } : {}),
+        });
+        outCtx.setOutLocus(encodeLocus(closeLoc));
         outCtx.consume(0);
         outCtx.close();
         return;
@@ -2677,6 +3090,10 @@ function makeSummonHandler(
         outLoc,
         openCtx,
         summonId,
+        {
+          originId: loc.fromEntity ?? loc.entityId,
+          ...(loc.rite !== undefined ? { rite: loc.rite } : {}),
+        },
       );
     },
     pulse(_session, _info, outCtx) {
@@ -2689,6 +3106,39 @@ function makeSummonHandler(
       if (!b) {
         outCtx.consume(0);
         outCtx.close();
+        return;
+      }
+      if (info.dTau > 0) {
+        b.elapsed = (b.elapsed ?? 0) + info.dTau;
+      }
+      const summonEnt = b.summonId ? session.world.entity(b.summonId) : undefined;
+      const expired = !summonEnt || summonEnt.stats.vitality <= 1;
+      if (expired) {
+        const anchor = session.world.entity(b.anchorId);
+        const banishLoc = makeOccultLocusData(b.anchorId, {
+          scope: 'sanctum',
+          ...(anchor?.sanctumId !== undefined ? { groupId: anchor.sanctumId } : {}),
+          fromEntity: b.originId ?? b.anchorId,
+          ...(b.rite !== undefined ? { rite: b.rite } : {}),
+        });
+        outCtx.setOutLocus(encodeLocus(banishLoc));
+        outCtx.consume(0);
+        outCtx.close();
+        session.emitRipple({
+          ttl: 0.75,
+          actorId: b.anchorId,
+          radius: 1.2,
+          kind: 'rest',
+          concept: 'summon',
+          label: 'banished -> REST',
+        });
+        session.pushEvent({
+          run: runId,
+          type: 'summon-banish',
+          detail: `summon ${b.summonId ?? b.anchorId} binding expired (${(b.elapsed ?? 0).toFixed(2)}s); unsealing residual to REST`,
+          node: Number(info.channelId),
+          actorId: b.anchorId,
+        });
         return;
       }
       streamBindingUpkeep(
@@ -3069,7 +3519,7 @@ function makeDivineTieHandler(mName: MeasureNameResolver): OutConceptHandler<Occ
     'divine_tie',
     0,
     true,
-    (world, _measureName, _params, loc) => evaluateDivineTie(world, loc),
+    (world, measureName, _params, loc) => evaluateDivineTie(world, loc, measureName),
     mName,
   );
 }
@@ -3288,12 +3738,12 @@ const MARK_TRUE_NAME_MEASURES: readonly OccultMeasureName[] = [
   'aether',
 ];
 
-const SEVER_TIE_MEASURES: readonly OccultMeasureName[] = [
-  'faith',
-  'spirit',
-  'aether',
-  'hex',
-  'blood',
+const SEVER_TIE_MEASURE_KINDS: readonly (readonly [OccultMeasureName, TieKind])[] = [
+  ['faith', 'curse'],
+  ['spirit', 'curse'],
+  ['hex', 'curse'],
+  ['aether', 'resonance'],
+  ['blood', 'bloodline'],
 ];
 
 const SUMMON_MEASURES: readonly OccultMeasureName[] = [
@@ -3533,16 +3983,27 @@ export function createOccultAdapter(
           conceptId,
           makeTransfuseHandler(mName, 'bloodline'),
         );
+        ab.setOutHandler(
+          OCCULT_LOCUS_TAG.COVENANT,
+          MEASURE_ID_NONE,
+          conceptId,
+          makeTransfuseHandler(mName, 'covenant'),
+        );
       },
     ],
     [
       'sever_tie',
       (conceptId) => {
         ab.setOutHandler(LOCUS_TAG_ANY, MEASURE_ID_NONE, conceptId, makeSeverTieHandler(mName));
-        for (const measureName of SEVER_TIE_MEASURES) {
+        for (const [measureName, tieKind] of SEVER_TIE_MEASURE_KINDS) {
           const mId = measureIdByName.get(measureName);
           if (mId === undefined) continue;
-          ab.setOutHandler(LOCUS_TAG_ANY, mId, conceptId, makeSeverTieHandler(mName, measureName));
+          ab.setOutHandler(
+            LOCUS_TAG_ANY,
+            mId,
+            conceptId,
+            makeSeverTieHandler(mName, measureName, tieKind),
+          );
         }
       },
     ],

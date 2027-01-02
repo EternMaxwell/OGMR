@@ -28,6 +28,7 @@ import {
   makeLifNode,
   makeSubgraph,
   type AreaShaperConcept,
+  type BoltGraphOptions,
   type EffectSpec,
 } from "./builders.ts";
 import { ALCHEMY_LEXICON_ID, PHYSICAL_LEXICON_ID } from "./lexicon.ts";
@@ -48,6 +49,60 @@ export type { NoitaGroup, NoitaType };
 /* ========================================================================= */
 /* Local Compositional Helpers                                               */
 /* ========================================================================= */
+
+/** Single-shot ballistic bolt gated by hold(0.02s) so one cast emits one crisp volley at any budget. */
+function makeSingleShotBoltGraph(opts: BoltGraphOptions): V1GraphDoc {
+  const entryMeasure = opts.entryMeasure ?? "mana";
+  const carrierMeasure = opts.carrierMeasure ?? entryMeasure;
+  const nodes: V1NodeDoc[] = [
+    makeEntryNode("in", entryMeasure),
+    makeConceptNode("gate", "hold", { duration: 0.02 }, entryMeasure),
+  ];
+  const channels: V1ChannelDoc[] = [makeChannel("in", "gate", { weight: 1 })];
+  let cursor = "gate";
+  let cursorExit: "rest" | "match" = "rest";
+
+  if (opts.scatter) {
+    nodes.push(makeConceptNode("scatter", "scatter", opts.scatter as Record<string, number>, carrierMeasure));
+    channels.push(makeChannel(cursor, "scatter", { exit: cursorExit, weight: 1 }));
+    cursor = "scatter";
+    cursorExit = "match";
+  }
+
+  nodes.push(
+    makeConceptNode("proj", "projectile", opts.projectile as Record<string, number> | undefined, carrierMeasure),
+  );
+  channels.push(makeChannel(cursor, "proj", { exit: cursorExit, weight: 1 }));
+
+  if (opts.trail) {
+    const trailW = dyadicShare(Math.min(0.25, opts.trail.weight ?? 0.2), 1);
+    nodes.push(makeConceptNode("trail", opts.trail.concept ?? "manifest", opts.trail.params, opts.trail.measure));
+    channels.push(makeChannel("proj", "trail", { exit: "flow", weight: trailW }));
+  }
+
+  const payloads: readonly EffectSpec[] =
+    opts.payloads && opts.payloads.length > 0
+      ? opts.payloads
+      : [{ concept: opts.payloadConcept ?? "manifest", measure: opts.payloadMeasure ?? "damage", params: opts.payloadParams, weight: 1 }];
+
+  if (opts.impactArea) {
+    nodes.push(
+      makeConceptNode("area", opts.impactArea.concept, opts.impactArea.params, opts.impactArea.measure ?? carrierMeasure),
+    );
+    channels.push(makeChannel("proj", "area", { exit: "match", weight: 1 }));
+    wireEffects(nodes, channels, "area", "flow", payloads, "hit", 1);
+  } else {
+    wireEffects(nodes, channels, "proj", "match", payloads, "hit", 1);
+  }
+
+  if (opts.onExpire) {
+    const expW = dyadicShare(opts.onExpire.weight ?? 1, 1);
+    nodes.push(makeConceptNode("expire", opts.onExpire.concept ?? "manifest", opts.onExpire.params, opts.onExpire.measure));
+    channels.push(makeChannel("proj", "expire", { exit: "rest", weight: expW }));
+  }
+
+  return directGraph(opts.lexicon ?? PHYSICAL_LEXICON_ID, nodes, channels, opts.id, opts.doc);
+}
 
 function wireEffects(
   nodes: V1NodeDoc[],
@@ -203,14 +258,13 @@ export const FLAGSHIP_NOITA_PRESETS: readonly PresetEntry[] = [
     noitaType: "Projectile",
     featured: true,
     noita: ["Spark Bolt"],
-    technique: "LIF pulse -> fast ballistic projectile -> MATCH damage + kinetic",
-    what: "Noita's signature starter bolt: crisp LIF-shaped ballistic spark with kinetic knockback.",
+    technique: "hold(0.02s) single pulse -> fast ballistic projectile -> MATCH damage + kinetic",
+    what: "Noita's signature starter bolt: crisp single-shot ballistic spark with kinetic knockback.",
     graph: () =>
-      makeBoltGraph({
+      makeSingleShotBoltGraph({
         id: "noita:spark-bolt",
         lexicon: PHYSICAL_LEXICON_ID,
-        doc: "Starter Spark Bolt with crisp LIF pulse trigger and kinetic/damage strike.",
-        lif: { threshold: 75, leak: 6.0 },
+        doc: "Starter Spark Bolt with crisp single-shot pulse trigger and kinetic/damage strike.",
         projectile: { speed: 44, gravity: 1.5, radius: 0.12 },
         payloads: [
           { concept: "manifest", measure: "damage", weight: 0.65 },
@@ -228,16 +282,15 @@ export const FLAGSHIP_NOITA_PRESETS: readonly PresetEntry[] = [
     noitaType: "Projectile",
     featured: true,
     noita: ["Triplicate Bolt"],
-    technique: "LIF pulse -> scatter(3, 0.24 rad) -> fast ricochet pellets -> damage + launch(kinetic)",
-    what: "Fires three tight, high-velocity ricocheting pellets packing crisp kinetic knockback.",
+    technique: "hold(0.02s) single pulse -> scatter(3, 0.24 rad) -> short-range ricochet pellets(lifetime=0.48s) -> damage + launch(kinetic)",
+    what: "Fires three tight, short-range ricocheting pellets packing crisp kinetic knockback.",
     graph: () =>
-      makeBoltGraph({
+      makeSingleShotBoltGraph({
         id: "noita:triplicate-bolt",
         lexicon: PHYSICAL_LEXICON_ID,
-        doc: "Three-pellet high-velocity ricochet scatter volley with kinetic launch.",
-        lif: { threshold: 65, leak: 6.0 },
+        doc: "Three-pellet short-range ricochet scatter volley (lifetime=0.48s) with kinetic launch.",
         scatter: { count: 3, spreadAngle: 0.24, forwardDist: 0.15 },
-        projectile: { speed: 52, gravity: 1.2, bounce: 1, radius: 0.1 },
+        projectile: { speed: 38, gravity: 1.2, bounce: 1, radius: 0.1, lifetime: 0.48 },
         payloads: [
           { concept: "manifest", measure: "damage", weight: 0.55 },
           { concept: "launch", measure: "kinetic", params: { impulseScale: 12 }, weight: 0.45 },
@@ -254,14 +307,13 @@ export const FLAGSHIP_NOITA_PRESETS: readonly PresetEntry[] = [
     noitaType: "Projectile",
     featured: true,
     noita: ["Bouncing Burst"],
-    technique: "LIF pulse -> projectile(bounce=8, gravity=6) -> MATCH ricochet + REST expiry pop",
+    technique: "hold(0.02s) single pulse -> projectile(bounce=8, gravity=6) -> MATCH ricochet + REST expiry pop",
     what: "High-elasticity energy bead ricocheting up to 8 times off walls and floors.",
     graph: () =>
-      makeBoltGraph({
+      makeSingleShotBoltGraph({
         id: "noita:bouncing-burst",
         lexicon: PHYSICAL_LEXICON_ID,
         doc: "Multi-bounce ballistic bolt discharging on contacts and final expiry.",
-        lif: { threshold: 65, leak: 6.0 },
         projectile: { speed: 34, gravity: 6, bounce: 8, radius: 0.14 },
         payloads: [
           { concept: "manifest", measure: "kinetic", weight: 0.55 },
@@ -280,15 +332,15 @@ export const FLAGSHIP_NOITA_PRESETS: readonly PresetEntry[] = [
     noitaType: "Projectile",
     featured: true,
     noita: ["Luminous Drill"],
-    technique: "FlowKind.CONTINUOUS raycast(11.5m) -> excavate(hardness=18) + radiance + damage",
-    what: "Zero-LIF continuous pinpoint laser beam slicing straight through targets and hard terrain.",
+    technique: "FlowKind.CONTINUOUS raycast(5.0m) -> excavate(hardness=18) + radiance + damage",
+    what: "Zero-LIF short-range continuous pinpoint laser beam slicing straight through targets and hard terrain.",
     graph: () =>
       makeBeamGraph({
         id: "noita:luminous-drill",
         lexicon: PHYSICAL_LEXICON_ID,
-        doc: "Continuous high-hardness excavating laser beam reaching targets and masonry.",
+        doc: "Short-range continuous high-hardness excavating laser beam (5.0m).",
         mode: "raycast",
-        maxRange: 11.5,
+        maxRange: 5.0,
         payloads: [
           { concept: "excavate", measure: "mana", params: { hardness: 18 }, weight: 0.55 },
           { concept: "manifest", measure: "radiance", weight: 0.25 },
@@ -306,15 +358,15 @@ export const FLAGSHIP_NOITA_PRESETS: readonly PresetEntry[] = [
     noitaType: "Projectile",
     featured: true,
     noita: ["Plasma Cutter"],
-    technique: "FlowKind.CONTINUOUS raycast(8.5m) -> FLOW radiance trail(0.20) + MATCH excavate + heat",
-    what: "Sustained superheated plasma torch carving dense stone and searing everything in its path.",
+    technique: "FlowKind.CONTINUOUS raycast(6.0m) -> FLOW radiance trail(0.20) + MATCH excavate + heat",
+    what: "Short-range sustained superheated plasma torch carving dense stone and searing everything in its path.",
     graph: () =>
       makeBeamGraph({
         id: "noita:plasma-cutter",
         lexicon: PHYSICAL_LEXICON_ID,
-        doc: "Continuous plasma cutting ray with glowing trail and thermal excavation.",
+        doc: "Short-range continuous plasma cutting ray (6.0m) with glowing trail and thermal excavation.",
         mode: "raycast",
-        maxRange: 8.5,
+        maxRange: 6.0,
         trail: { concept: "manifest", measure: "radiance", weight: 0.2 },
         payloads: [
           { concept: "excavate", measure: "heat", params: { hardness: 16 }, weight: 0.45 },
@@ -333,14 +385,14 @@ export const FLAGSHIP_NOITA_PRESETS: readonly PresetEntry[] = [
     noitaType: "Projectile",
     featured: true,
     noita: ["Chainsaw"],
-    technique: "raycast(6.5m) -> area_cone(2.5m) -> pulse_repeat(4x0.05s) -> excavate + damage + kinetic",
-    what: "Rapid-cycle close-quarters shredding arc carving soft stone and chewing through foes.",
+    technique: "raycast(2.5m) -> area_cone(2.8m) -> pulse_repeat(8x0.10s) -> excavate + damage + kinetic",
+    what: "Rapid-cycle close-quarters shredding arc carving soft stone and chewing through nearby foes.",
     graph: () => {
       const nodes: V1NodeDoc[] = [
         makeEntryNode("in", "mana"),
-        makeConceptNode("aim", "raycast", { maxRange: 6.5 }, "mana"),
-        makeConceptNode("arc", "area_cone", { angle: 1.15, range: 2.5 }, "mana"),
-        makeConceptNode("teeth", "pulse_repeat", { count: 4, interval: 0.05 }, "mana"),
+        makeConceptNode("aim", "raycast", { maxRange: 2.5 }, "mana"),
+        makeConceptNode("arc", "area_cone", { angle: 1.15, range: 2.8 }, "mana"),
+        makeConceptNode("teeth", "pulse_repeat", { count: 8, interval: 0.1 }, "mana"),
       ];
       const channels: V1ChannelDoc[] = [
         makeChannel("in", "aim", { weight: 1 }),
@@ -365,7 +417,7 @@ export const FLAGSHIP_NOITA_PRESETS: readonly PresetEntry[] = [
         nodes,
         channels,
         "noita:chainsaw",
-        "Short-range rapid-pulsing shredding cone.",
+        "Close-quarters rapid-pulsing shredding cone (raycast 2.5m + cone 2.8m).",
       );
     },
   },
@@ -379,14 +431,13 @@ export const FLAGSHIP_NOITA_PRESETS: readonly PresetEntry[] = [
     noitaType: "Projectile",
     featured: true,
     noita: ["Lightning Bolt"],
-    technique: "LIF pulse -> high-speed electric projectile -> MATCH area_polygon -> electric + launch + heat",
+    technique: "hold(0.02s) single pulse -> high-speed electric projectile -> MATCH area_polygon -> electric + launch + heat",
     what: "Blistering high-voltage thunderbolt detonating in a concussive electrical shockwave.",
     graph: () =>
-      makeBoltGraph({
+      makeSingleShotBoltGraph({
         id: "noita:lightning-bolt",
         lexicon: PHYSICAL_LEXICON_ID,
-        doc: "High-velocity lightning bolt triggering a radial electric concussive blast.",
-        lif: { threshold: 75, leak: 6.0 },
+        doc: "Single-shot high-velocity lightning bolt triggering a radial electric concussive blast.",
         carrierMeasure: "electric",
         projectile: { speed: 72, gravity: 0, radius: 0.18 },
         trail: { concept: "manifest", measure: "radiance", weight: 0.15 },
@@ -448,13 +499,13 @@ export const FLAGSHIP_NOITA_PRESETS: readonly PresetEntry[] = [
     noitaType: "Projectile",
     featured: true,
     noita: ["Black Hole"],
-    technique: "LIF pulse -> slow piercing orb -> MATCH/FLOW(0.25) attract+excavate + REST collapse wave",
+    technique: "hold(0.02s) single pulse -> slow piercing orb -> MATCH/FLOW(0.25) attract+excavate + REST collapse wave",
     what: "Slow drifting gravitational void pulling debris inward and boring cleanly through all terrain.",
     graph: () => {
       const [wPull, wDig] = dyadicBudgetPair(0.45, 1);
       const nodes: V1NodeDoc[] = [
         makeEntryNode("in", "mana"),
-        makeLifNode("lif", "mana", 75, 6.0),
+        makeConceptNode("gate", "hold", { duration: 0.02 }, "mana"),
         makeConceptNode(
           "void_orb",
           "projectile",
@@ -468,8 +519,8 @@ export const FLAGSHIP_NOITA_PRESETS: readonly PresetEntry[] = [
         makeConceptNode("collapse_hit", "manifest", { rate: 0 }, "damage"),
       ];
       const channels: V1ChannelDoc[] = [
-        makeChannel("in", "lif", { weight: 1 }),
-        makeChannel("lif", "void_orb", { weight: 1 }),
+        makeChannel("in", "gate", { weight: 1 }),
+        makeChannel("gate", "void_orb", { exit: "rest", weight: 1 }),
         makeChannel("void_orb", "well_zone", { exit: "flow", weight: 0.25 }),
         makeChannel("void_orb", "well_zone", { exit: "match", weight: 1 }),
         makeChannel("well_zone", "pull", { exit: "flow", weight: wPull }),
@@ -482,7 +533,7 @@ export const FLAGSHIP_NOITA_PRESETS: readonly PresetEntry[] = [
         nodes,
         channels,
         "noita:black-hole",
-        "Genuine gravitational Black Hole combining continuous attract pull and hardness-20 excavation.",
+        "Single-shot gravitational Black Hole combining continuous attract pull and hardness-20 excavation.",
       );
     },
   },
@@ -496,18 +547,18 @@ export const FLAGSHIP_NOITA_PRESETS: readonly PresetEntry[] = [
     noitaType: "Projectile",
     featured: true,
     noita: ["Giga Disc Projectile"],
-    technique: "LIF pulse -> boomerang(returnDist=11) -> FLOW(0.25) excavate + MATCH damage + imbue(blood)",
+    technique: "hold(0.02s) single pulse -> boomerang(returnDist=11) -> FLOW(0.25) excavate + MATCH damage + imbue(blood)",
     what: "Razor-edged giant sawblade curving back toward the caster and chewing through terrain and flesh.",
     graph: () => {
       const nodes: V1NodeDoc[] = [
         makeEntryNode("in", "mana"),
-        makeLifNode("lif", "mana", 70, 6.0),
+        makeConceptNode("gate", "hold", { duration: 0.02 }, "mana"),
         makeConceptNode("saw", "boomerang", { speed: 26, returnDist: 11, radius: 0.45 }, "mana"),
         makeConceptNode("spin_cut", "excavate", { hardness: 7 }, "kinetic"),
       ];
       const channels: V1ChannelDoc[] = [
-        makeChannel("in", "lif", { weight: 1 }),
-        makeChannel("lif", "saw", { weight: 1 }),
+        makeChannel("in", "gate", { weight: 1 }),
+        makeChannel("gate", "saw", { exit: "rest", weight: 1 }),
         makeChannel("saw", "spin_cut", { exit: "flow", weight: 0.25 }),
       ];
       wireEffects(
@@ -527,7 +578,7 @@ export const FLAGSHIP_NOITA_PRESETS: readonly PresetEntry[] = [
         nodes,
         channels,
         "noita:giga-disc-projectile",
-        "Returning giant sawblade on a real boomerang trajectory.",
+        "Single-shot returning giant sawblade on a real boomerang trajectory.",
       );
     },
   },
@@ -541,22 +592,22 @@ export const FLAGSHIP_NOITA_PRESETS: readonly PresetEntry[] = [
     noitaType: "Projectile",
     featured: true,
     noita: ["Teleport Bolt"],
-    technique: "LIF pulse -> long-range projectile(mana) --MATCH/REST--> teleport(18m) + landing radiance flash",
-    what: "Fires a long-range spatial warp bolt relocating the caster up to 18m with a landing radiance flash.",
+    technique: "hold(0.02s) single pulse -> projectile(mana, lifetime=0.55) --MATCH/REST--> teleport(36m) + landing radiance flash",
+    what: "Fires a clean single-shot spatial warp bolt relocating the caster to the bolt's exact landing or expiry point with a landing radiance flash.",
     graph: () => {
       const [wWarp, wFlash] = dyadicBudgetPair(0.75, 1);
       const nodes: V1NodeDoc[] = [
         makeEntryNode("in", "mana"),
-        makeLifNode("lif", "mana", 70, 6.0),
-        makeConceptNode("bolt", "projectile", { speed: 40, gravity: 0, radius: 0.16 }, "mana"),
-        makeConceptNode("warp_hit", "teleport", { maxRange: 18 }, "mana"),
+        makeConceptNode("gate", "hold", { duration: 0.02 }, "mana"),
+        makeConceptNode("bolt", "projectile", { speed: 40, gravity: 0, radius: 0.16, lifetime: 0.55 }, "mana"),
+        makeConceptNode("warp_hit", "teleport", { maxRange: 36 }, "mana"),
         makeConceptNode("flash_hit", "manifest", { rate: 0 }, "radiance"),
-        makeConceptNode("warp_end", "teleport", { maxRange: 18 }, "mana"),
+        makeConceptNode("warp_end", "teleport", { maxRange: 36 }, "mana"),
         makeConceptNode("flash_end", "manifest", { rate: 0 }, "radiance"),
       ];
       const channels: V1ChannelDoc[] = [
-        makeChannel("in", "lif", { weight: 1 }),
-        makeChannel("lif", "bolt", { weight: 1 }),
+        makeChannel("in", "gate", { weight: 1 }),
+        makeChannel("gate", "bolt", { exit: "rest", weight: 1 }),
         makeChannel("bolt", "warp_hit", { exit: "match", weight: wWarp }),
         makeChannel("bolt", "flash_hit", { exit: "match", weight: wFlash }),
         makeChannel("bolt", "warp_end", { exit: "rest", weight: wWarp }),
@@ -567,7 +618,7 @@ export const FLAGSHIP_NOITA_PRESETS: readonly PresetEntry[] = [
         nodes,
         channels,
         "noita:teleport-bolt",
-        "Long-range ballistic Teleport Bolt relocating the caster up to 18m with a landing radiance flash.",
+        "Single-shot ballistic Teleport Bolt relocating the caster to the bolt's exact impact or mid-air expiry point with a landing radiance flash.",
       );
     },
   },
@@ -581,19 +632,19 @@ export const FLAGSHIP_NOITA_PRESETS: readonly PresetEntry[] = [
     noitaType: "Projectile",
     featured: true,
     noita: ["Swapper"],
-    technique: "LIF pulse -> projectile(electric) --MATCH--> swap(maxRange=32)",
+    technique: "hold(0.02s) single pulse -> projectile(electric) --MATCH--> swap(maxRange=32) / REST radiance",
     what: "Fires a resonant bolt that instantaneously exchanges positions between caster and hit target.",
     graph: () => {
       const nodes: V1NodeDoc[] = [
         makeEntryNode("in", "mana"),
-        makeLifNode("lif", "mana", 70, 6.0),
+        makeConceptNode("gate", "hold", { duration: 0.02 }, "mana"),
         makeConceptNode("dart", "projectile", { speed: 44, gravity: 0, radius: 0.16 }, "electric"),
         makeConceptNode("exchange", "swap", { maxRange: 32 }, "electric"),
         makeConceptNode("miss_flash", "manifest", { rate: 0 }, "radiance"),
       ];
       const channels: V1ChannelDoc[] = [
-        makeChannel("in", "lif", { weight: 1 }),
-        makeChannel("lif", "dart", { weight: 1 }),
+        makeChannel("in", "gate", { weight: 1 }),
+        makeChannel("gate", "dart", { exit: "rest", weight: 1 }),
         makeChannel("dart", "exchange", { exit: "match", weight: 1 }),
         makeChannel("dart", "miss_flash", { exit: "rest", weight: 1 }),
       ];
@@ -616,14 +667,13 @@ export const FLAGSHIP_NOITA_PRESETS: readonly PresetEntry[] = [
     noitaType: "Projectile",
     featured: true,
     noita: ["Pollen"],
-    technique: "LIF pulse -> scatter(4) -> homing spores -> FLOW(0.20) micro-barrier + MATCH damage + poison",
+    technique: "hold(0.02s) single pulse -> scatter(4) -> homing spores -> FLOW(0.20) micro-barrier + MATCH damage + poison",
     what: "Drifting cloud of homing pollen spores that intercept hostile shots and sting nearby foes.",
     graph: () =>
-      makeBoltGraph({
+      makeSingleShotBoltGraph({
         id: "noita:pollen",
         lexicon: ALCHEMY_LEXICON_ID,
-        doc: "Homing pollen cluster with projectile-intercepting barrier spores.",
-        lif: { threshold: 65, leak: 6.0 },
+        doc: "Single-shot homing pollen cluster with projectile-intercepting barrier spores.",
         scatter: { count: 4, spreadAngle: 0.75, forwardDist: 0.15 },
         projectile: { speed: 11, gravity: -0.5, homing: 12, radius: 0.2 },
         trail: {
@@ -648,13 +698,13 @@ export const FLAGSHIP_NOITA_PRESETS: readonly PresetEntry[] = [
     noitaType: "Projectile",
     featured: true,
     noita: ["Nuke"],
-    technique: "LIF pulse -> heavy warhead -> MATCH/REST area_polygon(9.5m) -> excavate + gunpowder + catalyze + wave",
+    technique: "hold(0.02s) single pulse -> heavy warhead -> MATCH/REST area_polygon(5.5m) -> excavate + gunpowder + catalyze + wave(6.0m)",
     what: "Cataclysmic thermobaric warhead vaporizing terrain and unleashing a massive shockfront.",
     graph: () => {
       const [wExc, wGun, wCat, wHeat, wWave] = dyadicWeights([0.25, 0.2, 0.2, 0.2, 0.15], 1);
       const nodes: V1NodeDoc[] = [
         makeEntryNode("in", "mana"),
-        makeLifNode("lif", "mana", 78, 6.0),
+        makeConceptNode("gate", "hold", { duration: 0.02 }, "mana"),
         makeConceptNode("warhead", "projectile", { speed: 18, gravity: 12, radius: 0.35 }, "mana"),
         makeConceptNode("crater", "area_polygon", { sides: 0, radius: 5.5 }, "mana"),
         makeConceptNode("dig", "excavate", { hardness: 18 }, "mana"),
@@ -665,8 +715,8 @@ export const FLAGSHIP_NOITA_PRESETS: readonly PresetEntry[] = [
         makeConceptNode("blast_push", "launch", { impulseScale: 36 }, "kinetic"),
       ];
       const channels: V1ChannelDoc[] = [
-        makeChannel("in", "lif", { weight: 1 }),
-        makeChannel("lif", "warhead", { weight: 1 }),
+        makeChannel("in", "gate", { weight: 1 }),
+        makeChannel("gate", "warhead", { exit: "rest", weight: 1 }),
         makeChannel("warhead", "crater", { exit: "match", weight: 1 }),
         makeChannel("warhead", "crater", { exit: "rest", weight: 1 }),
         makeChannel("crater", "dig", { exit: "flow", weight: wExc! }),
@@ -681,7 +731,7 @@ export const FLAGSHIP_NOITA_PRESETS: readonly PresetEntry[] = [
         nodes,
         channels,
         "noita:nuke",
-        "Thermobaric Nuke combining crater excavation, gunpowder catalysis, thermal surge, and expanding shockwave.",
+        "Single-shot thermobaric Nuke combining crater excavation, gunpowder catalysis, thermal surge, and expanding shockwave.",
       );
     },
   },
@@ -798,10 +848,10 @@ export const FLAGSHIP_NOITA_PRESETS: readonly PresetEntry[] = [
     noitaType: "Static Projectile",
     featured: true,
     noita: ["Giga Black Hole"],
-    technique: "raycast(12m) -> area_polygon(6.5m) -> attract(120) + vortex(75) + excavate(20) + REST wave",
+    technique: "raycast(12m) -> area_polygon(5.0m) -> attract(120) + vortex(75) + excavate(20) + hold(0.85s) --REST--> wave(5.5m) -> damage",
     what: "Downrange gravitational singularity dragging terrain and bodies into a swirling excavation core.",
     graph: () => {
-      const [wAttr, wVort, wExc] = dyadicWeights([0.4, 0.3, 0.3], 1);
+      const [wAttr, wVort, wExc, wHold] = dyadicWeights([0.3, 0.25, 0.2, 0.25], 1);
       const nodes: V1NodeDoc[] = [
         makeEntryNode("in", "mana"),
         makeConceptNode("aim", "raycast", { maxRange: 12 }, "mana"),
@@ -809,6 +859,7 @@ export const FLAGSHIP_NOITA_PRESETS: readonly PresetEntry[] = [
         makeConceptNode("pull", "attract", { strength: 120, upkeep: 22 }, "mana"),
         makeConceptNode("swirl", "vortex", { strength: 75, upkeep: 18 }, "mana"),
         makeConceptNode("crush", "excavate", { hardness: 20 }, "mana"),
+        makeConceptNode("collapse", "hold", { duration: 0.85 }, "mana"),
         makeConceptNode("implode", "wave", { expandSpeed: 16, maxRadius: 5.5 }, "kinetic"),
         makeConceptNode("implode_dmg", "manifest", { rate: 0 }, "damage"),
       ];
@@ -819,7 +870,8 @@ export const FLAGSHIP_NOITA_PRESETS: readonly PresetEntry[] = [
         makeChannel("horizon", "pull", { exit: "flow", weight: wAttr! }),
         makeChannel("horizon", "swirl", { exit: "flow", weight: wVort! }),
         makeChannel("horizon", "crush", { exit: "flow", weight: wExc! }),
-        makeChannel("pull", "implode", { exit: "rest", weight: 1 }),
+        makeChannel("horizon", "collapse", { exit: "flow", weight: wHold! }),
+        makeChannel("collapse", "implode", { exit: "rest", weight: 1 }),
         makeChannel("implode", "implode_dmg", { exit: "match", weight: 1 }),
       ];
       return directGraph(
@@ -994,14 +1046,13 @@ export const FLAGSHIP_NOITA_PRESETS: readonly PresetEntry[] = [
     noitaType: "Projectile Modifier",
     featured: true,
     noita: ["Accelerating Shot"],
-    technique: "LIF pulse -> straight piercing railgun --FLOW(0.20)--> accelerate(3.0x) --MATCH--> launch + damage",
+    technique: "hold(0.02s) single pulse -> straight piercing railgun --FLOW(0.20)--> accelerate(3.0x) --MATCH--> launch + damage",
     what: "Straight-line railgun accelerator ramping velocity along a piercing bore into heavy kinetic knockback.",
     graph: () =>
-      makeBoltGraph({
+      makeSingleShotBoltGraph({
         id: "noita:accelerating-shot",
         lexicon: PHYSICAL_LEXICON_ID,
-        doc: "Straight railgun Accelerating Shot with haste wake and heavy kinetic knockback.",
-        lif: { threshold: 65, leak: 6.0 },
+        doc: "Single-shot straight railgun Accelerating Shot with haste wake and heavy kinetic knockback.",
         projectile: { speed: 14, gravity: 0, pierce: 2, homing: 0, radius: 0.14 },
         trail: {
           concept: "accelerate",
@@ -1075,18 +1126,18 @@ export const FLAGSHIP_NOITA_PRESETS: readonly PresetEntry[] = [
     noitaType: "Projectile Modifier",
     featured: true,
     noita: ["Boomerang"],
-    technique: "LIF pulse -> boomerang(returnDist=10) -> MATCH damage + launch + REST cohesion return",
+    technique: "hold(0.02s) single pulse -> boomerang(returnDist=10.5) -> MATCH damage + launch + REST cohesion return",
     what: "Curves an outbound shot smoothly back into the caster's hands along a closed loop.",
     graph: () => {
       const nodes: V1NodeDoc[] = [
         makeEntryNode("in", "mana"),
-        makeLifNode("lif", "mana", 65, 6.0),
-        makeConceptNode("arc", "boomerang", { speed: 22, returnDist: 10, radius: 0.32 }, "mana"),
+        makeConceptNode("gate", "hold", { duration: 0.02 }, "mana"),
+        makeConceptNode("arc", "boomerang", { speed: 22, returnDist: 10.5, radius: 0.32 }, "mana"),
         makeConceptNode("catch", "manifest", { rate: 0 }, "cohesion"),
       ];
       const channels: V1ChannelDoc[] = [
-        makeChannel("in", "lif", { weight: 1 }),
-        makeChannel("lif", "arc", { weight: 1 }),
+        makeChannel("in", "gate", { weight: 1 }),
+        makeChannel("gate", "arc", { exit: "rest", weight: 1 }),
         makeChannel("arc", "catch", { exit: "rest", weight: 1 }),
       ];
       wireEffects(
@@ -1105,7 +1156,7 @@ export const FLAGSHIP_NOITA_PRESETS: readonly PresetEntry[] = [
         nodes,
         channels,
         "noita:boomerang",
-        "Genuine returning boomerang trajectory with REST catch recovery.",
+        "Single-shot returning boomerang trajectory with REST catch recovery.",
       );
     },
   },
@@ -1119,14 +1170,13 @@ export const FLAGSHIP_NOITA_PRESETS: readonly PresetEntry[] = [
     noitaType: "Projectile Modifier",
     featured: true,
     noita: ["Ping-Pong Path"],
-    technique: "LIF pulse -> projectile(bounce=12, pierce=4) -> FLOW(0.15) radiance + MATCH damage",
+    technique: "hold(0.02s) single pulse -> projectile(bounce=12, pierce=4) -> FLOW(0.15) radiance + MATCH damage",
     what: "Repeatedly rebounds and pierces back and forth down corridors, turning beams into persistent slicers.",
     graph: () =>
-      makeBoltGraph({
+      makeSingleShotBoltGraph({
         id: "noita:ping-pong-path",
         lexicon: PHYSICAL_LEXICON_ID,
-        doc: "High-bounce piercing corridor oscillation path.",
-        lif: { threshold: 65, leak: 6.0 },
+        doc: "Single-shot high-bounce piercing corridor oscillation path.",
         projectile: { speed: 30, gravity: 0, bounce: 12, pierce: 4, radius: 0.16 },
         trail: { concept: "manifest", measure: "radiance", weight: 0.15 },
         payloads: [
@@ -1145,13 +1195,13 @@ export const FLAGSHIP_NOITA_PRESETS: readonly PresetEntry[] = [
     noitaType: "Projectile Modifier",
     featured: true,
     noita: ["Venomous Curse"],
-    technique: "LIF pulse -> projectile --MATCH--> weaken(poison, 2.1x) + imbue(poison) + pulse_repeat ticks",
+    technique: "hold(0.02s) single pulse -> projectile --MATCH--> weaken(poison, 2.1x) + imbue(poison) + pulse_repeat ticks",
     what: "Applies a genuine vulnerability hex and persistent toxic coating that ticks poison damage over time.",
     graph: () => {
       const [wWeak, wImb, wTick] = dyadicWeights([0.3, 0.3, 0.4], 1);
       const nodes: V1NodeDoc[] = [
         makeEntryNode("in", "mana"),
-        makeLifNode("lif", "mana", 65, 6.0),
+        makeConceptNode("gate", "hold", { duration: 0.02 }, "mana"),
         makeConceptNode("dart", "projectile", { speed: 36, gravity: 0.5, radius: 0.15 }, "mana"),
         makeConceptNode("hex", "weaken", { factor: 2.1, upkeep: 16 }, "poison"),
         makeConceptNode("coat", "imbue", { duration: 8 }, "poison"),
@@ -1159,8 +1209,8 @@ export const FLAGSHIP_NOITA_PRESETS: readonly PresetEntry[] = [
         makeConceptNode("venom", "manifest", { rate: 0 }, "poison"),
       ];
       const channels: V1ChannelDoc[] = [
-        makeChannel("in", "lif", { weight: 1 }),
-        makeChannel("lif", "dart", { weight: 1 }),
+        makeChannel("in", "gate", { weight: 1 }),
+        makeChannel("gate", "dart", { exit: "rest", weight: 1 }),
         makeChannel("dart", "hex", { exit: "match", weight: wWeak! }),
         makeChannel("dart", "coat", { exit: "match", weight: wImb! }),
         makeChannel("dart", "ticks", { exit: "match", weight: wTick! }),
@@ -1171,7 +1221,7 @@ export const FLAGSHIP_NOITA_PRESETS: readonly PresetEntry[] = [
         nodes,
         channels,
         "noita:venomous-curse",
-        "Genuine Venomous Curse combining weaken vulnerability, poison coating, and periodic toxic ticks.",
+        "Single-shot Venomous Curse combining weaken vulnerability, poison coating, and periodic toxic ticks.",
       );
     },
   },
@@ -1185,20 +1235,20 @@ export const FLAGSHIP_NOITA_PRESETS: readonly PresetEntry[] = [
     noitaType: "Projectile Modifier",
     featured: true,
     noita: ["Acid Trail"],
-    technique: "LIF pulse -> projectile --FLOW(0.25)--> acid + imbue(acid) --MATCH--> excavate + acid",
+    technique: "hold(0.02s) single pulse -> projectile --FLOW(0.25)--> acid + imbue(acid) --MATCH--> excavate + acid",
     what: "Leaves a streaming wake of corrosive acid melting terrain beneath the projectile's flight path.",
     graph: () => {
       const [wPour, wCoat] = dyadicWeights([0.6, 0.4], 0.25);
       const nodes: V1NodeDoc[] = [
         makeEntryNode("in", "mana"),
-        makeLifNode("lif", "mana", 65, 6.0),
+        makeConceptNode("gate", "hold", { duration: 0.02 }, "mana"),
         makeConceptNode("carrier", "projectile", { speed: 24, gravity: 3.5, radius: 0.18 }, "mana"),
         makeConceptNode("drip", "manifest", { rate: 0 }, "acid"),
         makeConceptNode("stain", "imbue", { duration: 6 }, "acid"),
       ];
       const channels: V1ChannelDoc[] = [
-        makeChannel("in", "lif", { weight: 1 }),
-        makeChannel("lif", "carrier", { weight: 1 }),
+        makeChannel("in", "gate", { weight: 1 }),
+        makeChannel("gate", "carrier", { exit: "rest", weight: 1 }),
         makeChannel("carrier", "drip", { exit: "flow", weight: wPour! }),
         makeChannel("carrier", "stain", { exit: "flow", weight: wCoat! }),
       ];
@@ -1218,7 +1268,7 @@ export const FLAGSHIP_NOITA_PRESETS: readonly PresetEntry[] = [
         nodes,
         channels,
         "noita:acid-trail",
-        "Corrosive Acid Trail streaming acid along FLOW and dissolving stone on MATCH.",
+        "Single-shot corrosive Acid Trail streaming acid along FLOW and dissolving stone on MATCH.",
       );
     },
   },
@@ -1283,7 +1333,7 @@ export const FLAGSHIP_NOITA_PRESETS: readonly PresetEntry[] = [
     featured: true,
     budget: 300,
     noita: ["Sea of Lava"],
-    technique: "raycast(12m) -> bind_surface -> area_polygon(6.8m) -> lava + imbue(lava) + heat",
+    technique: "raycast(12m) -> bind_surface -> area_polygon(5.2m) -> lava + imbue(lava) + heat",
     what: "Floods the basin downrange with a searing molten sea of magma.",
     graph: () =>
       makeAimedAreaGraph({
@@ -1402,19 +1452,19 @@ export const FLAGSHIP_NOITA_PRESETS: readonly PresetEntry[] = [
     noitaType: "Multicast",
     featured: true,
     noita: ["Formation - Pentagon"],
-    technique: "LIF pulse -> area_polygon(sides=5) -> scatter(5, 2*pi) -> 5-way projectile star burst",
+    technique: "hold(0.02s) single pulse -> area_polygon(sides=5) -> scatter(5, 2*pi) -> 5-way projectile star burst",
     what: "Casts five simultaneous spells in an exact 72-degree pentagonal star pattern.",
     graph: () => {
       const nodes: V1NodeDoc[] = [
         makeEntryNode("in", "mana"),
-        makeLifNode("lif", "mana", 70, 6.0),
+        makeConceptNode("gate", "hold", { duration: 0.02 }, "mana"),
         makeConceptNode("pent", "area_polygon", { sides: 5, radius: 3.2 }, "mana"),
         makeConceptNode("fan", "scatter", { count: 5, spreadAngle: 6.2832, forwardDist: 0.4 }, "mana"),
         makeConceptNode("bolts", "projectile", { speed: 30, gravity: 0, radius: 0.14 }, "mana"),
       ];
       const channels: V1ChannelDoc[] = [
-        makeChannel("in", "lif", { weight: 1 }),
-        makeChannel("lif", "pent", { weight: 1 }),
+        makeChannel("in", "gate", { weight: 1 }),
+        makeChannel("gate", "pent", { exit: "rest", weight: 1 }),
         makeChannel("pent", "fan", { exit: "flow", weight: 1 }),
         makeChannel("fan", "bolts", { exit: "match", weight: 1 }),
       ];
@@ -1434,7 +1484,7 @@ export const FLAGSHIP_NOITA_PRESETS: readonly PresetEntry[] = [
         nodes,
         channels,
         "noita:formation-pentagon",
-        "Exact 5-vertex pentagonal multicast scatter formation.",
+        "Single-shot exact 5-vertex pentagonal multicast scatter formation.",
       );
     },
   },
@@ -1448,19 +1498,19 @@ export const FLAGSHIP_NOITA_PRESETS: readonly PresetEntry[] = [
     noitaType: "Multicast",
     featured: true,
     noita: ["Formation - Hexagon"],
-    technique: "LIF pulse -> area_polygon(sides=6) -> scatter(6, 2*pi) -> 6-way hexagonal volley",
+    technique: "hold(0.02s) single pulse -> area_polygon(sides=6) -> scatter(6, 2*pi) -> 6-way hexagonal volley",
     what: "Discharges six evenly spaced 60-degree projectiles around a regular hexagonal locus.",
     graph: () => {
       const nodes: V1NodeDoc[] = [
         makeEntryNode("in", "mana"),
-        makeLifNode("lif", "mana", 70, 6.0),
+        makeConceptNode("gate", "hold", { duration: 0.02 }, "mana"),
         makeConceptNode("hex", "area_polygon", { sides: 6, radius: 3.6 }, "mana"),
         makeConceptNode("fan", "scatter", { count: 6, spreadAngle: 6.2832, forwardDist: 0.45 }, "mana"),
         makeConceptNode("bolts", "projectile", { speed: 32, gravity: 0, bounce: 1, radius: 0.14 }, "mana"),
       ];
       const channels: V1ChannelDoc[] = [
-        makeChannel("in", "lif", { weight: 1 }),
-        makeChannel("lif", "hex", { weight: 1 }),
+        makeChannel("in", "gate", { weight: 1 }),
+        makeChannel("gate", "hex", { exit: "rest", weight: 1 }),
         makeChannel("hex", "fan", { exit: "flow", weight: 1 }),
         makeChannel("fan", "bolts", { exit: "match", weight: 1 }),
       ];
@@ -1480,7 +1530,7 @@ export const FLAGSHIP_NOITA_PRESETS: readonly PresetEntry[] = [
         nodes,
         channels,
         "noita:formation-hexagon",
-        "Exact 6-vertex hexagonal multicast scatter formation.",
+        "Single-shot exact 6-vertex hexagonal multicast scatter formation.",
       );
     },
   },
@@ -1494,14 +1544,13 @@ export const FLAGSHIP_NOITA_PRESETS: readonly PresetEntry[] = [
     noitaType: "Multicast",
     featured: true,
     noita: ["Formation - Bifurcated"],
-    technique: "LIF pulse -> scatter(2, 0.85 rad) -> twin angled homing projectiles",
+    technique: "hold(0.02s) single pulse -> scatter(2, 0.85 rad) -> twin angled homing projectiles",
     what: "Splits a cast cleanly into two angled flanking bolts that curve back together onto targets.",
     graph: () =>
-      makeBoltGraph({
+      makeSingleShotBoltGraph({
         id: "noita:formation-bifurcated",
         lexicon: PHYSICAL_LEXICON_ID,
-        doc: "Two-way bifurcated scatter formation with homing convergence.",
-        lif: { threshold: 65, leak: 6.0 },
+        doc: "Single-shot two-way bifurcated scatter formation with homing convergence.",
         scatter: { count: 2, spreadAngle: 0.85, forwardDist: 0.2 },
         projectile: { speed: 30, gravity: 0, homing: 8.5, radius: 0.14 },
         payloads: [
@@ -1522,29 +1571,30 @@ export const FLAGSHIP_NOITA_PRESETS: readonly PresetEntry[] = [
     noitaType: "Utility",
     featured: true,
     noita: ["Return"],
-    technique: "hold(2.4s) --REST--> bind_caster --FLOW--> teleport(maxRange=48)",
-    what: "Seals an anchor at the cast location and snaps the caster back after 2.4 seconds.",
+    technique: "hold(2.4s) anchor --REST--> teleport(maxRange=48) --MATCH/REST--> radiance flash",
+    what: "Seals a glowing recall anchor at the cast location and snaps the caster back after 2.4 seconds (staying put if you never left).",
     graph: () => {
       const [wMark, wHold] = dyadicBudgetPair(0.12, 1);
       const nodes: V1NodeDoc[] = [
         makeEntryNode("in", "mana"),
         makeConceptNode("beacon", "manifest", { rate: 0 }, "radiance"),
         makeConceptNode("timer", "hold", { duration: 2.4 }, "mana"),
-        makeConceptNode("self", "bind_caster", undefined, "mana"),
         makeConceptNode("recall", "teleport", { maxRange: 48 }, "mana"),
+        makeConceptNode("arrival_flash", "manifest", { rate: 0 }, "radiance"),
       ];
       const channels: V1ChannelDoc[] = [
         makeChannel("in", "beacon", { weight: wMark }),
         makeChannel("in", "timer", { weight: wHold }),
-        makeChannel("timer", "self", { exit: "rest", weight: 1 }),
-        makeChannel("self", "recall", { exit: "flow", weight: 1 }),
+        makeChannel("timer", "recall", { exit: "rest", weight: 1 }),
+        makeChannel("recall", "arrival_flash", { exit: "match", weight: 1 }),
+        makeChannel("recall", "arrival_flash", { exit: "rest", weight: 1 }),
       ];
       return directGraph(
         PHYSICAL_LEXICON_ID,
         nodes,
         channels,
         "noita:return",
-        "Genuine delayed Return recall anchor using hold + bind_caster + teleport.",
+        "Genuine delayed Return recall anchor using hold + teleport back to the frozen cast origin.",
       );
     },
   },
@@ -1558,30 +1608,31 @@ export const FLAGSHIP_NOITA_PRESETS: readonly PresetEntry[] = [
     noitaType: "Utility",
     featured: true,
     noita: ["Long-Distance Cast"],
-    technique: "raycast(22m) --MATCH/REST--> offset area_polygon -> excavate + radiance",
-    what: "Projects a spell's origin 22 meters downrange before manifesting its payload.",
+    technique: "non-colliding scatter(1, 0, forwardDist=8m) --MATCH--> area_polygon(3.2m) -> damage + excavate + radiance",
+    what: "Projects a spell's origin 8 meters forward straight through intervening walls before manifesting its payload.",
     graph: () => {
-      const [wDig, wRad] = dyadicBudgetPair(0.55, 1);
+      const [wDmg, wDig, wRad] = dyadicWeights([0.45, 0.3, 0.25], 1);
       const nodes: V1NodeDoc[] = [
         makeEntryNode("in", "mana"),
-        makeConceptNode("reach", "raycast", { maxRange: 22 }, "mana"),
-        makeConceptNode("zone", "area_polygon", { sides: 0, radius: 2.8 }, "mana"),
+        makeConceptNode("reach", "scatter", { count: 1, spreadAngle: 0, forwardDist: 8.0 }, "mana"),
+        makeConceptNode("zone", "area_polygon", { sides: 0, radius: 3.2 }, "mana"),
+        makeConceptNode("strike", "manifest", { rate: 0 }, "damage"),
         makeConceptNode("carve", "excavate", { hardness: 8 }, "mana"),
         makeConceptNode("flash", "manifest", { rate: 0 }, "radiance"),
       ];
       const channels: V1ChannelDoc[] = [
         makeChannel("in", "reach", { weight: 1 }),
         makeChannel("reach", "zone", { exit: "match", weight: 1 }),
-        makeChannel("reach", "zone", { exit: "rest", weight: 1 }),
-        makeChannel("zone", "carve", { exit: "flow", weight: wDig }),
-        makeChannel("zone", "flash", { exit: "flow", weight: wRad }),
+        makeChannel("zone", "strike", { exit: "flow", weight: wDmg! }),
+        makeChannel("zone", "carve", { exit: "flow", weight: wDig! }),
+        makeChannel("zone", "flash", { exit: "flow", weight: wRad! }),
       ];
       return directGraph(
         PHYSICAL_LEXICON_ID,
         nodes,
         channels,
         "noita:long-distance-cast",
-        "Remote-origin raycast offset deploying effects at range.",
+        "Non-colliding wall-bypassing 8m offset casting effects directly past masonry barriers.",
       );
     },
   },
@@ -1764,7 +1815,7 @@ export const FLAGSHIP_NOITA_PRESETS: readonly PresetEntry[] = [
     noitaType: "Other",
     featured: true,
     noita: ["Alpha"],
-    technique: "LIF pulse -> split_echo(2, decay=0.85) -> reusable nested first-slot bolt subgraph",
+    technique: "hold(0.02s) single pulse -> split_echo(2, decay=0.85) -> reusable nested first-slot bolt subgraph",
     what: "Greek-letter opener recasting the wand's leading spell subgraph via high-retention echoes.",
     graph: () => {
       const [wDmg, wKin] = dyadicBudgetPair(0.6, 1);
@@ -1787,17 +1838,17 @@ export const FLAGSHIP_NOITA_PRESETS: readonly PresetEntry[] = [
         { alpha_lead: leadSub },
         [
           makeEntryNode("in", "mana"),
-          makeLifNode("lif", "mana", 65, 6.0),
+          makeConceptNode("gate", "hold", { duration: 0.02 }, "mana"),
           makeConceptNode("echo", "split_echo", { count: 2, decay: 0.85 }, "mana"),
         ],
         [{ graph: "alpha_lead", name: "first_spell" }],
         [
-          makeChannel("in", "lif", { weight: 1 }),
-          makeChannel("lif", "echo", { weight: 1 }),
+          makeChannel("in", "gate", { weight: 1 }),
+          makeChannel("gate", "echo", { exit: "rest", weight: 1 }),
           makeChannel("echo", instEnd("first_spell", "in"), { exit: "match", weight: 1 }),
         ],
         "noita:alpha",
-        "Greek-letter Alpha copying the opening bolt subgraph via LIF-gated split_echo.",
+        "Greek-letter Alpha copying the opening bolt subgraph via single-shot split_echo.",
       );
     },
   },
@@ -1811,19 +1862,19 @@ export const FLAGSHIP_NOITA_PRESETS: readonly PresetEntry[] = [
     noitaType: "Other",
     featured: true,
     noita: ["Divide By 10"],
-    technique: "LIF pulse -> scatter(count=10) -> split_echo(2, decay=0.75) -> 10-way attenuated volley",
+    technique: "hold(0.02s) single pulse -> scatter(count=10) -> split_echo(2, decay=0.75) -> 10-way attenuated volley",
     what: "Fractions incoming arcane flux across ten simultaneous fanned and echoed projectiles.",
     graph: () => {
       const nodes: V1NodeDoc[] = [
         makeEntryNode("in", "mana"),
-        makeLifNode("lif", "mana", 75, 6.0),
+        makeConceptNode("gate", "hold", { duration: 0.02 }, "mana"),
         makeConceptNode("div10", "scatter", { count: 10, spreadAngle: 1.25, forwardDist: 0.25 }, "mana"),
         makeConceptNode("echo", "split_echo", { count: 2, decay: 0.75 }, "mana"),
         makeConceptNode("proj", "projectile", { speed: 34, gravity: 1.2, radius: 0.1 }, "mana"),
       ];
       const channels: V1ChannelDoc[] = [
-        makeChannel("in", "lif", { weight: 1 }),
-        makeChannel("lif", "div10", { weight: 1 }),
+        makeChannel("in", "gate", { weight: 1 }),
+        makeChannel("gate", "div10", { exit: "rest", weight: 1 }),
         makeChannel("div10", "echo", { exit: "match", weight: 1 }),
         makeChannel("echo", "proj", { exit: "match", weight: 1 }),
       ];
@@ -1843,7 +1894,7 @@ export const FLAGSHIP_NOITA_PRESETS: readonly PresetEntry[] = [
         nodes,
         channels,
         "noita:divide-by-10",
-        "Ten-way scatter divider combined with attenuated split_echo replication.",
+        "Single-shot ten-way scatter divider combined with attenuated split_echo replication.",
       );
     },
   },
@@ -2015,7 +2066,7 @@ export const GOD_WAND_PRESETS: readonly PresetEntry[] = [
       const oilSprayer = makeSubgraph(
         [
           makeEntryNode("in", "mana"),
-          makeLifNode("lif", "mana", 70, 6.0),
+          makeConceptNode("gate", "hold", { duration: 0.02 }, "mana"),
           makeConceptNode("shell", "projectile", { speed: 28, gravity: 4, radius: 0.2 }, "mana"),
           makeConceptNode("splash", "area_polygon", { sides: 0, radius: 4.5 }, "mana"),
           makeConceptNode("pour", "manifest", { rate: 0 }, "oil"),
@@ -2023,8 +2074,8 @@ export const GOD_WAND_PRESETS: readonly PresetEntry[] = [
           makeConceptNode("pause", "hold", { duration: 0.2 }, "mana"),
         ],
         [
-          makeChannel("in", "lif", { weight: 1 }),
-          makeChannel("lif", "shell", { weight: 1 }),
+          makeChannel("in", "gate", { weight: 1 }),
+          makeChannel("gate", "shell", { exit: "rest", weight: 1 }),
           makeChannel("shell", "splash", { exit: "match", weight: 1 }),
           makeChannel("shell", "splash", { exit: "rest", weight: 1 }),
           makeChannel("splash", "pour", { exit: "flow", weight: wPour! }),
@@ -2234,7 +2285,7 @@ export const GOD_WAND_PRESETS: readonly PresetEntry[] = [
         { bh_drill: drillSub, miner_ward: wardSub },
         [
           makeEntryNode("in", "mana"),
-          makeLifNode("lif_drill", "mana", 55, 6.0),
+          makeConceptNode("gate_drill", "hold", { duration: 0.02 }, "mana"),
           makeConceptNode("split", "scatter", { count: 2, spreadAngle: 0.24 }, "mana"),
         ],
         [
@@ -2242,8 +2293,8 @@ export const GOD_WAND_PRESETS: readonly PresetEntry[] = [
           { graph: "miner_ward", name: "ward" },
         ],
         [
-          makeChannel("in", "lif_drill", { weight: wDrills }),
-          makeChannel("lif_drill", "split", { weight: 1 }),
+          makeChannel("in", "gate_drill", { weight: wDrills }),
+          makeChannel("gate_drill", "split", { exit: "rest", weight: 1 }),
           makeChannel("in", instEnd("ward", "in"), { weight: wWard }),
           makeChannel("split", instEnd("drill", "in"), { exit: "match", weight: 1 }),
         ],
@@ -2270,13 +2321,13 @@ export const GOD_WAND_PRESETS: readonly PresetEntry[] = [
       const swapSub = makeSubgraph(
         [
           makeEntryNode("in", "mana"),
-          makeLifNode("lif", "mana", 48, 6.0),
-          makeConceptNode("dart", "projectile", { speed: 52, gravity: 0, radius: 0.16 }, "mana"),
+          makeConceptNode("gate", "hold", { duration: 0.02 }, "mana"),
+          makeConceptNode("dart", "projectile", { speed: 52, gravity: 0, radius: 0.16, lifetime: 0.7 }, "mana"),
           makeConceptNode("exchange", "swap", { maxRange: 34 }, "mana"),
         ],
         [
-          makeChannel("in", "lif", { weight: 1 }),
-          makeChannel("lif", "dart", { weight: 1 }),
+          makeChannel("in", "gate", { weight: 1 }),
+          makeChannel("gate", "dart", { exit: "rest", weight: 1 }),
           makeChannel("dart", "exchange", { exit: "match", weight: 1 }),
         ],
         { id: "swap_opener" },
@@ -2286,32 +2337,35 @@ export const GOD_WAND_PRESETS: readonly PresetEntry[] = [
       const strikeSub = makeSubgraph(
         [
           makeEntryNode("in", "mana"),
-          makeConceptNode("cone", "area_cone", { angle: 1.2, range: 3.8 }, "mana"),
+          makeConceptNode("zone", "area_polygon", { sides: 0, radius: 1.6 }, "mana"),
           makeConceptNode("fragile", "weaken", { factor: 2.5, upkeep: 18 }, "poison"),
-          makeConceptNode("toxin", "imbue", { duration: 8 }, "poison"),
+          makeConceptNode("toxin", "imbue", { duration: 1.1 }, "poison"),
           makeConceptNode("blade", "manifest", { rate: 0 }, "damage"),
         ],
         [
-          makeChannel("in", "cone", { weight: 1 }),
-          makeChannel("cone", "fragile", { exit: "flow", weight: wWeak! }),
-          makeChannel("cone", "toxin", { exit: "flow", weight: wVenom! }),
-          makeChannel("cone", "blade", { exit: "flow", weight: wCut! }),
+          makeChannel("in", "zone", { weight: 1 }),
+          makeChannel("zone", "fragile", { exit: "flow", weight: wWeak! }),
+          makeChannel("zone", "toxin", { exit: "flow", weight: wVenom! }),
+          makeChannel("zone", "blade", { exit: "flow", weight: wCut! }),
         ],
         { id: "venom_strike" },
       );
 
+      const [wVeil, wRecall] = dyadicBudgetPair(0.45, 1);
       const escapeSub = makeSubgraph(
         [
           makeEntryNode("in", "mana"),
           makeConceptNode("self", "bind_caster", undefined, "mana"),
           makeConceptNode("veil", "cloak", { opacity: 0.15, upkeep: 16 }, "mana"),
-          makeConceptNode("wait", "hold", { duration: 1.4 }, "mana"),
+          makeConceptNode("safe_spot", "scatter", { count: 1, spreadAngle: 0, forwardDist: 2.6 }, "mana"),
+          makeConceptNode("wait", "hold", { duration: 1.5 }, "mana"),
           makeConceptNode("snap", "teleport", { maxRange: 40 }, "mana"),
         ],
         [
           makeChannel("in", "self", { weight: 1 }),
-          makeChannel("self", "veil", { exit: "flow", weight: 0.45 }),
-          makeChannel("self", "wait", { exit: "flow", weight: 0.55 }),
+          makeChannel("self", "veil", { exit: "flow", weight: wVeil }),
+          makeChannel("self", "safe_spot", { exit: "flow", weight: wRecall }),
+          makeChannel("safe_spot", "wait", { exit: "match", weight: 1 }),
           makeChannel("wait", "snap", { exit: "rest", weight: 1 }),
         ],
         { id: "shadow_escape" },
@@ -2360,25 +2414,28 @@ export const GOD_WAND_PRESETS: readonly PresetEntry[] = [
     noitaType: "God-Wand",
     featured: true,
     noita: ["Formation - Hexagon", "Circle of Shielding", "Circle of Vigour", "Cement"],
-    technique: "area_polygon(sides=6) -> stone barrier(260) --REST--> counter-wave + alloy(stone) + cohesion pulses",
+    technique: "area_polygon(sides=6) -> stone barrier(260) --REST--> counter-wave(heat -> damage + launch) + alloy(stone) + cohesion pulses",
     what: "Raises a six-sided tempered stone fortress with a healing sanctuary core and violent shatter counter-nova.",
     graph: () => {
       const [wWall, wTemp] = dyadicBudgetPair(0.7, 1);
+      const [wShatterDmg, wShatterPush] = dyadicBudgetPair(0.65, 1);
       const citadelSub = makeSubgraph(
         [
           makeEntryNode("in", "mana"),
           makeConceptNode("hex", "area_polygon", { sides: 6, radius: 4.8 }, "mana"),
           makeConceptNode("bastion", "barrier", { strength: 260, upkeep: 16 }, "stone"),
           makeConceptNode("temper", "alloy", { temper: 8 }, "stone"),
-          makeConceptNode("shatter_wave", "wave", { expandSpeed: 15, maxRadius: 7.5 }, "stone"),
-          makeConceptNode("shatter_knit", "manifest", { rate: 0 }, "cohesion"),
+          makeConceptNode("shatter_wave", "wave", { expandSpeed: 15, maxRadius: 7.5 }, "heat"),
+          makeConceptNode("shatter_dmg", "manifest", { rate: 0 }, "damage"),
+          makeConceptNode("shatter_push", "launch", { impulseScale: 22 }, "heat"),
         ],
         [
           makeChannel("in", "hex", { weight: 1 }),
           makeChannel("hex", "bastion", { exit: "flow", weight: wWall }),
           makeChannel("hex", "temper", { exit: "flow", weight: wTemp }),
           makeChannel("bastion", "shatter_wave", { exit: "rest", weight: 1 }),
-          makeChannel("shatter_wave", "shatter_knit", { exit: "match", weight: 1 }),
+          makeChannel("shatter_wave", "shatter_dmg", { exit: "match", weight: wShatterDmg }),
+          makeChannel("shatter_wave", "shatter_push", { exit: "match", weight: wShatterPush }),
         ],
         { id: "hex_bastion" },
       );
@@ -2474,7 +2531,7 @@ export const GOD_WAND_PRESETS: readonly PresetEntry[] = [
         { saw_boomerang: sawSub, catch_guard: catchSub },
         [
           makeEntryNode("in", "mana"),
-          makeLifNode("lif_saws", "mana", 55, 6.0),
+          makeConceptNode("gate_saws", "hold", { duration: 0.02 }, "mana"),
           makeConceptNode("fan", "scatter", { count: 3, spreadAngle: 0.7 }, "mana"),
         ],
         [
@@ -2482,8 +2539,8 @@ export const GOD_WAND_PRESETS: readonly PresetEntry[] = [
           { graph: "catch_guard", name: "guard" },
         ],
         [
-          makeChannel("in", "lif_saws", { weight: wSaws }),
-          makeChannel("lif_saws", "fan", { weight: 1 }),
+          makeChannel("in", "gate_saws", { weight: wSaws }),
+          makeChannel("gate_saws", "fan", { exit: "rest", weight: 1 }),
           makeChannel("in", instEnd("guard", "in"), { weight: wGuard }),
           makeChannel("fan", instEnd("saw", "in"), { exit: "match", weight: 1 }),
         ],
@@ -2657,8 +2714,8 @@ export const GOD_WAND_PRESETS: readonly PresetEntry[] = [
       const mortarSub = makeSubgraph(
         [
           makeEntryNode("in", "mana"),
-          makeLifNode("lif", "mana", 70, 6.0),
-          makeConceptNode("lob", "projectile", { speed: 22, gravity: 10, radius: 0.24 }, "mana"),
+          makeConceptNode("gate", "hold", { duration: 0.02 }, "mana"),
+          makeConceptNode("lob", "projectile", { speed: 26, gravity: 2.5, radius: 0.3 }, "mana"),
           makeConceptNode("pool", "area_polygon", { sides: 0, radius: 4.2 }, "mana"),
           makeConceptNode("flood", "manifest", { rate: 0 }, "acid"),
           makeConceptNode("coat", "imbue", { duration: 10 }, "acid"),
@@ -2666,8 +2723,8 @@ export const GOD_WAND_PRESETS: readonly PresetEntry[] = [
           makeConceptNode("wait", "hold", { duration: 0.25 }, "mana"),
         ],
         [
-          makeChannel("in", "lif", { weight: 1 }),
-          makeChannel("lif", "lob", { weight: 1 }),
+          makeChannel("in", "gate", { weight: 1 }),
+          makeChannel("gate", "lob", { exit: "rest", weight: 1 }),
           makeChannel("lob", "pool", { exit: "match", weight: 1 }),
           makeChannel("lob", "pool", { exit: "rest", weight: 1 }),
           makeChannel("pool", "flood", { exit: "flow", weight: wAcid! }),
@@ -2774,7 +2831,7 @@ export const GOD_WAND_PRESETS: readonly PresetEntry[] = [
         { vortex_well: wellSub, implosion_core: implosionSub },
         [
           makeEntryNode("in", "mana"),
-          makeLifNode("lif", "mana", 70, 6.0),
+          makeConceptNode("gate", "hold", { duration: 0.02 }, "mana"),
           makeConceptNode("carrier", "projectile", { speed: 28, gravity: 1.5, radius: 0.2 }, "mana"),
         ],
         [
@@ -2782,8 +2839,8 @@ export const GOD_WAND_PRESETS: readonly PresetEntry[] = [
           { graph: "implosion_core", name: "implosion" },
         ],
         [
-          makeChannel("in", "lif", { weight: 1 }),
-          makeChannel("lif", "carrier", { weight: 1 }),
+          makeChannel("in", "gate", { weight: 1 }),
+          makeChannel("gate", "carrier", { exit: "rest", weight: 1 }),
           makeChannel("carrier", instEnd("well", "in"), { exit: "match", weight: 1 }),
           makeChannel("carrier", instEnd("well", "in"), { exit: "rest", weight: 1 }),
           makeChannel(instEnd("well", "fuse"), instEnd("implosion", "gate"), {
@@ -2860,28 +2917,30 @@ export const GOD_WAND_PRESETS: readonly PresetEntry[] = [
     noitaType: "God-Wand",
     featured: true,
     noita: ["Freezing Gaze", "Freeze Charge", "Glowing Lance", "Iceball"],
-    technique: "LIF cryo_primer (imbue ice + damp + frost) -> hold(0.18s) -> sense_substance(ice) shatter lance",
+    technique: "LIF cryo_primer (imbue ice + damp + weaken + frost) -> hold(0.18s) -> sense_substance(ice) shatter lance",
     what: "Flash-freezes and slows targets in brittle rime before driving a sensing lance that shatters iced targets.",
     graph: () => {
-      const [wImb, wDamp, wFrost, wRelay] = dyadicWeights([0.3, 0.25, 0.25, 0.2], 1);
+      const [wImb, wDamp, wBrittle, wFrost, wRelay] = dyadicWeights([0.14, 0.1, 0.14, 0.12, 0.5], 1);
       const primerSub = makeSubgraph(
         [
           makeEntryNode("in", "mana"),
-          makeLifNode("lif", "mana", 70, 6.0),
+          makeConceptNode("gate", "hold", { duration: 0.02 }, "mana"),
           makeConceptNode("bolt", "projectile", { speed: 40, gravity: 0, radius: 0.18 }, "mana"),
           makeConceptNode("zone", "area_polygon", { sides: 0, radius: 3.4 }, "mana"),
           makeConceptNode("rime", "imbue", { duration: 8 }, "ice"),
           makeConceptNode("chill", "damp", { factor: 0.15, upkeep: 16 }, "frost"),
+          makeConceptNode("brittle", "weaken", { factor: 2.8, upkeep: 12 }, "frost"),
           makeConceptNode("freeze", "manifest", { rate: 0 }, "frost"),
           makeConceptNode("pause", "hold", { duration: 0.18 }, "mana"),
         ],
         [
-          makeChannel("in", "lif", { weight: 1 }),
-          makeChannel("lif", "bolt", { weight: 1 }),
+          makeChannel("in", "gate", { weight: 1 }),
+          makeChannel("gate", "bolt", { exit: "rest", weight: 1 }),
           makeChannel("bolt", "zone", { exit: "match", weight: 1 }),
           makeChannel("bolt", "zone", { exit: "rest", weight: 1 }),
           makeChannel("zone", "rime", { exit: "flow", weight: wImb! }),
           makeChannel("zone", "chill", { exit: "flow", weight: wDamp! }),
+          makeChannel("zone", "brittle", { exit: "flow", weight: wBrittle! }),
           makeChannel("zone", "freeze", { exit: "flow", weight: wFrost! }),
           makeChannel("zone", "pause", { exit: "flow", weight: wRelay! }),
         ],
@@ -2889,6 +2948,7 @@ export const GOD_WAND_PRESETS: readonly PresetEntry[] = [
       );
 
       const [wProbe, wKick] = dyadicBudgetPair(0.65, 1);
+      const [wLanceDmg, wLanceKnock] = dyadicBudgetPair(0.6, 1);
       const shatterSub = makeSubgraph(
         [
           makeEntryNode("in", "mana"),
@@ -2896,6 +2956,7 @@ export const GOD_WAND_PRESETS: readonly PresetEntry[] = [
           makeConceptNode("shatter_dmg", "manifest", { rate: 0 }, "damage"),
           makeConceptNode("re_ice", "manifest", { rate: 0 }, "ice"),
           makeConceptNode("lance", "raycast", { maxRange: 24 }, "kinetic"),
+          makeConceptNode("lance_dmg", "manifest", { rate: 0 }, "damage"),
           makeConceptNode("knock", "launch", { impulseScale: 24 }, "kinetic"),
         ],
         [
@@ -2903,7 +2964,8 @@ export const GOD_WAND_PRESETS: readonly PresetEntry[] = [
           makeChannel("ice_probe", "shatter_dmg", { exit: "match", weight: 1 }),
           makeChannel("ice_probe", "re_ice", { exit: "rest", weight: 1 }),
           makeChannel("in", "lance", { weight: wKick }),
-          makeChannel("lance", "knock", { exit: "match", weight: 1 }),
+          makeChannel("lance", "lance_dmg", { exit: "match", weight: wLanceDmg }),
+          makeChannel("lance", "knock", { exit: "match", weight: wLanceKnock }),
         ],
         { id: "shatter_lance" },
       );
@@ -2947,7 +3009,7 @@ export const GOD_WAND_PRESETS: readonly PresetEntry[] = [
       const clusterSub = makeSubgraph(
         [
           makeEntryNode("in", "mana"),
-          makeConceptNode("bomblet", "projectile", { speed: 14, gravity: 16, bounce: 1, radius: 0.14 }, "mana"),
+          makeConceptNode("bomblet", "projectile", { speed: 14, gravity: 6, bounce: 1, radius: 0.2 }, "mana"),
           makeConceptNode("dust", "area_polygon", { sides: 0, radius: 3.0 }, "mana"),
           makeConceptNode("powder", "manifest", { rate: 0 }, "gunpowder"),
           makeConceptNode("coat", "imbue", { duration: 6 }, "gunpowder"),
@@ -2985,8 +3047,8 @@ export const GOD_WAND_PRESETS: readonly PresetEntry[] = [
         { mortar_bomblet: clusterSub, mortar_detonate: detonateSub },
         [
           makeEntryNode("in", "mana"),
-          makeLifNode("lif", "mana", 75, 6.0),
-          makeConceptNode("shell", "projectile", { speed: 24, gravity: 14, radius: 0.25 }, "mana"),
+          makeConceptNode("gate", "hold", { duration: 0.02 }, "mana"),
+          makeConceptNode("shell", "projectile", { speed: 26, gravity: 3.0, radius: 0.28 }, "mana"),
           makeConceptNode("trail_gp", "manifest", { rate: 0 }, "gunpowder"),
           makeConceptNode("burst", "scatter", { count: 5, spreadAngle: 2.2 }, "mana"),
         ],
@@ -2995,8 +3057,8 @@ export const GOD_WAND_PRESETS: readonly PresetEntry[] = [
           { graph: "mortar_detonate", name: "detonate" },
         ],
         [
-          makeChannel("in", "lif", { weight: 1 }),
-          makeChannel("lif", "shell", { weight: 1 }),
+          makeChannel("in", "gate", { weight: 1 }),
+          makeChannel("gate", "shell", { exit: "rest", weight: 1 }),
           makeChannel("shell", "trail_gp", { exit: "flow", weight: 0.25 }),
           makeChannel("shell", "burst", { exit: "match", weight: 1 }),
           makeChannel("shell", "burst", { exit: "rest", weight: 1 }),
@@ -3030,15 +3092,15 @@ export const GOD_WAND_PRESETS: readonly PresetEntry[] = [
       const grappleSub = makeSubgraph(
         [
           makeEntryNode("in", "mana"),
-          makeLifNode("lif", "mana", 70, 6.0),
+          makeConceptNode("gate", "hold", { duration: 0.02 }, "mana"),
           makeConceptNode("hook", "projectile", { speed: 44, gravity: 1.5, radius: 0.18 }, "mana"),
           makeConceptNode("rope", "tether", { stiffness: 95, maxLength: 12, upkeep: 18 }, "kinetic"),
           makeConceptNode("float", "levitate", { lift: 32, upkeep: 16 }, "kinetic"),
           makeConceptNode("windup", "hold", { duration: 0.45 }, "kinetic"),
         ],
         [
-          makeChannel("in", "lif", { weight: 1 }),
-          makeChannel("lif", "hook", { weight: 1 }),
+          makeChannel("in", "gate", { weight: 1 }),
+          makeChannel("gate", "hook", { exit: "rest", weight: 1 }),
           makeChannel("hook", "rope", { exit: "match", weight: wTeth! }),
           makeChannel("hook", "float", { exit: "match", weight: wLift! }),
           makeChannel("hook", "windup", { exit: "match", weight: wHold! }),
@@ -3138,7 +3200,7 @@ export const GOD_WAND_PRESETS: readonly PresetEntry[] = [
         },
         [
           makeEntryNode("in", "mana"),
-          makeLifNode("lif", "mana", 70, 6.0),
+          makeConceptNode("gate", "hold", { duration: 0.02 }, "mana"),
           makeConceptNode("fan", "scatter", { count: 6, spreadAngle: 1.15 }, "mana"),
         ],
         [
@@ -3146,8 +3208,8 @@ export const GOD_WAND_PRESETS: readonly PresetEntry[] = [
           { graph: "prism_nova", name: "nova" },
         ],
         [
-          makeChannel("in", "lif", { weight: 1 }),
-          makeChannel("lif", "fan", { weight: 1 }),
+          makeChannel("in", "gate", { weight: 1 }),
+          makeChannel("gate", "fan", { exit: "rest", weight: 1 }),
           makeChannel("fan", instEnd("bolt", "in"), { exit: "match", weight: 1 }),
           makeChannel(instEnd("bolt", "bolt"), instEnd("nova", "prism_lif"), {
             exit: "match",
@@ -3252,12 +3314,12 @@ export const GOD_WAND_PRESETS: readonly PresetEntry[] = [
     technique: "raycast(12m) -> 3-level nested subgraphs: distill+transmute -> catalyze+alloy -> echoed wave + caster bastion",
     what: "A true three-level recursive alchemical opus distilling reagents and detonating waves downrange while raising a caster bastion.",
     graph: () => {
-      // Level 3 (innermost): reagent distillation & gunpowder transmutation
-      const [wDist, wTrans] = dyadicBudgetPair(0.5, 1);
+      // Level 3 (innermost): reagent distillation & gunpowder transmutation (runs first before ignition)
+      const [wDist, wTrans] = dyadicBudgetPair(0.55, 1);
       const reagentCore = makeSubgraph(
         [
           makeEntryNode("in", "mana"),
-          makeConceptNode("basin", "area_polygon", { sides: 6, radius: 3.6 }, "mana"),
+          makeConceptNode("basin", "area_polygon", { sides: 6, radius: 3.8 }, "mana"),
           makeConceptNode("refine", "distill", { purity: 4.0 }, "oil"),
           makeConceptNode("seed", "transmute", { rate: 0 }, "gunpowder"),
         ],
@@ -3269,19 +3331,25 @@ export const GOD_WAND_PRESETS: readonly PresetEntry[] = [
         { id: "opus_reagent_core" },
       );
 
-      // Level 2: crucible wrapping reagentCore + catalysis + metal alloying
-      const [wCore, wCat, wAlloy, wDone] = dyadicWeights([0.3, 0.25, 0.25, 0.2], 1);
+      // Level 2: crucible sequencing reagentCore + wide-hex metal alloying before delayed catalysis
+      const [wCore, wAlloy, wSteep, wDone] = dyadicWeights([0.28, 0.24, 0.26, 0.22], 1);
       const crucible = makeSubgraph(
         [
           makeEntryNode("in", "mana"),
-          makeConceptNode("furnace", "catalyze", { boost: 8 }, "heat"),
+          makeConceptNode("anvil", "area_polygon", { sides: 6, radius: 5.8 }, "mana"),
           makeConceptNode("forge", "alloy", { temper: 9 }, "metal"),
+          makeConceptNode("steep", "hold", { duration: 0.12 }, "mana"),
+          makeConceptNode("hearth", "area_polygon", { sides: 6, radius: 4.2 }, "mana"),
+          makeConceptNode("furnace", "catalyze", { boost: 8 }, "heat"),
           makeConceptNode("cure", "hold", { duration: 0.3 }, "mana"),
         ],
         [
           makeChannel("in", instEnd("core", "in"), { weight: wCore! }),
-          makeChannel("in", "furnace", { weight: wCat! }),
-          makeChannel("in", "forge", { weight: wAlloy! }),
+          makeChannel("in", "anvil", { weight: wAlloy! }),
+          makeChannel("anvil", "forge", { exit: "flow", weight: 1 }),
+          makeChannel("in", "steep", { weight: wSteep! }),
+          makeChannel("steep", "hearth", { exit: "rest", weight: 1 }),
+          makeChannel("hearth", "furnace", { exit: "flow", weight: 1 }),
           makeChannel("in", "cure", { weight: wDone! }),
         ],
         {

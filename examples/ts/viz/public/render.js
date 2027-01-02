@@ -183,6 +183,8 @@ const VOX_PAL_NAME = {
   '#bef264': 'acid',
   '#52525b': 'gunpowder',
   '#84cc16': 'slime',
+  '#dc2626': 'blood',
+  '#22c55e': 'poison',
 };
 
 export const shortName = (ref) => {
@@ -264,6 +266,7 @@ function vNorm(v) {
 }
 
 const LIGHT_DIR_3D = vNorm([0.45, -0.35, 0.82]);
+const NEAR_Z = 0.25;
 
 // Exact 6 quad faces with outward normals for Rapier 8-corner cubes
 // Corner indexing: idx = (dx>0 ? 4 : 0) | (dy>0 ? 2 : 0) | (dz>0 ? 1 : 0)
@@ -275,6 +278,314 @@ const SOLID_FACES = [
   [0, 2, 6, 4], // -Z
   [1, 5, 7, 3], // +Z
 ];
+
+const BOX_EDGES = [
+  [0, 4], [1, 5], [2, 6], [3, 7],
+  [0, 2], [1, 3], [4, 6], [5, 7],
+  [0, 1], [2, 3], [4, 5], [6, 7],
+];
+
+function perpVec3(v) {
+  const axis = Math.abs(v[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0];
+  return vNorm(vCross(axis, v));
+}
+
+function makeSpatialBasis3D(forwardIn, normalIn) {
+  const f = (forwardIn && forwardIn.length === 3 && Math.hypot(forwardIn[0], forwardIn[1], forwardIn[2]) > 1e-6)
+    ? vNorm(forwardIn)
+    : [1, 0, 0];
+  const nRaw = (normalIn && normalIn.length === 3 && Math.hypot(normalIn[0], normalIn[1], normalIn[2]) > 1e-6)
+    ? vNorm(normalIn)
+    : [0, 0, 1];
+  const nf = vDot(nRaw, f);
+  let n = [nRaw[0] - nf * f[0], nRaw[1] - nf * f[1], nRaw[2] - nf * f[2]];
+  n = Math.hypot(n[0], n[1], n[2]) > 1e-6 ? vNorm(n) : perpVec3(f);
+  const sRaw = vCross(n, f);
+  const s = Math.hypot(sRaw[0], sRaw[1], sRaw[2]) > 1e-6 ? vNorm(sRaw) : perpVec3(f);
+  return { forward: f, side: s, normal: n };
+}
+
+export function clipSegNear3D(g, a, b, nearZ = NEAR_Z) {
+  if (!a || !b) return null;
+  if (!g.is3d) return [a, b];
+  const da = g.depth(a);
+  const db = g.depth(b);
+  if (da < nearZ && db < nearZ) return null;
+  if (da >= nearZ && db >= nearZ) return [a, b];
+  const denom = db - da;
+  if (Math.abs(denom) < 1e-9) return null;
+  const t = clamp((nearZ - da) / denom, 0, 1);
+  const mid = [
+    a[0] + (b[0] - a[0]) * t,
+    a[1] + (b[1] - a[1]) * t,
+    a[2] + (b[2] - a[2]) * t,
+  ];
+  return da < nearZ ? [mid, b] : [a, mid];
+}
+
+function clipPolyNear3D(g, pts, nearZ = NEAR_Z) {
+  if (!pts || pts.length === 0) return [];
+  if (!g.is3d) return pts;
+  const out = [];
+  const n = pts.length;
+  for (let i = 0; i < n; i++) {
+    const cur = pts[i];
+    const prev = pts[(i + n - 1) % n];
+    const dCur = g.depth(cur);
+    const dPrev = g.depth(prev);
+    const curIn = dCur >= nearZ;
+    const prevIn = dPrev >= nearZ;
+    if (curIn !== prevIn) {
+      const denom = dCur - dPrev;
+      if (Math.abs(denom) > 1e-9) {
+        const t = clamp((nearZ - dPrev) / denom, 0, 1);
+        out.push([
+          prev[0] + (cur[0] - prev[0]) * t,
+          prev[1] + (cur[1] - prev[1]) * t,
+          prev[2] + (cur[2] - prev[2]) * t,
+        ]);
+      }
+    }
+    if (curIn) out.push(cur);
+  }
+  return out;
+}
+
+function strokePolyline3D(ctx, g, pts, closed = false) {
+  if (!pts || pts.length < 2) return false;
+  const count = closed ? pts.length : pts.length - 1;
+  ctx.beginPath();
+  let drawn = false;
+  for (let i = 0; i < count; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    const seg = clipSegNear3D(g, a, b, NEAR_Z);
+    if (!seg) continue;
+    const [x1, y1] = g.px(seg[0]);
+    const [x2, y2] = g.px(seg[1]);
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    drawn = true;
+  }
+  if (drawn) ctx.stroke();
+  return drawn;
+}
+
+function isNonCircularShape(shape) {
+  if (!shape || !shape.kind || shape.kind === 'point') return false;
+  if (shape.kind === 'wall' || shape.kind === 'ring' || shape.kind === 'cone') return true;
+  if (shape.kind === 'polygon') {
+    const sides = Math.floor(shape.sides ?? 0);
+    return sides >= 3 && sides < 16;
+  }
+  return false;
+}
+
+function drawBarrierHpBar(ctx, cx, topY, hp, width = 34) {
+  if (typeof hp !== 'number' || !Number.isFinite(hp)) return;
+  const bw = Math.max(22, Math.min(54, width));
+  const bx = cx - bw * 0.5;
+  const by = topY - 6;
+  ctx.save();
+  ctx.fillStyle = '#0d1117';
+  ctx.fillRect(bx, by, bw, 3.5);
+  ctx.fillStyle = hp > 0.5 ? '#22d3ee' : hp > 0.2 ? '#facc15' : '#ef4444';
+  ctx.fillRect(bx, by, bw * clamp(hp, 0, 1), 3.5);
+  ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+  ctx.lineWidth = 0.6;
+  ctx.strokeRect(bx, by, bw, 3.5);
+  ctx.restore();
+}
+
+function drawWallBox3D(ctx, g, pos, basis, ht, hw, hh, fillCol, strokeCol, dash) {
+  const { forward: f, side: s, normal: n } = basis;
+  const corners = [];
+  for (const df of [-ht, ht]) {
+    for (const ds of [-hw, hw]) {
+      for (const dn of [-hh, hh]) {
+        corners.push([
+          pos[0] + f[0] * df + s[0] * ds + n[0] * dn,
+          pos[1] + f[1] * df + s[1] * ds + n[1] * dn,
+          pos[2] + f[2] * df + s[2] * ds + n[2] * dn,
+        ]);
+      }
+    }
+  }
+  let anyInFront = false;
+  for (const c of corners) {
+    if (g.depth(c) >= NEAR_Z) { anyInFront = true; break; }
+  }
+  if (!anyInFront) return null;
+
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  const trackProj = (pt) => {
+    if (pt[0] < minX) minX = pt[0];
+    if (pt[0] > maxX) maxX = pt[0];
+    if (pt[1] < minY) minY = pt[1];
+    if (pt[1] > maxY) maxY = pt[1];
+  };
+
+  ctx.save();
+  if (fillCol) {
+    ctx.fillStyle = fillCol;
+    for (const face of SOLID_FACES) {
+      const v0 = corners[face[0]];
+      const v1 = corners[face[1]];
+      const v2 = corners[face[2]];
+      const v3 = corners[face[3]];
+      const fc = [
+        (v0[0] + v1[0] + v2[0] + v3[0]) * 0.25,
+        (v0[1] + v1[1] + v2[1] + v3[1]) * 0.25,
+        (v0[2] + v1[2] + v2[2] + v3[2]) * 0.25,
+      ];
+      const fn = vNorm(vCross(vSub(v1, v0), vSub(v2, v0)));
+      if (vDot(fn, vSub(g.eye, fc)) <= 0) continue;
+      const clipped = clipPolyNear3D(g, [v0, v1, v2, v3], NEAR_Z);
+      if (clipped.length < 3) continue;
+      ctx.beginPath();
+      clipped.forEach((p, idx) => {
+        const sp = g.px(p);
+        trackProj(sp);
+        if (idx === 0) ctx.moveTo(sp[0], sp[1]);
+        else ctx.lineTo(sp[0], sp[1]);
+      });
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+  if (strokeCol) {
+    if (dash) ctx.setLineDash(dash);
+    ctx.strokeStyle = strokeCol;
+    ctx.lineWidth = 1.35;
+    ctx.beginPath();
+    for (const [aIdx, bIdx] of BOX_EDGES) {
+      const seg = clipSegNear3D(g, corners[aIdx], corners[bIdx], NEAR_Z);
+      if (!seg) continue;
+      const p1 = g.px(seg[0]);
+      const p2 = g.px(seg[1]);
+      trackProj(p1);
+      trackProj(p2);
+      ctx.moveTo(p1[0], p1[1]);
+      ctx.lineTo(p2[0], p2[1]);
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  ctx.restore();
+  return Number.isFinite(minY) ? { cx: (minX + maxX) * 0.5, minY, width: maxX - minX } : null;
+}
+
+function drawCone3D(ctx, g, pos, forward, normal, range, halfAngle, fillCol, strokeCol, dash) {
+  const { forward: f, side: s, normal: n } = makeSpatialBasis3D(forward, normal);
+  const rad = Math.max(0.15, range ?? 1);
+  const half = clamp(halfAngle, 0.05, Math.PI);
+  const segs = 16;
+
+  // Primary pitched cone fan in the (forward, side) plane
+  const fanH = [pos];
+  const fanV = [pos];
+  for (let i = 0; i <= segs; i++) {
+    const a = -half + (2 * half * i) / segs;
+    const ca = Math.cos(a) * rad;
+    const sa = Math.sin(a) * rad;
+    fanH.push([
+      pos[0] + f[0] * ca + s[0] * sa,
+      pos[1] + f[1] * ca + s[1] * sa,
+      pos[2] + f[2] * ca + s[2] * sa,
+    ]);
+    fanV.push([
+      pos[0] + f[0] * ca + n[0] * sa,
+      pos[1] + f[1] * ca + n[1] * sa,
+      pos[2] + f[2] * ca + n[2] * sa,
+    ]);
+  }
+
+  const clipH = clipPolyNear3D(g, fanH, NEAR_Z);
+  const clipV = clipPolyNear3D(g, fanV, NEAR_Z);
+  if (clipH.length < 3 && clipV.length < 3) return null;
+
+  let minX = Infinity, maxX = -Infinity, minY = Infinity;
+  const track = (sp) => {
+    if (sp[0] < minX) minX = sp[0];
+    if (sp[0] > maxX) maxX = sp[0];
+    if (sp[1] < minY) minY = sp[1];
+  };
+
+  ctx.save();
+  if (clipH.length >= 3) {
+    ctx.beginPath();
+    clipH.forEach((pt, idx) => {
+      const sp = g.px(pt);
+      track(sp);
+      if (idx === 0) ctx.moveTo(sp[0], sp[1]);
+      else ctx.lineTo(sp[0], sp[1]);
+    });
+    ctx.closePath();
+    if (fillCol) { ctx.fillStyle = fillCol; ctx.fill(); }
+    if (strokeCol) {
+      if (dash) ctx.setLineDash(dash);
+      ctx.strokeStyle = strokeCol;
+      ctx.lineWidth = 1.35;
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
+
+  if (clipV.length >= 3 && half < Math.PI - 0.05) {
+    ctx.beginPath();
+    clipV.forEach((pt, idx) => {
+      const sp = g.px(pt);
+      track(sp);
+      if (idx === 0) ctx.moveTo(sp[0], sp[1]);
+      else ctx.lineTo(sp[0], sp[1]);
+    });
+    ctx.closePath();
+    if (fillCol) {
+      ctx.save();
+      ctx.globalAlpha *= 0.55;
+      ctx.fillStyle = fillCol;
+      ctx.fill();
+      ctx.restore();
+    }
+    if (strokeCol) {
+      ctx.strokeStyle = alpha(asHex(strokeCol, '#fb923c'), 0.55);
+      if (dash) ctx.setLineDash(dash);
+      ctx.lineWidth = 1.05;
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
+
+  // Circular mouth rim perpendicular to pitched forward axis
+  if (strokeCol && half > 0.06 && half < Math.PI - 0.06) {
+    const rimDist = rad * Math.cos(half);
+    const rimRad = rad * Math.sin(half);
+    const rimCenter = [
+      pos[0] + f[0] * rimDist,
+      pos[1] + f[1] * rimDist,
+      pos[2] + f[2] * rimDist,
+    ];
+    const rimPts = [];
+    for (let k = 0; k < 24; k++) {
+      const phi = (2 * Math.PI * k) / 24;
+      const cp = Math.cos(phi) * rimRad;
+      const sp = Math.sin(phi) * rimRad;
+      rimPts.push([
+        rimCenter[0] + s[0] * cp + n[0] * sp,
+        rimCenter[1] + s[1] * cp + n[1] * sp,
+        rimCenter[2] + s[2] * cp + n[2] * sp,
+      ]);
+    }
+    ctx.strokeStyle = alpha(asHex(strokeCol, '#fb923c'), 0.72);
+    if (dash) ctx.setLineDash(dash);
+    ctx.lineWidth = 1.1;
+    strokePolyline3D(ctx, g, rimPts, true);
+    ctx.setLineDash([]);
+  }
+  ctx.restore();
+
+  return Number.isFinite(minY) ? { cx: (minX + maxX) * 0.5, minY, width: maxX - minX } : null;
+}
 
 function rayTriIntersect(origin, dir, v0, v1, v2) {
   const e1x = v1[0] - v0[0];
@@ -992,22 +1303,27 @@ function drawBackdrop3D(ctx, g, backdrop, detail) {
   ctx.fillStyle = SURFACE;
   ctx.fillRect(x, y, w, h);
 
-  // Flat ground plane quad at z = groundZ
-  const c00 = g.px([x0, y0, groundZ]);
-  const c10 = g.px([x1, y0, groundZ]);
-  const c11 = g.px([x1, y1, groundZ]);
-  const c01 = g.px([x0, y1, groundZ]);
+  // Flat ground plane quad at z = groundZ (clipped against near plane)
+  const floorQuad = clipPolyNear3D(g, [
+    [x0, y0, groundZ],
+    [x1, y0, groundZ],
+    [x1, y1, groundZ],
+    [x0, y1, groundZ],
+  ], NEAR_Z);
 
-  ctx.beginPath();
-  ctx.moveTo(c00[0], c00[1]);
-  ctx.lineTo(c10[0], c10[1]);
-  ctx.lineTo(c11[0], c11[1]);
-  ctx.lineTo(c01[0], c01[1]);
-  ctx.closePath();
-  ctx.fillStyle = backdrop === 'voxel3d' ? '#121b1a' : '#111722';
-  ctx.fill();
+  if (floorQuad.length >= 3) {
+    ctx.beginPath();
+    floorQuad.forEach((pt, idx) => {
+      const [px, py] = g.px(pt);
+      if (idx === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    });
+    ctx.closePath();
+    ctx.fillStyle = backdrop === 'voxel3d' ? '#121b1a' : '#111722';
+    ctx.fill();
+  }
 
-  // Crisp 1px perspective gridlines on floor z = groundZ
+  // Crisp 1px perspective gridlines on floor z = groundZ (near-plane clipped)
   const dx = x1 - x0;
   const step = dx > 20 ? 2 : 1;
   const gridCol = 'rgba(71, 85, 105, 0.22)';
@@ -1016,8 +1332,10 @@ function drawBackdrop3D(ctx, g, backdrop, detail) {
   ctx.lineWidth = detail ? 1 : 0.7;
   const sxStart = Math.ceil(x0 / step) * step;
   for (let gx = sxStart; gx <= x1 + 1e-4; gx += step) {
-    const p1 = g.px([gx, y0, groundZ]);
-    const p2 = g.px([gx, y1, groundZ]);
+    const seg = clipSegNear3D(g, [gx, y0, groundZ], [gx, y1, groundZ], NEAR_Z);
+    if (!seg) continue;
+    const p1 = g.px(seg[0]);
+    const p2 = g.px(seg[1]);
     const isMaj = Math.abs(Math.round(gx / (step * 4)) * step * 4 - gx) < 1e-3;
     ctx.strokeStyle = isMaj ? majorCol : gridCol;
     ctx.beginPath();
@@ -1027,8 +1345,10 @@ function drawBackdrop3D(ctx, g, backdrop, detail) {
   }
   const syStart = Math.ceil(y0 / step) * step;
   for (let gy = syStart; gy <= y1 + 1e-4; gy += step) {
-    const p1 = g.px([x0, gy, groundZ]);
-    const p2 = g.px([x1, gy, groundZ]);
+    const seg = clipSegNear3D(g, [x0, gy, groundZ], [x1, gy, groundZ], NEAR_Z);
+    if (!seg) continue;
+    const p1 = g.px(seg[0]);
+    const p2 = g.px(seg[1]);
     const isMaj = Math.abs(Math.round(gy / (step * 4)) * step * 4 - gy) < 1e-3;
     ctx.strokeStyle = isMaj ? majorCol : gridCol;
     ctx.beginPath();
@@ -1037,21 +1357,24 @@ function drawBackdrop3D(ctx, g, backdrop, detail) {
     ctx.stroke();
   }
 
-  // Crisp 1px floor border
-  ctx.beginPath();
-  ctx.moveTo(c00[0], c00[1]);
-  ctx.lineTo(c10[0], c10[1]);
-  ctx.lineTo(c11[0], c11[1]);
-  ctx.lineTo(c01[0], c01[1]);
-  ctx.closePath();
-  ctx.strokeStyle = '#334155';
-  ctx.lineWidth = 1;
-  ctx.stroke();
+  // Crisp 1px floor border (near-plane clipped)
+  if (floorQuad.length >= 3) {
+    ctx.beginPath();
+    floorQuad.forEach((pt, idx) => {
+      const [px, py] = g.px(pt);
+      if (idx === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    });
+    ctx.closePath();
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
 
   // Simple 3D axis indicator triad at (x0, y0, groundZ)
   if (detail) {
     const axisLen = Math.min(2.4, Math.max(1.2, (x1 - x0) * 0.11));
-    const po = g.px([x0, y0, groundZ]);
+    const orig = [x0, y0, groundZ];
     const axes = [
       { to: [x0 + axisLen, y0, groundZ], col: '#f87171', lbl: 'X' },
       { to: [x0, y0 + axisLen, groundZ], col: '#4ade80', lbl: 'Y' },
@@ -1061,15 +1384,20 @@ function drawBackdrop3D(ctx, g, backdrop, detail) {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     for (const ax of axes) {
-      const pe = g.px(ax.to);
+      const seg = clipSegNear3D(g, orig, ax.to, NEAR_Z);
+      if (!seg) continue;
+      const po = g.px(seg[0]);
+      const pe = g.px(seg[1]);
       ctx.beginPath();
       ctx.moveTo(po[0], po[1]);
       ctx.lineTo(pe[0], pe[1]);
       ctx.strokeStyle = ax.col;
       ctx.lineWidth = 1.25;
       ctx.stroke();
-      ctx.fillStyle = ax.col;
-      ctx.fillText(ax.lbl, pe[0] + (pe[0] - po[0]) * 0.22, pe[1] + (pe[1] - po[1]) * 0.22);
+      if (g.depth(ax.to) >= NEAR_Z) {
+        ctx.fillStyle = ax.col;
+        ctx.fillText(ax.lbl, pe[0] + (pe[0] - po[0]) * 0.22, pe[1] + (pe[1] - po[1]) * 0.22);
+      }
     }
     ctx.textBaseline = 'alphabetic';
   }
@@ -1082,8 +1410,10 @@ function drawBackdrop3D(ctx, g, backdrop, detail) {
 
 function drawStyledLink(ctx, g, a, b, color, opts = {}) {
   const { dashed = false, width = 1.5, label = null, detail = true, kind = 'tether' } = opts;
-  const [x1, y1] = g.px(a);
-  const [x2, y2] = g.px(b);
+  const seg = g.is3d ? clipSegNear3D(g, a, b, NEAR_Z) : [a, b];
+  if (!seg) return;
+  const [x1, y1] = g.px(seg[0]);
+  const [x2, y2] = g.px(seg[1]);
   const dx = x2 - x1;
   const dy = y2 - y1;
   const len = Math.hypot(dx, dy);
@@ -1107,21 +1437,23 @@ function drawStyledLink(ctx, g, a, b, color, opts = {}) {
     }
     ctx.lineTo(x2, y2);
     ctx.strokeStyle = hex;
-    ctx.lineWidth = width;
+    ctx.lineWidth = Math.max(1.8, width);
     ctx.stroke();
   } else if (kind === 'beam') {
+    ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(x1, y1);
     ctx.lineTo(x2, y2);
     ctx.strokeStyle = hex;
-    ctx.lineWidth = width + 0.8;
+    ctx.lineWidth = Math.max(2.0, width) + 1.2;
     ctx.stroke();
     ctx.beginPath();
     ctx.moveTo(x1, y1);
     ctx.lineTo(x2, y2);
-    ctx.strokeStyle = 'rgba(255,255,255,0.75)';
-    ctx.lineWidth = 0.9;
+    ctx.strokeStyle = 'rgba(255,255,255,0.82)';
+    ctx.lineWidth = Math.max(0.9, Math.min(2.6, width * 0.36));
     ctx.stroke();
+    ctx.lineCap = 'butt';
   } else {
     // Simple clean tether line
     ctx.beginPath();
@@ -1236,29 +1568,115 @@ function drawFieldMotif2D(ctx, cx, cy, r, hex, fieldKind, detail) {
 }
 
 function drawPolygonDrawable(ctx, g, pts, strokeCol, fillCol, dash, labelText, detail, opts = {}) {
-  if (!pts || pts.length < 2) return;
-  const proj = pts.map((p) => g.px(p));
   const hex = asHex(strokeCol, '#a78bfa');
+
+  // True 3D wall slab & pitched 3D cone rendering when shape metadata is present
+  if (g.is3d && opts.shape && opts.center) {
+    const sh = opts.shape;
+    if (sh.kind === 'wall') {
+      const basis = makeSpatialBasis3D(opts.forward, opts.normal);
+      const ht = Math.max(0.1, (sh.thickness ?? 1) * 0.5);
+      const hw = Math.max(0.2, (sh.width ?? 4) * 0.5);
+      const bounds = drawWallBox3D(
+        ctx, g, opts.center, basis, ht, hw, hw,
+        fillCol ?? alpha(hex, 0.12), hex, opts.fieldKind === 'barrier' ? null : dash,
+      );
+      if (bounds && detail) {
+        let labelY = bounds.minY - 4;
+        if (opts.hp !== undefined && opts.fieldKind === 'barrier') {
+          drawBarrierHpBar(ctx, bounds.cx, bounds.minY - 2, opts.hp, bounds.width * 0.7);
+          labelY -= 7;
+        }
+        if (labelText) {
+          ctx.save();
+          ctx.font = '600 9.5px system-ui, sans-serif';
+          ctx.fillStyle = INK;
+          ctx.textAlign = 'center';
+          ctx.fillText(labelText, bounds.cx, labelY);
+          ctx.restore();
+        }
+      }
+      return;
+    }
+    if (sh.kind === 'cone') {
+      const half = clamp((sh.angle ?? 1.0) * 0.5, 0.05, Math.PI);
+      const bounds = drawCone3D(
+        ctx, g, opts.center, opts.forward, opts.normal,
+        sh.range ?? opts.radius ?? 4, half,
+        fillCol ?? alpha(hex, 0.12), hex, opts.fieldKind === 'barrier' ? null : dash,
+      );
+      if (bounds && detail) {
+        let labelY = bounds.minY - 4;
+        if (opts.hp !== undefined && opts.fieldKind === 'barrier') {
+          drawBarrierHpBar(ctx, bounds.cx, bounds.minY - 2, opts.hp, bounds.width * 0.7);
+          labelY -= 7;
+        }
+        if (labelText) {
+          ctx.save();
+          ctx.font = '600 9.5px system-ui, sans-serif';
+          ctx.fillStyle = INK;
+          ctx.textAlign = 'center';
+          ctx.fillText(labelText, bounds.cx, labelY);
+          ctx.restore();
+        }
+      }
+      return;
+    }
+  }
+
+  if (!pts || pts.length < 2) return;
+  let clipped;
+  if (g.is3d) {
+    if (pts.length === 2) {
+      const seg = clipSegNear3D(g, pts[0], pts[1], NEAR_Z);
+      if (!seg) return;
+      clipped = seg;
+    } else {
+      clipped = clipPolyNear3D(g, pts, NEAR_Z);
+      if (clipped.length < 3) return;
+    }
+  } else {
+    clipped = pts;
+  }
+
+  const proj = clipped.map((p) => g.px(p));
+  let holeProj = null;
+  if (opts.holePts && opts.holePts.length >= 3) {
+    const holeClip = g.is3d ? clipPolyNear3D(g, opts.holePts, NEAR_Z) : opts.holePts;
+    if (holeClip.length >= 3) {
+      holeProj = holeClip.map((p) => g.px(p));
+    }
+  }
+
   ctx.save();
   ctx.beginPath();
   proj.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
   if (proj.length >= 3) ctx.closePath();
+  if (holeProj) {
+    holeProj.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    ctx.closePath();
+  }
   ctx.fillStyle = fillCol ?? alpha(hex, 0.11);
-  if (proj.length >= 3) ctx.fill();
-  if (dash) ctx.setLineDash(dash);
+  if (proj.length >= 3) ctx.fill(holeProj ? 'evenodd' : 'nonzero');
+  const useDash = opts.fieldKind === 'barrier' ? null : dash;
+  if (useDash) ctx.setLineDash(useDash);
   ctx.strokeStyle = hex;
-  ctx.lineWidth = 1.35;
+  ctx.lineWidth = opts.fieldKind === 'barrier' ? 1.6 : 1.35;
   ctx.stroke();
   ctx.setLineDash([]);
 
   let cx = 0;
   let cy = 0;
   let minY = Infinity;
+  let minX = Infinity;
+  let maxX = -Infinity;
   let maxDist = 0;
   for (const [x, y] of proj) {
     cx += x;
     cy += y;
     if (y < minY) minY = y;
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
   }
   cx /= proj.length;
   cy /= proj.length;
@@ -1267,15 +1685,22 @@ function drawPolygonDrawable(ctx, g, pts, strokeCol, fillCol, dash, labelText, d
     if (dd > maxDist) maxDist = dd;
   }
 
-  if (opts.fieldKind && detail) {
+  if (opts.fieldKind && opts.fieldKind !== 'barrier' && detail && !holeProj) {
     drawFieldMotif2D(ctx, cx, cy, maxDist * 0.75, hex, opts.fieldKind, detail);
   }
 
-  if (detail && labelText) {
-    ctx.font = '600 9.5px system-ui, sans-serif';
-    ctx.fillStyle = INK;
-    ctx.textAlign = 'center';
-    ctx.fillText(labelText, cx, minY - 4);
+  if (detail) {
+    let labelY = minY - 4;
+    if (opts.hp !== undefined && opts.fieldKind === 'barrier') {
+      drawBarrierHpBar(ctx, cx, minY - 2, opts.hp, (maxX - minX) * 0.7);
+      labelY -= 7;
+    }
+    if (labelText) {
+      ctx.font = '600 9.5px system-ui, sans-serif';
+      ctx.fillStyle = INK;
+      ctx.textAlign = 'center';
+      ctx.fillText(labelText, cx, labelY);
+    }
   }
   ctx.restore();
 }
@@ -1374,6 +1799,7 @@ function drawCalloutBadge(ctx, sx, sy, text, color, progress = 0) {
 function draw3DDropShadow(ctx, g, p, radius) {
   const h = Math.max(0, p[2] - g.groundZ);
   const foot = [p[0], p[1], g.groundZ];
+  if (g.depth(foot) < NEAR_Z) return;
   const [sx, sy] = g.px(foot);
   const sr = Math.max(2, radius * g.scaleAt(foot) * clamp(1 - h * 0.04, 0.45, 1.0));
 
@@ -1384,15 +1810,19 @@ function draw3DDropShadow(ctx, g, p, radius) {
   ctx.fill();
 
   if (h > 0.6) {
-    const [bx, by] = g.px(p);
-    ctx.beginPath();
-    ctx.moveTo(bx, by);
-    ctx.lineTo(sx, sy);
-    ctx.setLineDash([2, 3]);
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-    ctx.setLineDash([]);
+    const seg = clipSegNear3D(g, p, foot, NEAR_Z);
+    if (seg) {
+      const [bx, by] = g.px(seg[0]);
+      const [fx, fy] = g.px(seg[1]);
+      ctx.beginPath();
+      ctx.moveTo(bx, by);
+      ctx.lineTo(fx, fy);
+      ctx.setLineDash([2, 3]);
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
   }
   ctx.restore();
 }
@@ -1446,7 +1876,10 @@ function drawSolid3D(ctx, g, d, opts) {
   if (!d.pts || d.pts.length === 0) return;
 
   if (d.pts.length !== 8) {
-    const h = hull(d.pts.map((p) => g.px(p)));
+    const inFront = d.pts.filter((p) => g.depth(p) >= NEAR_Z);
+    if (inFront.length < 3) return;
+    const h = hull(inFront.map((p) => g.px(p)));
+    if (h.length < 3) return;
     ctx.beginPath();
     h.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
     ctx.closePath();
@@ -1459,7 +1892,12 @@ function drawSolid3D(ctx, g, d, opts) {
   }
 
   const pts = d.pts;
-  const proj = pts.map((p) => g.px(p));
+  let anyInFront = false;
+  for (const p of pts) {
+    if (g.depth(p) >= NEAR_Z) { anyInFront = true; break; }
+  }
+  if (!anyInFront) return;
+
   const hex = asHex(d.c, '#b7791f');
   const mat = inferMaterialKind(d);
   const dmg = d.hp !== undefined ? clamp(1 - d.hp, 0, 1) : 0;
@@ -1479,39 +1917,39 @@ function drawSolid3D(ctx, g, d, opts) {
     const n = vNorm(vCross(vSub(v1, v0), vSub(v2, v0)));
     const toCam = vSub(g.eye, fc);
     if (vDot(n, toCam) <= 0) continue;
+    const clipped = clipPolyNear3D(g, [v0, v1, v2, v3], NEAR_Z);
+    if (clipped.length < 3) continue;
     const ndotl = Math.max(0, vDot(n, LIGHT_DIR_3D));
-    // Crisp 3-tone directional shade for clean technical depth readability
     const lit = ndotl > 0.65 ? 1.08 : ndotl > 0.24 ? 0.85 : 0.64;
-    visible.push({ f, depth: g.depth(fc), lit });
+    visible.push({ clipped, depth: g.depth(fc), lit });
   }
+  if (visible.length === 0) return;
   visible.sort((a, b) => b.depth - a.depth);
 
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
   ctx.save();
   for (const vf of visible) {
-    const [i0, i1, i2, i3] = vf.f;
     ctx.beginPath();
-    ctx.moveTo(proj[i0][0], proj[i0][1]);
-    ctx.lineTo(proj[i1][0], proj[i1][1]);
-    ctx.lineTo(proj[i2][0], proj[i2][1]);
-    ctx.lineTo(proj[i3][0], proj[i3][1]);
+    vf.clipped.forEach((pt, idx) => {
+      const [px, py] = g.px(pt);
+      if (px < minX) minX = px;
+      if (px > maxX) maxX = px;
+      if (py < minY) minY = py;
+      if (py > maxY) maxY = py;
+      if (idx === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    });
     ctx.closePath();
 
     const faceCol = dmg > 0.15 ? mixHex(hex, '#1f2937', dmg * 0.35) : hex;
     ctx.fillStyle = mat === 'ice' ? alpha(shade(faceCol, vf.lit), 0.82) : shade(faceCol, vf.lit);
     ctx.fill();
 
-    // Clean 1px crisp dark edge
     ctx.strokeStyle = mat === 'ice' ? 'rgba(165, 243, 252, 0.55)' : 'rgba(11, 15, 22, 0.72)';
     ctx.lineWidth = detail ? 1 : 0.6;
     ctx.stroke();
   }
 
-  const xs = proj.map((p) => p[0]);
-  const ys = proj.map((p) => p[1]);
-  const minX = Math.min(...xs);
-  const maxX = Math.max(...xs);
-  const minY = Math.min(...ys);
-  const maxY = Math.max(...ys);
   const cx = (minX + maxX) * 0.5;
   const cy = (minY + maxY) * 0.5;
 
@@ -1542,81 +1980,102 @@ function drawSolid3D(ctx, g, d, opts) {
 
 function drawZone3D(ctx, g, d, opts) {
   const { ghost, detail } = opts;
-  if (g.depth(d.p) < 0.25) return;
   const [px, py, pz] = d.p;
   const r = Math.max(0.2, d.r);
+  if (g.depth(d.p) < NEAR_Z - r) return;
   const hex = asHex(d.c, '#a78bfa');
   const fieldKind = inferFieldKind(d);
   const segs = detail ? 28 : 16;
 
-  const traceRing = (fn) => {
-    ctx.beginPath();
-    for (let i = 0; i <= segs; i++) {
-      const a = (i * Math.PI * 2) / segs;
-      const [sx, sy] = g.px(fn(a));
-      if (i === 0) ctx.moveTo(sx, sy);
-      else ctx.lineTo(sx, sy);
+  const sampleRing = (fn) => {
+    const pts = [];
+    for (let i = 0; i < segs; i++) {
+      pts.push(fn((i * Math.PI * 2) / segs));
     }
+    return pts;
   };
 
+  const eqPts = sampleRing((a) => [px + Math.cos(a) * r, py + Math.sin(a) * r, pz]);
+  const eqClip = clipPolyNear3D(g, eqPts, NEAR_Z);
+  if (eqClip.length < 3) return;
+
   ctx.save();
-  traceRing((a) => [px + Math.cos(a) * r, py + Math.sin(a) * r, pz]);
+  ctx.beginPath();
+  eqClip.forEach((pt, idx) => {
+    const [sx, sy] = g.px(pt);
+    if (idx === 0) ctx.moveTo(sx, sy);
+    else ctx.lineTo(sx, sy);
+  });
+  ctx.closePath();
   ctx.fillStyle = alpha(hex, 0.08);
   ctx.fill();
   ctx.strokeStyle = alpha(hex, 0.85);
-  ctx.lineWidth = detail ? 1.3 : 1;
+  ctx.lineWidth = detail ? (fieldKind === 'barrier' ? 1.55 : 1.3) : 1;
   ctx.stroke();
 
-  // Two subtle meridian rings for 3D spherical volume legibility
+  // Two subtle meridian rings for 3D spherical volume legibility (near-plane clipped)
   ctx.setLineDash([4, 4]);
   ctx.strokeStyle = alpha(hex, 0.42);
   ctx.lineWidth = detail ? 1 : 0.7;
-  traceRing((a) => [px + Math.cos(a) * r, py, pz + Math.sin(a) * r]);
-  ctx.stroke();
-  traceRing((a) => [px, py + Math.cos(a) * r, pz + Math.sin(a) * r]);
-  ctx.stroke();
+  strokePolyline3D(ctx, g, sampleRing((a) => [px + Math.cos(a) * r, py, pz + Math.sin(a) * r]), true);
+  strokePolyline3D(ctx, g, sampleRing((a) => [px, py + Math.cos(a) * r, pz + Math.sin(a) * r]), true);
   ctx.setLineDash([]);
 
-  // Clean flat directional arrows for 3D force fields
+  // Clean flat directional arrows for 3D force fields (near-plane clipped)
   if (detail && !ghost && fieldKind) {
     ctx.strokeStyle = alpha(hex, 0.78);
     ctx.lineWidth = 1.2;
+    const arrow3D = (ptA, ptB) => {
+      const seg = clipSegNear3D(g, ptA, ptB, NEAR_Z);
+      if (!seg) return;
+      const s1 = g.px(seg[0]);
+      const s2 = g.px(seg[1]);
+      drawFlatArrow(ctx, s1[0], s1[1], s2[0], s2[1], 4);
+    };
     if (fieldKind === 'vortex') {
       for (let k = 0; k < 4; k++) {
         const a0 = (k * Math.PI * 2) / 4;
         const a1 = a0 + 0.75;
-        const p1 = g.px([px + Math.cos(a0) * r * 0.6, py + Math.sin(a0) * r * 0.6, pz]);
-        const p2 = g.px([px + Math.cos(a1) * r * 0.6, py + Math.sin(a1) * r * 0.6, pz]);
-        drawFlatArrow(ctx, p1[0], p1[1], p2[0], p2[1], 4);
+        arrow3D(
+          [px + Math.cos(a0) * r * 0.6, py + Math.sin(a0) * r * 0.6, pz],
+          [px + Math.cos(a1) * r * 0.6, py + Math.sin(a1) * r * 0.6, pz],
+        );
       }
     } else if (fieldKind === 'levitate' || fieldKind === 'gravity') {
       for (let k = 0; k < 4; k++) {
         const a = (k * Math.PI * 2) / 4;
         const rx = px + Math.cos(a) * r * 0.4;
         const ry = py + Math.sin(a) * r * 0.4;
-        const pBot = g.px([rx, ry, pz - r * 0.35]);
-        const pTop = g.px([rx, ry, pz + r * 0.35]);
-        drawFlatArrow(ctx, pBot[0], pBot[1], pTop[0], pTop[1], 4);
+        arrow3D([rx, ry, pz - r * 0.35], [rx, ry, pz + r * 0.35]);
       }
     } else if (fieldKind === 'attract' || fieldKind === 'repel') {
       const rIn = r * 0.32;
       const rOut = r * 0.78;
       for (let k = 0; k < 4; k++) {
         const a = (k * Math.PI * 2) / 4 + Math.PI / 4;
-        const pIn = g.px([px + Math.cos(a) * rIn, py + Math.sin(a) * rIn, pz]);
-        const pOut = g.px([px + Math.cos(a) * rOut, py + Math.sin(a) * rOut, pz]);
-        if (fieldKind === 'attract') drawFlatArrow(ctx, pOut[0], pOut[1], pIn[0], pIn[1], 4);
-        else drawFlatArrow(ctx, pIn[0], pIn[1], pOut[0], pOut[1], 4);
+        const pIn = [px + Math.cos(a) * rIn, py + Math.sin(a) * rIn, pz];
+        const pOut = [px + Math.cos(a) * rOut, py + Math.sin(a) * rOut, pz];
+        if (fieldKind === 'attract') arrow3D(pOut, pIn);
+        else arrow3D(pIn, pOut);
       }
     }
   }
 
-  if (detail && !ghost && d.label) {
-    const top = g.px([px, py, pz + r]);
-    ctx.font = '600 9.5px system-ui, sans-serif';
-    ctx.fillStyle = INK;
-    ctx.textAlign = 'center';
-    ctx.fillText(d.label, top[0], top[1] - 4);
+  const topPt = [px, py, pz + r];
+  if (detail && !ghost && g.depth(topPt) >= NEAR_Z) {
+    const top = g.px(topPt);
+    let labelY = top[1] - 4;
+    if (d.hp !== undefined && fieldKind === 'barrier') {
+      const approxW = Math.max(24, Math.min(52, r * g.scaleAt(d.p) * 1.1));
+      drawBarrierHpBar(ctx, top[0], top[1] - 2, d.hp, approxW);
+      labelY -= 7;
+    }
+    if (d.label) {
+      ctx.font = '600 9.5px system-ui, sans-serif';
+      ctx.fillStyle = INK;
+      ctx.textAlign = 'center';
+      ctx.fillText(d.label, top[0], labelY);
+    }
   }
   ctx.restore();
 }
@@ -1655,15 +2114,30 @@ function enqueueVoxels3D(queue, g, d, opts) {
   const eye = g.eye;
 
   const drawQuad = (ctx, q0, q1, q2, q3, fill, stroke) => {
-    const p0 = g.px(q0);
-    const p1 = g.px(q1);
-    const p2 = g.px(q2);
-    const p3 = g.px(q3);
+    const d0 = g.depth(q0);
+    const d1 = g.depth(q1);
+    const d2 = g.depth(q2);
+    const d3 = g.depth(q3);
+    if (d0 < NEAR_Z && d1 < NEAR_Z && d2 < NEAR_Z && d3 < NEAR_Z) return;
     ctx.beginPath();
-    ctx.moveTo(p0[0], p0[1]);
-    ctx.lineTo(p1[0], p1[1]);
-    ctx.lineTo(p2[0], p2[1]);
-    ctx.lineTo(p3[0], p3[1]);
+    if (d0 >= NEAR_Z && d1 >= NEAR_Z && d2 >= NEAR_Z && d3 >= NEAR_Z) {
+      const p0 = g.px(q0);
+      const p1 = g.px(q1);
+      const p2 = g.px(q2);
+      const p3 = g.px(q3);
+      ctx.moveTo(p0[0], p0[1]);
+      ctx.lineTo(p1[0], p1[1]);
+      ctx.lineTo(p2[0], p2[1]);
+      ctx.lineTo(p3[0], p3[1]);
+    } else {
+      const clipped = clipPolyNear3D(g, [q0, q1, q2, q3], NEAR_Z);
+      if (clipped.length < 3) return;
+      clipped.forEach((pt, idx) => {
+        const sp = g.px(pt);
+        if (idx === 0) ctx.moveTo(sp[0], sp[1]);
+        else ctx.lineTo(sp[0], sp[1]);
+      });
+    }
     ctx.closePath();
     ctx.fillStyle = fill;
     ctx.fill();
@@ -1754,6 +2228,24 @@ function enqueueVoxels3D(queue, g, d, opts) {
 // Main World Drawing (2D Spatial, 3D Perspective, 0D Graph)
 // =========================================================================
 
+function findMatchingModifierForZone(d, modifiers) {
+  if (!modifiers || !modifiers.length || !d) return null;
+  if (d.cid !== undefined) {
+    const byId = modifiers.find((m) => m.node === d.cid);
+    if (byId) return byId;
+  }
+  if (!d.p) return null;
+  const fk = inferFieldKind(d);
+  for (const m of modifiers) {
+    if (!m.pos) continue;
+    const dist2 = Math.hypot(d.p[0] - m.pos[0], d.p[1] - m.pos[1], (d.p[2] ?? 0) - (m.pos[2] ?? 0));
+    if (dist2 < 0.35 && (!fk || fk === shortName(m.concept))) {
+      return m;
+    }
+  }
+  return null;
+}
+
 export function drawWorld(ctx, g, panel, drawables, opts = {}) {
   if (panel?.is3d && opts.cam && camDiffers(g.cam, opts.cam)) {
     g = geom(panel, g.x, g.y, g.w, g.h, opts.cam);
@@ -1762,6 +2254,7 @@ export function drawWorld(ctx, g, panel, drawables, opts = {}) {
   const detail = opts.detail !== false;
   const now = opts.now ?? 0;
   const nodeOffsets = opts.nodeOffsets ?? null;
+  const modifiers = opts.modifiers ?? opts.view?.modifiers ?? null;
   const baseAlpha = ghost ? 0.28 : 1;
   const backdrop = inferBackdrop(panel, drawables);
 
@@ -1811,6 +2304,8 @@ export function drawWorld(ctx, g, panel, drawables, opts = {}) {
           draw: (c) => drawSolid3D(c, g, d, { ghost, detail }),
         });
       } else if (d.k === 'zone') {
+        const matchedMod = !ghost ? findMatchingModifierForZone(d, modifiers) : null;
+        if (matchedMod && isNonCircularShape(matchedMod.shape)) continue;
         queue.push({
           depth: g.depth(d.p) + 0.05,
           draw: (c) => drawZone3D(c, g, d, { ghost, detail }),
@@ -1819,10 +2314,18 @@ export function drawWorld(ctx, g, panel, drawables, opts = {}) {
         let sx = 0, sy = 0, sz = 0;
         for (const p of d.pts) { sx += p[0]; sy += p[1]; sz += p[2]; }
         const n = d.pts.length;
+        const center = d.center ?? [sx / n, sy / n, sz / n];
         queue.push({
-          depth: g.depth([sx / n, sy / n, sz / n]) + 0.04,
+          depth: g.depth(center) + 0.04,
           draw: (c) => drawPolygonDrawable(c, g, d.pts, d.c, d.fill, [5, 3], !ghost ? d.label : null, detail, {
             fieldKind: inferFieldKind(d),
+            holePts: d.holePts,
+            hp: !ghost ? d.hp : undefined,
+            shape: d.shape,
+            forward: d.forward,
+            normal: d.normal,
+            center,
+            radius: d.radius,
           }),
         });
       } else if (d.k === 'link') {
@@ -1929,6 +2432,13 @@ export function drawWorld(ctx, g, panel, drawables, opts = {}) {
     } else if (d.k === 'poly') {
       drawPolygonDrawable(ctx, g, d.pts, d.c, d.fill, [5, 3], !ghost ? d.label : null, detail, {
         fieldKind: inferFieldKind(d),
+        holePts: d.holePts,
+        hp: !ghost ? d.hp : undefined,
+        shape: d.shape,
+        forward: d.forward,
+        normal: d.normal,
+        center: d.center,
+        radius: d.radius,
       });
     } else if (d.k === 'link') {
       drawStyledLink(ctx, g, d.a, d.b, d.c, {
@@ -1951,6 +2461,8 @@ export function drawWorld(ctx, g, panel, drawables, opts = {}) {
     } else if (d.k === 'ball') {
       drawBall2D(ctx, g, d, { ghost, detail });
     } else if (d.k === 'zone') {
+      const matchedMod = !ghost ? findMatchingModifierForZone(d, modifiers) : null;
+      if (matchedMod && isNonCircularShape(matchedMod.shape)) continue;
       const [x, y] = g.px(d.p);
       const r = Math.max(2, d.r * g.s);
       const hex = asHex(d.c, '#a78bfa');
@@ -1967,11 +2479,18 @@ export function drawWorld(ctx, g, panel, drawables, opts = {}) {
       if (!ghost && fieldKind) {
         drawFieldMotif2D(ctx, x, y, r, hex, fieldKind, detail);
       }
-      if (detail && !ghost && d.label) {
-        ctx.font = '600 9.5px system-ui, sans-serif';
-        ctx.fillStyle = INK;
-        ctx.textAlign = 'center';
-        ctx.fillText(d.label, x, y - r - 4);
+      if (detail && !ghost) {
+        let labelY = y - r - 4;
+        if (d.hp !== undefined && fieldKind === 'barrier') {
+          drawBarrierHpBar(ctx, x, y - r - 2, d.hp, r * 1.3);
+          labelY -= 7;
+        }
+        if (d.label) {
+          ctx.font = '600 9.5px system-ui, sans-serif';
+          ctx.fillStyle = INK;
+          ctx.textAlign = 'center';
+          ctx.fillText(d.label, x, labelY);
+        }
       }
     }
   }
@@ -2123,18 +2642,48 @@ function drawBall2D(ctx, g, d, { ghost, detail }) {
 function graphEdgeControlPoint(x1, y1, x2, y2, e) {
   const mx = (x1 + x2) * 0.5;
   const my = (y1 + y2) * 0.5;
-  const dx = x2 - x1;
-  const dy = y2 - y1;
+  // Canonical orientation so parallel ties between the same pair bend consistently regardless of direction
+  const flipped = String(e.from ?? '') > String(e.to ?? '');
+  const dx = flipped ? x1 - x2 : x2 - x1;
+  const dy = flipped ? y1 - y2 : y2 - y1;
   const len = Math.hypot(dx, dy) || 1;
   const nx = -dy / len;
   const ny = dx / len;
-  const hash = (e.from.charCodeAt(0) * 13 + e.to.charCodeAt(0) * 7 + (e.kind?.charCodeAt(0) ?? 0)) % 3;
-  const dir = hash === 0 ? 1 : hash === 1 ? -1 : 0.4;
-  const bend =
-    e.kind === 'trust' || e.kind === 'faction' ? Math.min(16, len * 0.08) * dir
-    : e.kind === 'resonance' ? Math.min(15, len * 0.07) * dir
-    : e.kind === 'bridge' ? Math.min(12, len * 0.05) * dir
-    : 0;
+
+  // Distinct signed Bezier bends per Occult TieKind so multi-layer ties separate cleanly
+  if (e.kind === 'bloodline') {
+    const bend = Math.min(26, Math.max(10, len * 0.12));
+    return [mx + nx * bend, my + ny * bend];
+  }
+  if (e.kind === 'covenant') {
+    const bend = -Math.min(24, Math.max(9, len * 0.11));
+    return [mx + nx * bend, my + ny * bend];
+  }
+  if (e.kind === 'curse') {
+    const bend = Math.min(40, Math.max(18, len * 0.21));
+    return [mx + nx * bend, my + ny * bend];
+  }
+  if (e.kind === 'resonance') {
+    const bend = -Math.min(38, Math.max(16, len * 0.19));
+    return [mx + nx * bend, my + ny * bend];
+  }
+
+  // Distinct signed bends for Social edge kinds
+  if (e.kind === 'pact') {
+    const bend = Math.min(18, Math.max(7, len * 0.08));
+    return [mx + nx * bend, my + ny * bend];
+  }
+  if (e.kind === 'bridge') {
+    const bend = -Math.min(20, Math.max(8, len * 0.09));
+    return [mx + nx * bend, my + ny * bend];
+  }
+  if (e.kind === 'faction') {
+    const bend = -Math.min(14, len * 0.06);
+    return [mx + nx * bend, my + ny * bend];
+  }
+  const hash = (String(e.from ?? '').charCodeAt(0) * 13 + String(e.to ?? '').charCodeAt(0) * 7) % 3;
+  const dir = hash === 0 ? 1 : hash === 1 ? -1 : 0.45;
+  const bend = e.kind === 'trust' ? Math.min(16, len * 0.08) * dir : 0;
   return [mx + nx * bend, my + ny * bend];
 }
 
@@ -2184,8 +2733,14 @@ function drawGraph0D(ctx, g, d, opts = {}) {
     const [x1, y1] = posOf(a);
     const [x2, y2] = posOf(b);
     const [cx, cy] = graphEdgeControlPoint(x1, y1, x2, y2, e);
-    edgeLookup.set(`${e.from}|${e.to}`, { x1, y1, cx, cy, x2, y2, e });
-    edgeLookup.set(`${e.to}|${e.from}`, { x1: x2, y1: y2, cx, cy, x2: x1, y2: y1, e });
+    if (e.kind) {
+      edgeLookup.set(`${e.from}|${e.to}|${e.kind}`, { x1, y1, cx, cy, x2, y2, e });
+      edgeLookup.set(`${e.to}|${e.from}|${e.kind}`, { x1: x2, y1: y2, cx, cy, x2: x1, y2: y1, e });
+    }
+    if (!edgeLookup.has(`${e.from}|${e.to}`)) {
+      edgeLookup.set(`${e.from}|${e.to}`, { x1, y1, cx, cy, x2, y2, e });
+      edgeLookup.set(`${e.to}|${e.from}`, { x1: x2, y1: y2, cx, cy, x2: x1, y2: y1, e });
+    }
 
     const colHex = asHex(e.color, '#475569');
     const w = Math.min(1, e.weight ?? 0.5);
@@ -2213,9 +2768,9 @@ function drawGraph0D(ctx, g, d, opts = {}) {
       ctx.lineWidth = 1.25;
       ctx.beginPath();
       ctx.moveTo(x1 + nx, y1 + ny);
-      ctx.lineTo(x2 + nx, y2 + ny);
+      ctx.quadraticCurveTo(cx + nx, cy + ny, x2 + nx, y2 + ny);
       ctx.moveTo(x1 - nx, y1 - ny);
-      ctx.lineTo(x2 - nx, y2 - ny);
+      ctx.quadraticCurveTo(cx - nx, cy - ny, x2 - nx, y2 - ny);
       ctx.stroke();
     } else if (e.kind === 'bridge') {
       ctx.beginPath();
@@ -2228,7 +2783,7 @@ function drawGraph0D(ctx, g, d, opts = {}) {
     } else if (e.kind === 'bloodline') {
       ctx.beginPath();
       ctx.moveTo(x1, y1);
-      ctx.lineTo(x2, y2);
+      ctx.quadraticCurveTo(cx, cy, x2, y2);
       ctx.setLineDash([6, 3]);
       ctx.strokeStyle = '#ef4444';
       ctx.lineWidth = 1.3 + 1.1 * w;
@@ -2236,7 +2791,7 @@ function drawGraph0D(ctx, g, d, opts = {}) {
     } else if (e.kind === 'covenant') {
       ctx.beginPath();
       ctx.moveTo(x1, y1);
-      ctx.lineTo(x2, y2);
+      ctx.quadraticCurveTo(cx, cy, x2, y2);
       ctx.strokeStyle = '#60a5fa';
       ctx.lineWidth = 1.4 + 1.2 * w;
       ctx.stroke();
@@ -2250,7 +2805,7 @@ function drawGraph0D(ctx, g, d, opts = {}) {
     } else if (e.kind === 'curse') {
       ctx.beginPath();
       ctx.moveTo(x1, y1);
-      ctx.lineTo(x2, y2);
+      ctx.quadraticCurveTo(cx, cy, x2, y2);
       ctx.setLineDash([4, 3]);
       ctx.strokeStyle = '#f43f5e';
       ctx.lineWidth = 1.5;
@@ -2272,7 +2827,8 @@ function drawGraph0D(ctx, g, d, opts = {}) {
       const a = byId.get(th.from);
       const b = byId.get(th.to);
       if (!a || !b) continue;
-      const edgeInfo = edgeLookup.get(`${th.from}|${th.to}`);
+      const edgeInfo = (th.kind ? edgeLookup.get(`${th.from}|${th.to}|${th.kind}`) : null)
+        ?? edgeLookup.get(`${th.from}|${th.to}`);
       const [x1, y1] = posOf(a);
       const [x2, y2] = posOf(b);
       const cx = edgeInfo ? edgeInfo.cx : (x1 + x2) * 0.5;
@@ -2353,7 +2909,7 @@ function drawGraph0D(ctx, g, d, opts = {}) {
           ctx.beginPath();
           ctx.arc(x, y, hr, 0, Math.PI * 2);
           ctx.setLineDash([2, 3]);
-          ctx.strokeStyle = '#f59e0b';
+          ctx.strokeStyle = alpha(hHex, 0.75 + 0.25 * str);
           ctx.lineWidth = detail ? 1.6 : 1;
           ctx.stroke();
         } else {
@@ -2460,12 +3016,144 @@ function drawGraph0D(ctx, g, d, opts = {}) {
 // Live Sandbox Overlays (Ripples, Beams, Tethers, Waves, Fields, Carriers, Caster, 3D Aim)
 // =========================================================================
 
-function drawShapedOverlay(ctx, g, item, fillCol, strokeCol, dash) {
+export function drawShapedOverlay(ctx, g, item, fillCol, strokeCol, dash) {
   if (item.pts && item.pts.length >= 2) {
-    drawPolygonDrawable(ctx, g, item.pts, strokeCol, fillCol, dash, null, false);
+    drawPolygonDrawable(ctx, g, item.pts, strokeCol, fillCol, dash, null, false, {
+      holePts: item.holePts,
+      shape: item.shape,
+      forward: item.forward,
+      normal: item.normal,
+      center: item.pos,
+      radius: item.radius,
+    });
     return;
   }
   const shape = item.shape;
+  if (!g.isGraph && g.is3d && shape && item.pos) {
+    const basis = makeSpatialBasis3D(item.forward, item.normal);
+    const { forward: f, side: s, normal: n } = basis;
+    const pos = item.pos;
+
+    if (shape.kind === 'wall') {
+      const ht = Math.max(0.1, (shape.thickness ?? 1) * 0.5);
+      const hw = Math.max(0.2, (shape.width ?? 4) * 0.5);
+      drawWallBox3D(ctx, g, pos, basis, ht, hw, hw, fillCol, strokeCol, dash);
+      return;
+    }
+
+    if (shape.kind === 'ring') {
+      const rOut = Math.max(0.2, shape.outerRadius ?? item.radius ?? 2);
+      const rIn = Math.max(0, Math.min(rOut - 0.05, shape.innerRadius ?? 0.5));
+      const segs = 32;
+      const outer3d = [];
+      const inner3d = [];
+      for (let k = 0; k < segs; k++) {
+        const a = (2 * Math.PI * k) / segs;
+        const ca = Math.cos(a);
+        const sa = Math.sin(a);
+        outer3d.push([
+          pos[0] + (f[0] * ca + s[0] * sa) * rOut,
+          pos[1] + (f[1] * ca + s[1] * sa) * rOut,
+          pos[2] + (f[2] * ca + s[2] * sa) * rOut,
+        ]);
+        if (rIn > 0.05) {
+          inner3d.push([
+            pos[0] + (f[0] * ca + s[0] * sa) * rIn,
+            pos[1] + (f[1] * ca + s[1] * sa) * rIn,
+            pos[2] + (f[2] * ca + s[2] * sa) * rIn,
+          ]);
+        }
+      }
+      const outerClip = clipPolyNear3D(g, outer3d, NEAR_Z);
+      if (outerClip.length < 3) return;
+      const innerClip = inner3d.length >= 3 ? clipPolyNear3D(g, inner3d, NEAR_Z) : [];
+      ctx.save();
+      ctx.beginPath();
+      outerClip.forEach((pt, idx) => {
+        const [px, py] = g.px(pt);
+        if (idx === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      });
+      ctx.closePath();
+      if (innerClip.length >= 3) {
+        innerClip.forEach((pt, idx) => {
+          const [px, py] = g.px(pt);
+          if (idx === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        });
+        ctx.closePath();
+      }
+      if (fillCol) { ctx.fillStyle = fillCol; ctx.fill('evenodd'); }
+      if (strokeCol) {
+        if (dash) ctx.setLineDash(dash);
+        ctx.strokeStyle = strokeCol;
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.restore();
+      return;
+    }
+
+    if (shape.kind === 'polygon') {
+      const sides = Math.floor(shape.sides ?? 0);
+      const rad = Math.max(0.2, shape.radius ?? item.radius ?? 2);
+      if (sides >= 3 && sides < 16) {
+        const verts = [];
+        for (let k = 0; k < sides; k++) {
+          const a = (2 * Math.PI * k) / sides;
+          const ca = Math.cos(a) * rad;
+          const sa = Math.sin(a) * rad;
+          verts.push([
+            pos[0] + f[0] * ca + s[0] * sa,
+            pos[1] + f[1] * ca + s[1] * sa,
+            pos[2] + f[2] * ca + s[2] * sa,
+          ]);
+        }
+        const clipped = clipPolyNear3D(g, verts, NEAR_Z);
+        if (clipped.length < 3) return;
+        ctx.save();
+        ctx.beginPath();
+        clipped.forEach((pt, idx) => {
+          const [px, py] = g.px(pt);
+          if (idx === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        });
+        ctx.closePath();
+        if (fillCol) { ctx.fillStyle = fillCol; ctx.fill(); }
+        if (strokeCol) {
+          if (dash) ctx.setLineDash(dash);
+          ctx.strokeStyle = strokeCol;
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+          // Subtle dashed upper/lower slab outline for 3D prism readability
+          const slab = rad * 0.28;
+          ctx.strokeStyle = alpha(asHex(strokeCol, '#a78bfa'), 0.35);
+          ctx.lineWidth = 0.9;
+          ctx.setLineDash([3, 3]);
+          for (const dir of [-1, 1]) {
+            const cap = verts.map((v) => [
+              v[0] + n[0] * slab * dir,
+              v[1] + n[1] * slab * dir,
+              v[2] + n[2] * slab * dir,
+            ]);
+            strokePolyline3D(ctx, g, cap, true);
+          }
+          ctx.setLineDash([]);
+        }
+        ctx.restore();
+        return;
+      }
+    }
+
+    if (shape.kind === 'cone') {
+      const coneRange = shape.range ?? item.radius ?? 4;
+      const halfAngle = clamp((shape.angle ?? 1.0) * 0.5, 0.05, Math.PI);
+      drawCone3D(ctx, g, pos, item.forward, item.normal, coneRange, halfAngle, fillCol, strokeCol, dash);
+      return;
+    }
+  }
+
   if (!g.isGraph && !g.is3d && shape && item.pos) {
     const [cx, cy] = g.px(item.pos);
     const [fx, fy] = item.forward ? g.dir(item.forward) : [1, 0];
@@ -2559,13 +3247,21 @@ function drawShapedOverlay(ctx, g, item, fillCol, strokeCol, dash) {
 }
 
 function drawRing3D(ctx, g, center, radius, segs = 28) {
-  ctx.beginPath();
-  for (let i = 0; i <= segs; i++) {
+  const pts = [];
+  for (let i = 0; i < segs; i++) {
     const a = (i * Math.PI * 2) / segs;
-    const [sx, sy] = g.px([center[0] + Math.cos(a) * radius, center[1] + Math.sin(a) * radius, center[2]]);
-    if (i === 0) ctx.moveTo(sx, sy);
-    else ctx.lineTo(sx, sy);
+    pts.push([center[0] + Math.cos(a) * radius, center[1] + Math.sin(a) * radius, center[2]]);
   }
+  const clipped = clipPolyNear3D(g, pts, NEAR_Z);
+  ctx.beginPath();
+  if (clipped.length < 3) return false;
+  clipped.forEach((pt, idx) => {
+    const [sx, sy] = g.px(pt);
+    if (idx === 0) ctx.moveTo(sx, sy);
+    else ctx.lineTo(sx, sy);
+  });
+  ctx.closePath();
+  return true;
 }
 
 /** Live Game Sandbox overlays: crisp flat ripples, beams, tethers, waves, fields, carriers, caster & 3D aim reticle. */
@@ -2574,17 +3270,20 @@ export function drawLiveOverlays(ctx, g, panel, frame, opts = {}) {
     g = geom(panel, g.x, g.y, g.w, g.h, opts.cam);
   }
   const { mouseWorld = null, mouse3d = null, nodeOffsets = null } = opts;
+  const resolveOverlayPos = (item) => {
+    if (g.isGraph && nodeOffsets && item?.actorId && nodeOffsets.has(item.actorId)) {
+      const ov = nodeOffsets.get(item.actorId);
+      return [ov[0], ov[1], 0];
+    }
+    return item?.pos ?? null;
+  };
   ctx.save();
 
   // 1. Clean crisp expanding ripples
   for (const r of frame.ripples ?? []) {
-    let rPos = r.pos;
-    if (g.isGraph && nodeOffsets && r.actorId && nodeOffsets.has(r.actorId)) {
-      const ov = nodeOffsets.get(r.actorId);
-      rPos = [ov[0], ov[1], 0];
-    }
+    const rPos = resolveOverlayPos(r);
     if (!rPos) continue;
-    if (g.is3d && g.depth(rPos) < 0.25) continue;
+    if (g.is3d && g.depth(rPos) < NEAR_Z) continue;
     const [x, y] = g.px(rPos);
     const p = clamp(r.age / Math.max(0.05, r.ttl), 0, 1);
     const fade = 1 - p;
@@ -2604,12 +3303,13 @@ export function drawLiveOverlays(ctx, g, panel, frame, opts = {}) {
     const hex = asHex(col, '#e6edf3');
 
     if (g.is3d) {
-      drawRing3D(ctx, g, rPos, worldRad, 24);
-      ctx.fillStyle = alpha(hex, 0.10 * fade);
-      ctx.fill();
-      ctx.strokeStyle = alpha(hex, 0.88 * fade);
-      ctx.lineWidth = kind === 'rest' || kind === 'join' ? 2 : 1.4;
-      ctx.stroke();
+      if (drawRing3D(ctx, g, rPos, worldRad, 24)) {
+        ctx.fillStyle = alpha(hex, 0.10 * fade);
+        ctx.fill();
+        ctx.strokeStyle = alpha(hex, 0.88 * fade);
+        ctx.lineWidth = kind === 'rest' || kind === 'join' ? 2 : 1.4;
+        ctx.stroke();
+      }
     } else {
       ctx.beginPath();
       ctx.arc(x, y, baseR, 0, Math.PI * 2);
@@ -2640,14 +3340,23 @@ export function drawLiveOverlays(ctx, g, panel, frame, opts = {}) {
       const from = bm.from ?? bm.a ?? bm.pos;
       const to = bm.to ?? bm.b ?? bm.end;
       if (!from || !to) continue;
-      if (g.is3d && (g.depth(from) < 0.2 || g.depth(to) < 0.2)) continue;
+      const seg = g.is3d ? clipSegNear3D(g, from, to, NEAR_Z) : [from, to];
+      if (!seg) continue;
+      const mid = [
+        (seg[0][0] + seg[1][0]) * 0.5,
+        (seg[0][1] + seg[1][1]) * 0.5,
+        (seg[0][2] + seg[1][2]) * 0.5,
+      ];
+      const localScale = g.is3d ? g.scaleAt(mid) : g.s;
+      const rawW = Number.isFinite(bm.width) ? bm.width : 0.14;
+      const pxWidth = Math.max(2.0, Math.min(8, rawW * localScale));
       const hex = asHex(bm.color ?? conceptColor(bm.measure ?? bm.concept ?? 'electric'), '#fde047');
       const a = bm.alpha !== undefined ? clamp(bm.alpha, 0.15, 1) : 0.9;
       const isChain = String(bm.concept ?? '').includes('chain') || bm.kind === 'chain';
       ctx.save();
       ctx.globalAlpha *= a;
-      drawStyledLink(ctx, g, from, to, hex, {
-        width: bm.width ?? 1.8,
+      drawStyledLink(ctx, g, seg[0], seg[1], hex, {
+        width: pxWidth,
         kind: isChain ? 'chain' : 'beam',
         detail: true,
       });
@@ -2658,8 +3367,10 @@ export function drawLiveOverlays(ctx, g, panel, frame, opts = {}) {
       const a = th.a ?? th.from;
       const b = th.b ?? th.to;
       if (!a || !b) continue;
+      const seg = g.is3d ? clipSegNear3D(g, a, b, NEAR_Z) : [a, b];
+      if (!seg) continue;
       const hex = asHex(th.color ?? conceptColor(th.measure ?? th.concept ?? 'tether'), '#22d3ee');
-      drawStyledLink(ctx, g, a, b, hex, {
+      drawStyledLink(ctx, g, seg[0], seg[1], hex, {
         dashed: true,
         label: th.label ?? null,
         detail: true,
@@ -2670,18 +3381,19 @@ export function drawLiveOverlays(ctx, g, panel, frame, opts = {}) {
     for (const wv of v.waves ?? []) {
       const center = wv.pos ?? wv.center;
       if (!center) continue;
-      if (g.is3d && g.depth(center) < 0.25) continue;
       const worldRad = Math.max(0.15, wv.radius ?? 1);
+      if (g.is3d && g.depth(center) < NEAR_Z - worldRad) continue;
       const maxR = Math.max(wv.maxRadius ?? wv.radius ?? 1, 0.1);
       const frac = clamp((wv.radius ?? 0) / maxR, 0, 1);
       const fade = Math.max(0.25, 1 - 0.65 * frac);
       const hex = asHex(wv.color ?? conceptColor(wv.measure ?? wv.concept ?? 'wave'), '#e879f9');
 
       if (g.is3d) {
-        drawRing3D(ctx, g, center, worldRad, 32);
-        ctx.strokeStyle = alpha(hex, 0.92 * fade);
-        ctx.lineWidth = 1.8;
-        ctx.stroke();
+        if (drawRing3D(ctx, g, center, worldRad, 32)) {
+          ctx.strokeStyle = alpha(hex, 0.92 * fade);
+          ctx.lineWidth = 1.8;
+          ctx.stroke();
+        }
       } else {
         const [x, y] = g.px(center);
         const rad = Math.max(3, worldRad * g.s);
@@ -2696,44 +3408,85 @@ export function drawLiveOverlays(ctx, g, panel, frame, opts = {}) {
 
   // 3. Active emitters, modifiers, gates, joins
   for (const em of v.emitters ?? []) {
-    if (!em.pos) continue;
+    const pos = resolveOverlayPos(em);
+    if (!pos) continue;
     const col = conceptColor(em.parts?.[0]?.concept ?? em.measure ?? em.concept, em.parts?.[0]?.sign ?? 1);
     const c = asHex(col, '#ffffff');
-    drawShapedOverlay(ctx, g, em, alpha(c, 0.14), alpha(c, 0.88), null);
+    drawShapedOverlay(ctx, g, pos === em.pos ? em : { ...em, pos }, alpha(c, 0.14), alpha(c, 0.88), null);
   }
   for (const m of v.modifiers ?? []) {
     if (!m.pos || g.isGraph) continue;
-    const col = conceptColor(m.concept);
+    const mConcept = shortName(m.concept);
+    const matchedDraw = (frame.draw ?? []).find((d) => {
+      if (d.k !== 'zone' && d.k !== 'poly') return false;
+      if (d.cid !== undefined && m.node !== undefined && d.cid === m.node) return true;
+      const dp = d.k === 'zone' ? d.p : d.center;
+      if (dp && Math.hypot(dp[0] - m.pos[0], dp[1] - m.pos[1], (dp[2] ?? 0) - (m.pos[2] ?? 0)) < 0.35) {
+        const dk = inferFieldKind(d);
+        return !dk || dk === mConcept;
+      }
+      return d.k === 'poly' && d.label && d.label.startsWith(mConcept);
+    });
+    // Skip duplicate overlay when drawWorld already rendered this exact shaped poly or matching circular zone
+    if (matchedDraw && (matchedDraw.k === 'poly' || !isNonCircularShape(m.shape))) {
+      continue;
+    }
+
+    const drawPos = matchedDraw?.p ?? m.pos;
+    const col = mConcept === 'barrier' && m.measure
+      ? conceptColor(m.measure)
+      : conceptColor(m.concept);
     const c = asHex(col, '#ffffff');
-    drawShapedOverlay(ctx, g, m, alpha(c, 0.08), c, [5, 4]);
-    const hasWorldZone = (frame.draw ?? []).some(
-      (d) =>
-        (d.k === 'zone' && d.p && Math.hypot(d.p[0] - m.pos[0], d.p[1] - m.pos[1]) < 0.25) ||
-        (d.k === 'poly' && d.label && d.label.startsWith(shortName(m.concept))),
+    const isBarrier = mConcept === 'barrier';
+    drawShapedOverlay(
+      ctx,
+      g,
+      drawPos === m.pos ? m : { ...m, pos: drawPos },
+      alpha(c, 0.09),
+      c,
+      isBarrier ? null : [5, 4],
     );
-    if (!hasWorldZone) {
-      const strText = Number.isFinite(m.strength)
-        ? ` ${m.strength > 0 ? '+' : ''}${m.strength.toFixed(2)}`
-        : '';
-      label(ctx, g, m.pos, m.radius ?? 1, `${shortName(m.concept)}${strText}`);
+    if (!g.is3d || g.depth(drawPos) >= NEAR_Z) {
+      if (matchedDraw?.hp !== undefined && isBarrier) {
+        const [sx, sy] = g.px(drawPos);
+        const sc = g.is3d ? g.scaleAt(drawPos) : g.s;
+        const topOff = Math.max(8, (m.radius ?? 1) * sc);
+        drawBarrierHpBar(ctx, sx, sy - topOff - 2, matchedDraw.hp, topOff * 1.1);
+        const lbl = matchedDraw.label ?? `barrier(${m.measure ?? 'mana'})`;
+        ctx.font = '600 9.5px system-ui, sans-serif';
+        ctx.fillStyle = INK;
+        ctx.textAlign = 'center';
+        ctx.fillText(lbl, sx, sy - topOff - 10);
+      } else {
+        const strText = Number.isFinite(m.strength)
+          ? ` ${m.strength > 0 ? '+' : ''}${m.strength.toFixed(2)}`
+          : '';
+        label(ctx, g, drawPos, m.radius ?? 1, matchedDraw?.label ?? `${mConcept}${strText}`);
+      }
     }
   }
   for (const gt of v.gates ?? []) {
-    if (!gt.pos) continue;
-    const [x, y] = g.px(gt.pos);
+    const pos = resolveOverlayPos(gt);
+    if (!pos) continue;
+    if (g.is3d && g.depth(pos) < NEAR_Z && !gt.shape) continue;
     if (!g.isGraph) {
-      drawShapedOverlay(ctx, g, gt, alpha('#fde047', 0.04), alpha('#fde68a', 0.72), [2, 3]);
+      drawShapedOverlay(ctx, g, pos === gt.pos ? gt : { ...gt, pos }, alpha('#fde047', 0.04), alpha('#fde68a', 0.72), [2, 3]);
     }
-    ctx.beginPath();
-    ctx.arc(x, y, g.isGraph ? 22 : 9, -Math.PI / 2, -Math.PI / 2 + 2 * Math.PI * (gt.ready ?? 1));
-    ctx.strokeStyle = '#fde68a';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    if (!g.isGraph) label(ctx, g, gt.pos, gt.radius ?? 1, `gate:${gt.trigger}`);
+    if (!g.is3d || g.depth(pos) >= NEAR_Z) {
+      const [x, y] = g.px(pos);
+      ctx.beginPath();
+      ctx.arc(x, y, g.isGraph ? 22 : 9, -Math.PI / 2, -Math.PI / 2 + 2 * Math.PI * (gt.ready ?? 1));
+      ctx.strokeStyle = '#fde68a';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      if (!g.isGraph) label(ctx, g, pos, gt.radius ?? 1, `gate:${gt.trigger}`);
+    }
   }
   for (const j of v.joins ?? []) {
-    if (!j.pos) continue;
-    const [x, y] = g.px(j.pos);
+    const pos = resolveOverlayPos(j);
+    if (!pos) continue;
+    if (g.is3d && g.depth(pos) < NEAR_Z) continue;
+    const [x, y] = g.px(pos);
     ctx.strokeStyle = '#f472b6';
     ctx.lineWidth = 1.6;
     ctx.beginPath();
@@ -2753,11 +3506,10 @@ export function drawLiveOverlays(ctx, g, panel, frame, opts = {}) {
       if (c.trail && c.trail.length > 1) {
         ctx.lineCap = 'round';
         for (let i = 1; i < c.trail.length; i++) {
-          const p1 = c.trail[i - 1];
-          const p2 = c.trail[i];
-          if (g.is3d && (g.depth(p1) < 0.25 || g.depth(p2) < 0.25)) continue;
-          const [x1, y1] = g.px(p1);
-          const [x2, y2] = g.px(p2);
+          const seg = g.is3d ? clipSegNear3D(g, c.trail[i - 1], c.trail[i], NEAR_Z) : [c.trail[i - 1], c.trail[i]];
+          if (!seg) continue;
+          const [x1, y1] = g.px(seg[0]);
+          const [x2, y2] = g.px(seg[1]);
           const frac = i / c.trail.length;
           ctx.beginPath();
           ctx.moveTo(x1, y1);
@@ -2769,7 +3521,7 @@ export function drawLiveOverlays(ctx, g, panel, frame, opts = {}) {
         ctx.lineCap = 'butt';
       }
       if (!c.pos) continue;
-      if (g.is3d && g.depth(c.pos) < 0.25) continue;
+      if (g.is3d && g.depth(c.pos) < NEAR_Z) continue;
       if (g.is3d) {
         draw3DDropShadow(ctx, g, c.pos, Math.max(0.16, c.radius ?? 0.16));
       }
@@ -2796,39 +3548,61 @@ export function drawLiveOverlays(ctx, g, panel, frame, opts = {}) {
         draw3DDropShadow(ctx, g, cPos, 0.36);
       }
 
-      if (g.is3d && mouse3d?.pos && g.depth(mouse3d.pos) > 0.2) {
+      if (g.is3d && mouse3d?.pos && g.depth(mouse3d.pos) >= NEAR_Z) {
         // ---- Immediate 60 FPS 3D Aim Reticle + Ground Drop-Line ----
         const aimPos = mouse3d.pos;
         const isLocked = Boolean(mouse3d.hitKind && mouse3d.hitKind !== 'plane');
         const aimCol = isLocked ? '#34d399' : '#38bdf8';
         const [mx, my] = g.px(aimPos);
         const footPos = [aimPos[0], aimPos[1], g.groundZ];
-        const [fx, fy] = g.px(footPos);
 
         // Vertical drop-line straight down to ground grid z = z0
         if (Math.abs(aimPos[2] - g.groundZ) > 0.04) {
-          ctx.beginPath();
-          ctx.moveTo(mx, my);
-          ctx.lineTo(fx, fy);
-          ctx.setLineDash([3, 3]);
-          ctx.strokeStyle = alpha(aimCol, 0.7);
-          ctx.lineWidth = 1;
-          ctx.stroke();
-          ctx.setLineDash([]);
+          const dropSeg = clipSegNear3D(g, aimPos, footPos, NEAR_Z);
+          if (dropSeg) {
+            const [d1x, d1y] = g.px(dropSeg[0]);
+            const [d2x, d2y] = g.px(dropSeg[1]);
+            ctx.beginPath();
+            ctx.moveTo(d1x, d1y);
+            ctx.lineTo(d2x, d2y);
+            ctx.setLineDash([3, 3]);
+            ctx.strokeStyle = alpha(aimCol, 0.7);
+            ctx.lineWidth = 1;
+            ctx.stroke();
+            ctx.setLineDash([]);
+          }
         }
 
         // Small flat ground cross (`+`) on floor grid for instant 3D depth perception
         const crossR = 0.35;
-        const gx1 = g.px([aimPos[0] - crossR, aimPos[1], g.groundZ]);
-        const gx2 = g.px([aimPos[0] + crossR, aimPos[1], g.groundZ]);
-        const gy1 = g.px([aimPos[0], aimPos[1] - crossR, g.groundZ]);
-        const gy2 = g.px([aimPos[0], aimPos[1] + crossR, g.groundZ]);
-        ctx.beginPath();
-        ctx.moveTo(gx1[0], gx1[1]); ctx.lineTo(gx2[0], gx2[1]);
-        ctx.moveTo(gy1[0], gy1[1]); ctx.lineTo(gy2[0], gy2[1]);
-        ctx.strokeStyle = alpha(aimCol, 0.85);
-        ctx.lineWidth = 1.25;
-        ctx.stroke();
+        const crossSegX = clipSegNear3D(
+          g,
+          [aimPos[0] - crossR, aimPos[1], g.groundZ],
+          [aimPos[0] + crossR, aimPos[1], g.groundZ],
+          NEAR_Z,
+        );
+        const crossSegY = clipSegNear3D(
+          g,
+          [aimPos[0], aimPos[1] - crossR, g.groundZ],
+          [aimPos[0], aimPos[1] + crossR, g.groundZ],
+          NEAR_Z,
+        );
+        if (crossSegX || crossSegY) {
+          ctx.beginPath();
+          if (crossSegX) {
+            const gx1 = g.px(crossSegX[0]);
+            const gx2 = g.px(crossSegX[1]);
+            ctx.moveTo(gx1[0], gx1[1]); ctx.lineTo(gx2[0], gx2[1]);
+          }
+          if (crossSegY) {
+            const gy1 = g.px(crossSegY[0]);
+            const gy2 = g.px(crossSegY[1]);
+            ctx.moveTo(gy1[0], gy1[1]); ctx.lineTo(gy2[0], gy2[1]);
+          }
+          ctx.strokeStyle = alpha(aimCol, 0.85);
+          ctx.lineWidth = 1.25;
+          ctx.stroke();
+        }
 
         // Thin crisp dashed sightline from caster.pos directly to mouse3d.pos
         if (casterVisible) {
@@ -2880,10 +3654,11 @@ export function drawLiveOverlays(ctx, g, panel, frame, opts = {}) {
           ctx.moveTo(mx, my + 6); ctx.lineTo(mx, my + 13);
           ctx.stroke();
         } else {
-          drawRing3D(ctx, g, aimPos, 0.42, 20);
-          ctx.strokeStyle = alpha(aimCol, 0.65);
-          ctx.lineWidth = 1.1;
-          ctx.stroke();
+          if (drawRing3D(ctx, g, aimPos, 0.42, 20)) {
+            ctx.strokeStyle = alpha(aimCol, 0.65);
+            ctx.lineWidth = 1.1;
+            ctx.stroke();
+          }
 
           ctx.strokeStyle = aimCol;
           ctx.lineWidth = 1.3;
@@ -3019,31 +3794,23 @@ function bar(ctx, h, hp) {
 export function region(ctx, g, p, forward, radius, coneCos, fill, stroke, dash) {
   if (!p) return;
   if (g.is3d) {
-    if (g.depth(p) < 0.25) return;
     const rad = Math.max(0.15, radius ?? 1);
-    ctx.save();
+    if (g.depth(p) < NEAR_Z - rad) return;
     if (coneCos > -0.999 && forward) {
-      const a0 = Math.atan2(forward[1], forward[0]);
       const half = Math.acos(clamp(coneCos, -1, 1));
-      const [cx, cy] = g.px(p);
-      ctx.beginPath();
-      ctx.moveTo(cx, cy);
-      for (let i = 0; i <= 16; i++) {
-        const a = a0 - half + (2 * half * i) / 16;
-        const [sx, sy] = g.px([p[0] + Math.cos(a) * rad, p[1] + Math.sin(a) * rad, p[2]]);
-        ctx.lineTo(sx, sy);
-      }
-      ctx.closePath();
-    } else {
-      drawRing3D(ctx, g, p, rad, 24);
+      drawCone3D(ctx, g, p, forward, null, rad, half, fill, stroke, dash);
+      return;
     }
-    if (fill) { ctx.fillStyle = fill; ctx.fill(); }
-    if (stroke) {
-      if (dash) ctx.setLineDash(dash);
-      ctx.strokeStyle = stroke;
-      ctx.lineWidth = 1.3;
-      ctx.stroke();
-      ctx.setLineDash([]);
+    ctx.save();
+    if (drawRing3D(ctx, g, p, rad, 24)) {
+      if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+      if (stroke) {
+        if (dash) ctx.setLineDash(dash);
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = 1.3;
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
     }
     ctx.restore();
     return;
@@ -3076,6 +3843,8 @@ export function region(ctx, g, p, forward, radius, coneCos, fill, stroke, dash) 
 }
 
 function label(ctx, g, p, radius, text) {
+  if (!p) return;
+  if (g.is3d && g.depth(p) < NEAR_Z) return;
   const [x, y] = g.px(p);
   const scale = g.is3d ? g.scaleAt(p) : g.s;
   ctx.font = '600 9.5px system-ui, sans-serif';

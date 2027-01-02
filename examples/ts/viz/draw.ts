@@ -3,7 +3,9 @@
  * 0D graph worlds (`social` & `occult`) with full OGMR v1.0.0 material, surface, thermal,
  * barrier, field, tether, institution, sympathetic-tie, and summon visualization.
  */
+import type { SpatialLocusData, SpatialShape } from '../kits/locus.ts';
 import { polygonVertices } from '../kits/physical-shapes.ts';
+import { makeSpatialFrame } from '../kits/spatial.ts';
 import { clamp } from '../kits/util.ts';
 import type { Vec3 } from '../kits/vec.ts';
 import type { KinematicWorld } from '../worlds/kinematic/world.ts';
@@ -66,10 +68,18 @@ export interface Link {
 export interface Poly {
   k: 'poly';
   pts: Vec3[];
+  holePts?: Vec3[];
   c: string;
   fill?: string;
   label?: string;
   fieldKind?: string;
+  hp?: number;
+  cid?: number;
+  shape?: SpatialShape;
+  forward?: Vec3;
+  normal?: Vec3;
+  center?: Vec3;
+  radius?: number;
 }
 
 export interface Grid2 {
@@ -101,6 +111,8 @@ export interface Zone {
   c: string;
   label: string;
   fieldKind?: string;
+  hp?: number;
+  cid?: number;
 }
 
 export interface Callout {
@@ -110,6 +122,7 @@ export interface Callout {
   c: string;
   age?: number;
   ttl?: number;
+  actorId?: string;
 }
 
 /** 0D Graph drawable: nodes placed purely via UI layout hints `[0..1, 0..1]`. */
@@ -122,6 +135,7 @@ export interface Graph0DNode {
   x: number;
   y: number;
   bars: Array<{ label: string; value: number; max: number; color: string; signed?: boolean }>;
+  stats?: Array<{ label: string; value: number; color: string; delta?: number }>;
   halos: Array<{ label: string; strength: number; color: string }>;
   isSummon?: boolean;
 }
@@ -214,17 +228,27 @@ const FIELD_COLOR: Record<string, string> = {
 const BARRIER_COLOR: Record<string, string> = {
   mana: '#38bdf8',
   arcane: '#38bdf8',
-  solid: '#94a3b8',
-  stone: '#9ca3af',
-  wood: '#b45309',
-  metal: '#cbd5e1',
-  ice: '#67e8f9',
-  frost: '#7dd3fc',
+  kinetic: '#e5e7eb',
+  damage: '#ef4444',
+  cohesion: '#86efac',
   heat: '#fb923c',
   fire: '#ff5a1f',
+  frost: '#7dd3fc',
   electric: '#facc15',
   radiance: '#fef08a',
-  cohesion: '#86efac',
+  solid: '#94a3b8',
+  stone: '#9ca3af',
+  water: '#3b82f6',
+  ice: '#67e8f9',
+  wood: '#b45309',
+  metal: '#cbd5e1',
+  oil: '#b45309',
+  lava: '#f97316',
+  acid: '#bef264',
+  poison: '#22c55e',
+  gunpowder: '#a1a1aa',
+  blood: '#dc2626',
+  slime: '#84cc16',
 };
 
 const RIGID_MAT_COLOR: Record<string, string> = {
@@ -272,6 +296,7 @@ function wallSegmentPoly(
   c: string,
   label: string,
   fieldKind = 'barrier',
+  extra?: { hp?: number; cid?: number },
 ): Poly {
   const dx = x2 - x1;
   const dy = y2 - y1;
@@ -289,30 +314,178 @@ function wallSegmentPoly(
     c,
     label,
     fieldKind,
+    center: [(x1 + x2) * 0.5, (y1 + y2) * 0.5, 0],
+    radius: Math.max(halfThick, len * 0.5),
+    ...(extra?.hp !== undefined ? { hp: extra.hp } : {}),
+    ...(extra?.cid !== undefined ? { cid: extra.cid } : {}),
   };
+}
+
+function buildRingLoop(
+  center: Vec3,
+  forward: Vec3,
+  side: Vec3,
+  radius: number,
+  segments = 28,
+): Vec3[] {
+  const verts: Vec3[] = [];
+  for (let k = 0; k < segments; k++) {
+    const theta = (2 * Math.PI * k) / segments;
+    const cf = Math.cos(theta) * radius;
+    const sf = Math.sin(theta) * radius;
+    verts.push([
+      center[0] + forward[0] * cf + side[0] * sf,
+      center[1] + forward[1] * cf + side[1] * sf,
+      center[2] + forward[2] * cf + side[2] * sf,
+    ]);
+  }
+  return verts;
+}
+
+function pushShapedDrawable(
+  out: Drawable[],
+  spec: {
+    center: Vec3;
+    radius: number;
+    c: string;
+    label: string;
+    fieldKind: string;
+    dims: 2 | 3;
+    locus?: SpatialLocusData;
+    innerRadius?: number;
+    hp?: number;
+    cid?: number;
+  },
+): void {
+  const { center, radius, c, label, fieldKind, dims, locus, innerRadius, hp, cid } = spec;
+  const shape = locus?.shape;
+
+  if (locus && shape && shape.kind !== 'point') {
+    const liveLocus: SpatialLocusData = {
+      ...locus,
+      pos: [center[0], center[1], center[2]],
+    };
+    if (shape.kind === 'ring') {
+      const rOut = Math.max(0.15, shape.outerRadius || radius);
+      const rIn = Math.max(0, Math.min(rOut - 0.05, shape.innerRadius));
+      const { forward, side } = makeSpatialFrame(liveLocus.forward, liveLocus.normal, dims);
+      const pts = buildRingLoop(center, forward, side, rOut, 28);
+      const holePts = rIn > 0.05 ? buildRingLoop(center, forward, side, rIn, 24) : undefined;
+      out.push({
+        k: 'poly',
+        pts,
+        ...(holePts ? { holePts } : {}),
+        c,
+        label,
+        fieldKind,
+        shape,
+        forward: [...liveLocus.forward] as Vec3,
+        normal: [...liveLocus.normal] as Vec3,
+        center: [...center] as Vec3,
+        radius: rOut,
+        ...(hp !== undefined ? { hp } : {}),
+        ...(cid !== undefined ? { cid } : {}),
+      });
+      return;
+    }
+
+    if (shape.kind === 'polygon') {
+      const sides = Math.floor(shape.sides);
+      if (sides >= 3 && sides < 16) {
+        const pts = polygonVertices(liveLocus, dims);
+        if (pts.length >= 3) {
+          out.push({
+            k: 'poly',
+            pts,
+            c,
+            label,
+            fieldKind,
+            shape,
+            forward: [...liveLocus.forward] as Vec3,
+            normal: [...liveLocus.normal] as Vec3,
+            center: [...center] as Vec3,
+            radius: Math.max(0.15, shape.radius || radius),
+            ...(hp !== undefined ? { hp } : {}),
+            ...(cid !== undefined ? { cid } : {}),
+          });
+          return;
+        }
+      }
+      // Circular polygon (sides < 3 or >= 16) falls through to Zone cleanly.
+    } else if (shape.kind === 'wall' || shape.kind === 'cone') {
+      const pts = polygonVertices(liveLocus, dims);
+      if (pts.length >= 3) {
+        out.push({
+          k: 'poly',
+          pts,
+          c,
+          label,
+          fieldKind,
+          shape,
+          forward: [...liveLocus.forward] as Vec3,
+          normal: [...liveLocus.normal] as Vec3,
+          center: [...center] as Vec3,
+          radius: shape.kind === 'cone' ? Math.max(0.15, shape.range || radius) : Math.max(0.15, radius),
+          ...(hp !== undefined ? { hp } : {}),
+          ...(cid !== undefined ? { cid } : {}),
+        });
+        return;
+      }
+    }
+  } else if (innerRadius !== undefined && innerRadius > 0.05 && innerRadius < radius - 0.05) {
+    const pts = buildRingLoop(center, [1, 0, 0], [0, 1, 0], radius, 28);
+    const holePts = buildRingLoop(center, [1, 0, 0], [0, 1, 0], innerRadius, 24);
+    out.push({
+      k: 'poly',
+      pts,
+      holePts,
+      c,
+      label,
+      fieldKind,
+      shape: { kind: 'ring', innerRadius, outerRadius: radius },
+      center: [...center] as Vec3,
+      radius,
+      ...(hp !== undefined ? { hp } : {}),
+      ...(cid !== undefined ? { cid } : {}),
+    });
+    return;
+  }
+
+  out.push({
+    k: 'zone',
+    p: [...center] as Vec3,
+    r: radius,
+    c,
+    label,
+    fieldKind,
+    ...(hp !== undefined ? { hp } : {}),
+    ...(cid !== undefined ? { cid } : {}),
+  });
 }
 
 function push3DFieldDrawable(
   out: Drawable[],
   field: {
+    channelId?: number;
     kind: string;
     center: Vec3;
     radius: number;
     strength: number;
-    locus?: Parameters<typeof polygonVertices>[0];
+    locus?: SpatialLocusData;
   },
 ): void {
   const c = FIELD_COLOR[field.kind] ?? '#a78bfa';
   const label = `${field.kind} ${field.strength.toFixed(1)}`;
-  const shape = field.locus?.shape;
-  if (field.locus && shape && shape.kind !== 'point') {
-    const pts = polygonVertices(field.locus, 3);
-    if (pts.length >= 3) {
-      out.push({ k: 'poly', pts, c, label, fieldKind: field.kind });
-      return;
-    }
-  }
-  out.push({ k: 'zone', p: [...field.center] as Vec3, r: field.radius, c, label, fieldKind: field.kind });
+  pushShapedDrawable(out, {
+    center: [...field.center] as Vec3,
+    radius: field.radius,
+    c,
+    label,
+    fieldKind: field.kind,
+    dims: 3,
+    ...(field.locus ? { locus: field.locus } : {}),
+    ...(field.channelId !== undefined ? { cid: field.channelId } : {}),
+  });
 }
 
 interface WorldCalloutEntry {
@@ -429,7 +602,16 @@ function appendCalloutsFromWorld(
           ? entry.c
           : '#fde047';
 
-    out.push({ k: 'callout', p, text, c, age, ttl: 1 });
+    const actorId = entry.actorId ?? entry.entityId ?? entry.nodeId;
+    out.push({
+      k: 'callout',
+      p,
+      text,
+      c,
+      age,
+      ttl: 1,
+      ...(actorId ? { actorId } : {}),
+    });
   }
 }
 
@@ -528,21 +710,42 @@ function rpg(w: RpgWorld): WorldLook {
 
       // Active persistent spatial fields
       for (const f of w.fields.values()) {
-        out.push({
-          k: 'zone',
-          p: [f.x * TILE, f.y * TILE, 0],
-          r: f.radius * TILE,
+        const fLocus = (f as typeof f & { locus?: SpatialLocusData }).locus;
+        pushShapedDrawable(out, {
+          center: [f.x * TILE, f.y * TILE, 0],
+          radius: f.radius * TILE,
           c: FIELD_COLOR[f.kind] ?? '#a78bfa',
           label: `${f.kind} ${f.strength.toFixed(1)}`,
           fieldKind: f.kind,
+          dims: 2,
+          ...(fLocus ? { locus: fLocus } : {}),
+          ...(f.innerRadius && f.innerRadius > 0 ? { innerRadius: f.innerRadius * TILE } : {}),
+          cid: f.id,
         });
       }
 
-      // Standalone barriers (domes and wall segments)
+      // Barriers (standalone & entity-bound domes, walls, sectors, polygons) with live radius & HP bar
       for (const bar of w.barriers.values()) {
-        if (bar.entityId !== undefined || bar.hp <= 0) continue;
+        if (bar.hp <= 0) continue;
         const c = BARRIER_COLOR[bar.element] ?? '#22d3ee';
-        if (bar.x2 !== undefined && bar.y2 !== undefined) {
+        const hpFrac = clamp(bar.hp / Math.max(1, bar.maxHp), 0, 1);
+        const owner = bar.entityId !== undefined ? w.getEntity(bar.entityId) : undefined;
+        const cx = (owner && owner.hp > 0 ? owner.x : bar.x) * TILE;
+        const cy = (owner && owner.hp > 0 ? owner.y : bar.y) * TILE;
+        const barLocus = (bar as typeof bar & { locus?: SpatialLocusData }).locus;
+        if (barLocus?.shape && barLocus.shape.kind !== 'point') {
+          pushShapedDrawable(out, {
+            center: [cx, cy, 0],
+            radius: bar.radius * TILE,
+            c,
+            label: `barrier(${bar.element}) ${Math.round(bar.hp)}`,
+            fieldKind: 'barrier',
+            dims: 2,
+            locus: barLocus,
+            hp: hpFrac,
+            cid: bar.channelId,
+          });
+        } else if (bar.x2 !== undefined && bar.y2 !== undefined) {
           out.push(
             wallSegmentPoly(
               bar.x * TILE,
@@ -553,16 +756,19 @@ function rpg(w: RpgWorld): WorldLook {
               c,
               `barrier ${Math.round(bar.hp)}`,
               'barrier',
+              { hp: hpFrac, cid: bar.channelId },
             ),
           );
         } else {
-          out.push({
-            k: 'zone',
-            p: [bar.x * TILE, bar.y * TILE, 0],
-            r: bar.radius * TILE,
+          pushShapedDrawable(out, {
+            center: [cx, cy, 0],
+            radius: bar.radius * TILE,
             c,
             label: `barrier(${bar.element}) ${Math.round(bar.hp)}`,
             fieldKind: 'barrier',
+            dims: 2,
+            hp: hpFrac,
+            cid: bar.channelId,
           });
         }
       }
@@ -673,29 +879,64 @@ function rigid(w: RigidWorld): WorldLook {
       }));
 
       for (const f of w.fields.values()) {
-        out.push({
-          k: 'zone',
-          p: [f.x, f.y, 0],
-          r: f.radius,
+        const fLocus = (f as typeof f & { locus?: SpatialLocusData }).locus;
+        pushShapedDrawable(out, {
+          center: [f.x, f.y, 0],
+          radius: f.radius,
           c: FIELD_COLOR[f.kind] ?? '#a78bfa',
           label: `${f.kind} ${f.strength.toFixed(1)}`,
           fieldKind: f.kind,
+          dims: 2,
+          ...(fLocus ? { locus: fLocus } : {}),
+          ...(f.innerRadius && f.innerRadius > 0 ? { innerRadius: f.innerRadius } : {}),
+          cid: f.id,
         });
       }
 
       for (const bar of w.barriers.values()) {
-        if (bar.entityId !== undefined || bar.hp <= 0) continue;
+        if (bar.hp <= 0) continue;
         const c = BARRIER_COLOR[bar.element] ?? '#22d3ee';
-        if (bar.x2 !== undefined && bar.y2 !== undefined) {
-          out.push(wallSegmentPoly(bar.x, bar.y, bar.x2, bar.y2, 0.14, c, `barrier ${Math.round(bar.hp)}`, 'barrier'));
-        } else {
-          out.push({
-            k: 'zone',
-            p: [bar.x, bar.y, 0],
-            r: bar.radius,
+        const hpFrac = clamp(bar.hp / Math.max(1, bar.maxHp), 0, 1);
+        const owner = bar.entityId !== undefined ? w.getBody(bar.entityId) : undefined;
+        const cx = owner && owner.alive ? owner.x : bar.x;
+        const cy = owner && owner.alive ? owner.y : bar.y;
+        const barLocus = (bar as typeof bar & { locus?: SpatialLocusData }).locus;
+        if (barLocus?.shape && barLocus.shape.kind !== 'point') {
+          pushShapedDrawable(out, {
+            center: [cx, cy, 0],
+            radius: bar.radius,
             c,
             label: `barrier(${bar.element}) ${Math.round(bar.hp)}`,
             fieldKind: 'barrier',
+            dims: 2,
+            locus: barLocus,
+            hp: hpFrac,
+            cid: bar.channelId,
+          });
+        } else if (bar.x2 !== undefined && bar.y2 !== undefined) {
+          out.push(
+            wallSegmentPoly(
+              bar.x,
+              bar.y,
+              bar.x2,
+              bar.y2,
+              0.14,
+              c,
+              `barrier ${Math.round(bar.hp)}`,
+              'barrier',
+              { hp: hpFrac, cid: bar.channelId },
+            ),
+          );
+        } else {
+          pushShapedDrawable(out, {
+            center: [cx, cy, 0],
+            radius: bar.radius,
+            c,
+            label: `barrier(${bar.element}) ${Math.round(bar.hp)}`,
+            fieldKind: 'barrier',
+            dims: 2,
+            hp: hpFrac,
+            cid: bar.channelId,
           });
         }
       }
@@ -861,19 +1102,37 @@ function sand(w: SandWorld): WorldLook {
         });
       }
       for (const f of w.fields.values()) {
-        out.push({
-          k: 'zone',
-          p: [f.x * CELL, f.y * CELL, 0],
-          r: f.radius * CELL,
+        const fLocus = (f as typeof f & { locus?: SpatialLocusData }).locus;
+        pushShapedDrawable(out, {
+          center: [f.x * CELL, f.y * CELL, 0],
+          radius: f.radius * CELL,
           c: FIELD_COLOR[f.kind] ?? '#a78bfa',
           label: `${f.kind} ${f.strength.toFixed(1)}`,
           fieldKind: f.kind,
+          dims: 2,
+          ...(fLocus ? { locus: fLocus } : {}),
+          ...(f.innerRadius && f.innerRadius > 0 ? { innerRadius: f.innerRadius * CELL } : {}),
+          cid: f.id,
         });
       }
       for (const bar of w.barriers.values()) {
         if (bar.hp <= 0) continue;
         const c = BARRIER_COLOR[bar.element] ?? '#22d3ee';
-        if (bar.x2 !== undefined && bar.y2 !== undefined) {
+        const hpFrac = clamp(bar.hp / Math.max(1, bar.maxHp), 0, 1);
+        const barLocus = (bar as typeof bar & { locus?: SpatialLocusData }).locus;
+        if (barLocus?.shape && barLocus.shape.kind !== 'point') {
+          pushShapedDrawable(out, {
+            center: [bar.x * CELL, bar.y * CELL, 0],
+            radius: bar.radius * CELL,
+            c,
+            label: `barrier(${bar.element}) ${Math.round(bar.hp)}`,
+            fieldKind: 'barrier',
+            dims: 2,
+            locus: barLocus,
+            hp: hpFrac,
+            cid: bar.channelId,
+          });
+        } else if (bar.x2 !== undefined && bar.y2 !== undefined) {
           out.push(
             wallSegmentPoly(
               bar.x * CELL,
@@ -884,16 +1143,19 @@ function sand(w: SandWorld): WorldLook {
               c,
               `barrier ${Math.round(bar.hp)}`,
               'barrier',
+              { hp: hpFrac, cid: bar.channelId },
             ),
           );
         } else {
-          out.push({
-            k: 'zone',
-            p: [bar.x * CELL, bar.y * CELL, 0],
-            r: bar.radius * CELL,
+          pushShapedDrawable(out, {
+            center: [bar.x * CELL, bar.y * CELL, 0],
+            radius: bar.radius * CELL,
             c,
             label: `barrier(${bar.element}) ${Math.round(bar.hp)}`,
             fieldKind: 'barrier',
+            dims: 2,
+            hp: hpFrac,
+            cid: bar.channelId,
           });
         }
       }
@@ -942,14 +1204,20 @@ function kinematic(w: KinematicWorld): WorldLook {
         push3DFieldDrawable(out, f);
       }
       for (const bar of w.barriers.values()) {
-        if (!bar.alive || bar.hp <= 0 || bar.ownerId !== undefined) continue;
-        out.push({
-          k: 'zone',
-          p: [...bar.center] as Vec3,
-          r: bar.radius,
+        if (!bar.alive || bar.hp <= 0) continue;
+        const owner = bar.ownerId !== undefined ? w.pointById(bar.ownerId) : undefined;
+        const center: Vec3 = owner ? [...owner.pos] : [...bar.center];
+        const barLocus = (bar as typeof bar & { locus?: SpatialLocusData }).locus;
+        pushShapedDrawable(out, {
+          center,
+          radius: bar.radius,
           c: BARRIER_COLOR[bar.measure] ?? '#22d3ee',
           label: `barrier(${bar.measure}) ${Math.round(bar.hp)}`,
           fieldKind: 'barrier',
+          dims: 3,
+          ...(barLocus ? { locus: barLocus } : {}),
+          hp: clamp(bar.hp / Math.max(1, bar.maxHp), 0, 1),
+          cid: bar.channelId,
         });
       }
       for (const t of w.tethers.values()) {
@@ -1069,14 +1337,20 @@ function rapier(w: RapierWorld): WorldLook {
         push3DFieldDrawable(out, f);
       }
       for (const bar of w.barriers.values()) {
-        if (!bar.alive || bar.hp <= 0 || bar.ownerId !== undefined) continue;
-        out.push({
-          k: 'zone',
-          p: [...bar.center] as Vec3,
-          r: bar.radius,
+        if (!bar.alive || bar.hp <= 0) continue;
+        const owner = bar.ownerId !== undefined ? w.bodyById(bar.ownerId) : undefined;
+        const center: Vec3 = owner ? w.pos(owner) : [...bar.center];
+        const barLocus = (bar as typeof bar & { locus?: SpatialLocusData }).locus;
+        pushShapedDrawable(out, {
+          center,
+          radius: bar.radius,
           c: BARRIER_COLOR[bar.measure] ?? '#22d3ee',
           label: `barrier(${bar.measure}) ${Math.round(bar.hp)}`,
           fieldKind: 'barrier',
+          dims: 3,
+          ...(barLocus ? { locus: barLocus } : {}),
+          hp: clamp(bar.hp / Math.max(1, bar.maxHp), 0, 1),
+          cid: bar.channelId,
         });
       }
       for (const t of w.tethers.values()) {
@@ -1194,6 +1468,8 @@ const VOXEL_PAL: string[] = [
   '#bef264', // 9 ACID
   '#52525b', // 10 GUNPOWDER
   '#84cc16', // 11 SLIME
+  '#dc2626', // 12 BLOOD
+  '#22c55e', // 13 POISON
 ];
 
 function voxel(w: VoxelWorld): WorldLook {
@@ -1221,6 +1497,8 @@ function voxel(w: VoxelWorld): WorldLook {
       ['#bef264', 'acid / primed'],
       ['#52525b', 'gunpowder'],
       ['#84cc16', 'slime'],
+      ['#dc2626', 'blood'],
+      ['#22c55e', 'poison'],
       ['#ef4444', 'mob'],
     ],
     draw: () => {
@@ -1251,14 +1529,20 @@ function voxel(w: VoxelWorld): WorldLook {
         push3DFieldDrawable(out, f);
       }
       for (const bar of w.barriers.values()) {
-        if (!bar.alive || bar.hp <= 0 || bar.ownerId !== undefined) continue;
-        out.push({
-          k: 'zone',
-          p: [...bar.center] as Vec3,
-          r: bar.radius,
+        if (!bar.alive || bar.hp <= 0) continue;
+        const owner = bar.ownerId !== undefined ? w.mobById(bar.ownerId) : undefined;
+        const center: Vec3 = owner ? [...owner.pos] : [...bar.center];
+        const barLocus = (bar as typeof bar & { locus?: SpatialLocusData }).locus;
+        pushShapedDrawable(out, {
+          center,
+          radius: bar.radius,
           c: BARRIER_COLOR[bar.measure] ?? '#22d3ee',
           label: `barrier(${bar.measure}) ${Math.round(bar.hp)}`,
           fieldKind: 'barrier',
+          dims: 3,
+          ...(barLocus ? { locus: barLocus } : {}),
+          hp: clamp(bar.hp / Math.max(1, bar.maxHp), 0, 1),
+          cid: bar.channelId,
         });
       }
       for (const t of w.tethers.values()) {
@@ -1286,6 +1570,8 @@ function voxel(w: VoxelWorld): WorldLook {
         if (m.oiled > 10) tags.push('oiled');
         if (m.charge > 8) tags.push('charged');
         if (m.poison > 5) tags.push('poison');
+        if ((m as typeof m & { acidCoat?: number }).acidCoat && (m as typeof m & { acidCoat?: number }).acidCoat! > 5) tags.push('acid');
+        if ((m as typeof m & { blood?: number }).blood && (m as typeof m & { blood?: number }).blood! > 5) tags.push('bleed');
         if (m.anchored) tags.push('anchored');
         if (m.cloaked) tags.push('cloaked');
         if (m.lift !== 0) tags.push(`lift ${m.lift.toFixed(1)}`);
@@ -1342,7 +1628,137 @@ const SOCIAL_EDGE_COLOR: Record<string, string> = {
   bridge: '#22d3ee',
 };
 
+const SOCIAL_STAT_COLOR: Record<string, string> = {
+  attention: '#fde047',
+  trust: '#34d399',
+  distrust: '#fb7185',
+  rumor: '#f97316',
+  reputation: '#38bdf8',
+  scandal: '#f43f5e',
+  influence: '#f472b6',
+  fear: '#c084fc',
+  morale: '#22d3ee',
+  legitimacy: '#facc15',
+  solidarity: '#4ade80',
+  grievance: '#fb923c',
+};
+
+const SOCIAL_DEFAULT_BARS = ['trust', 'rumor', 'fear', 'morale', 'legitimacy'] as const;
+const SOCIAL_EXTRA_PROMOTE_THRESHOLD: Record<string, number> = {
+  scandal: 15,
+  distrust: 35,
+  grievance: 35,
+  reputation: 75,
+  solidarity: 75,
+};
+
+const OCCULT_STAT_COLOR: Record<string, string> = {
+  spirit: '#38bdf8',
+  vitality: '#4ade80',
+  blood: '#dc2626',
+  resonance: '#c084fc',
+  omen: '#facc15',
+  corruption: '#f43f5e',
+  faith: '#fef08a',
+  aether: '#818cf8',
+  hex: '#ec4899',
+  dread: '#a855f7',
+  memory: '#67e8f9',
+  vow: '#60a5fa',
+};
+
+const OCCULT_DEFAULT_BARS = ['spirit', 'blood', 'corruption', 'faith', 'omen'] as const;
+const OCCULT_EXTRA_PROMOTE_THRESHOLD: Record<string, number> = {
+  hex: 12,
+  dread: 15,
+  vow: 25,
+  resonance: 65,
+  aether: 65,
+  memory: 65,
+};
+
+function selectPromotedBarsAndStats(
+  id: string,
+  statsObj: Record<string, number>,
+  baselineMap: Map<string, Record<string, number>>,
+  defaultKeys: readonly string[],
+  colorMap: Record<string, string>,
+  promoteThresholds: Record<string, number>,
+): {
+  bars: Graph0DNode['bars'];
+  stats: NonNullable<Graph0DNode['stats']>;
+} {
+  let base = baselineMap.get(id);
+  if (!base) {
+    base = { ...statsObj };
+    baselineMap.set(id, base);
+  }
+  const defaultSet = new Set(defaultKeys);
+  const deltaOf = (k: string): number => (statsObj[k] ?? 0) - (base![k] ?? statsObj[k] ?? 0);
+
+  const candidates: Array<{ key: string; score: number }> = [];
+  for (const key of Object.keys(colorMap)) {
+    if (defaultSet.has(key)) continue;
+    const val = statsObj[key] ?? 0;
+    const absDelta = Math.abs(deltaOf(key));
+    const thresh = promoteThresholds[key];
+    if (absDelta >= 1.5) {
+      candidates.push({ key, score: 1000 + absDelta * 10 + val * 0.1 });
+    } else if (thresh !== undefined && val >= thresh) {
+      candidates.push({ key, score: 100 + (val - thresh) });
+    }
+  }
+  candidates.sort((a, b) => b.score - a.score);
+
+  const chosen = [...defaultKeys];
+  if (candidates.length > 0) {
+    const maxReplace = Math.min(3, candidates.length);
+    const replaceableSlots = chosen
+      .map((k, idx) => ({ idx, absDelta: Math.abs(deltaOf(k)) }))
+      .sort((a, b) => (a.absDelta !== b.absDelta ? a.absDelta - b.absDelta : b.idx - a.idx));
+    for (let r = 0; r < maxReplace; r++) {
+      const slot = replaceableSlots[r];
+      const cand = candidates[r];
+      if (!slot || !cand) break;
+      if (slot.absDelta >= 1.5 && Math.abs(deltaOf(cand.key)) <= slot.absDelta) continue;
+      chosen[slot.idx] = cand.key;
+    }
+  }
+
+  const bars: Graph0DNode['bars'] = chosen.map((k) => ({
+    label: k,
+    value: statsObj[k] ?? 0,
+    max: 100,
+    color: colorMap[k] ?? '#94a3b8',
+  }));
+
+  const chosenSet = new Set(chosen);
+  const extraStats = Object.keys(colorMap)
+    .filter((k) => !chosenSet.has(k))
+    .map((k) => ({
+      label: k,
+      value: statsObj[k] ?? 0,
+      color: colorMap[k] ?? '#94a3b8',
+      delta: deltaOf(k),
+    }))
+    .filter((s) => Math.abs(s.delta) >= 0.2 || s.value >= 1)
+    .sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta) || b.value - a.value);
+
+  const stats: NonNullable<Graph0DNode['stats']> = [
+    ...chosen.map((k) => ({
+      label: k,
+      value: statsObj[k] ?? 0,
+      color: colorMap[k] ?? '#94a3b8',
+      delta: deltaOf(k),
+    })),
+    ...extraStats,
+  ];
+
+  return { bars, stats };
+}
+
 function socialLook(w: SocialWorld): WorldLook {
+  const baseline = new Map<string, Record<string, number>>();
   const coords = (): Record<string, [number, number, number]> =>
     Object.fromEntries(w.actorList().map((a) => [a.id, [a.hint[0], 1 - a.hint[1], 0]]));
   return {
@@ -1395,6 +1811,14 @@ function socialLook(w: SocialWorld): WorldLook {
 
         const roleText =
           a.faction !== a.originalFaction ? `${a.role} [-> ${a.faction}]` : a.role;
+        const { bars, stats } = selectPromotedBarsAndStats(
+          a.id,
+          a.stats,
+          baseline,
+          SOCIAL_DEFAULT_BARS,
+          SOCIAL_STAT_COLOR,
+          SOCIAL_EXTRA_PROMOTE_THRESHOLD,
+        );
 
         return {
           id: a.id,
@@ -1404,15 +1828,8 @@ function socialLook(w: SocialWorld): WorldLook {
           color: FACTION_COLOR[a.faction] ?? '#e5e7eb',
           x: a.hint[0],
           y: 1 - a.hint[1],
-          bars: [
-            { label: 'trust', value: a.stats.trust, max: 100, color: '#34d399' },
-            { label: 'rumor', value: a.stats.rumor, max: 100, color: '#f97316' },
-            { label: 'fear', value: a.stats.fear, max: 100, color: '#c084fc' },
-            { label: 'morale', value: a.stats.morale, max: 100, color: '#38bdf8' },
-            a.stats.scandal >= 15
-              ? { label: 'scandal', value: a.stats.scandal, max: 100, color: '#f43f5e' }
-              : { label: 'legitimacy', value: a.stats.legitimacy, max: 100, color: '#facc15' },
-          ],
+          bars,
+          stats,
           halos,
         };
       });
@@ -1466,6 +1883,7 @@ const TIE_COLOR: Record<string, string> = {
 };
 
 function occultLook(w: OccultWorld): WorldLook {
+  const baseline = new Map<string, Record<string, number>>();
   const coords = (): Record<string, [number, number, number]> =>
     Object.fromEntries(w.entityList().map((e) => [e.id, [e.hint[0], 1 - e.hint[1], 0]]));
   return {
@@ -1478,7 +1896,7 @@ function occultLook(w: OccultWorld): WorldLook {
       ['#dc2626', 'bloodline tie / blood'],
       ['#3b82f6', 'covenant tie'],
       ['#a855f7', 'resonance tie / omen'],
-      ['#ec4899', 'curse tie'],
+      ['#ec4899', 'curse tie / hex'],
       ['#22d3ee', 'ward ring'],
       ['#818cf8', 'veil shroud'],
     ],
@@ -1509,6 +1927,14 @@ function occultLook(w: OccultWorld): WorldLook {
             color: '#f472b6',
           });
         }
+        const { bars, stats } = selectPromotedBarsAndStats(
+          e.id,
+          e.stats,
+          baseline,
+          OCCULT_DEFAULT_BARS,
+          OCCULT_STAT_COLOR,
+          OCCULT_EXTRA_PROMOTE_THRESHOLD,
+        );
         return {
           id: e.id,
           name: e.name,
@@ -1518,13 +1944,8 @@ function occultLook(w: OccultWorld): WorldLook {
           x: e.hint[0],
           y: 1 - e.hint[1],
           isSummon: e.kind === 'summon' || Boolean(e.isSummon),
-          bars: [
-            { label: 'spirit', value: e.stats.spirit, max: 100, color: '#38bdf8' },
-            { label: 'blood', value: e.stats.blood, max: 100, color: '#dc2626' },
-            { label: 'corruption', value: e.stats.corruption, max: 100, color: '#f43f5e' },
-            { label: 'faith', value: e.stats.faith, max: 100, color: '#facc15' },
-            { label: 'omen', value: e.stats.omen, max: 100, color: '#c084fc' },
-          ],
+          bars,
+          stats,
           halos,
         };
       });

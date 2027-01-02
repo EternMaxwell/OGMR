@@ -116,6 +116,61 @@ export function createRigidDriver(world: RigidWorld): SpatialWorldDriver {
     return b && b.alive ? b : undefined;
   };
 
+  const normalizeSideViewLocus = (locus: SpatialLocusData, liftGroundCenter = false): SpatialLocusData => {
+    const isGroundProj =
+      Math.abs(locus.normal[1]) > 0.7 || locus.tag === 'ground' || locus.tag === 'surface';
+    const fwdX = locus.forward[0];
+    const fwdY = locus.forward[1];
+    const fwdLen = Math.hypot(fwdX, fwdY);
+    const flatFwd: Vec3 = fwdLen > 1e-6 ? [fwdX / fwdLen, fwdY / fwdLen, 0] : [1, 0, 0];
+
+    if (locus.shape?.kind === 'wall') {
+      const width = Math.max(0.25, locus.shape.width);
+      if (isGroundProj) {
+        const yBase = clamp(locus.pos[1], 0, Math.max(0, world.height - 0.25));
+        const yTop = Math.min(world.height, yBase + width);
+        const effW = Math.max(0.25, yTop - yBase);
+        const dirSign = flatFwd[0] >= 0 ? 1 : -1;
+        return {
+          ...locus,
+          pos: [clamp(locus.pos[0], 0.05, world.width - 0.05), yBase + effW * 0.5, 0],
+          forward: [dirSign, 0, 0],
+          normal: [0, 0, 1],
+          shape: { kind: 'wall', width: effW, thickness: locus.shape.thickness },
+        };
+      }
+      const { side } = makeSpatialFrame(flatFwd, DEFAULT_NORMAL, 2);
+      const hw = width * 0.5;
+      const p1 = addScaled([locus.pos[0], locus.pos[1], 0], side, -hw);
+      const p2 = addScaled([locus.pos[0], locus.pos[1], 0], side, hw);
+      const minY = Math.min(p1[1], p2[1]);
+      const liftY = minY < 0 ? -minY : 0;
+      return {
+        ...locus,
+        pos: [locus.pos[0], clamp(locus.pos[1] + liftY, 0, world.height), 0],
+        forward: flatFwd,
+        normal: [0, 0, 1],
+        shape: { ...locus.shape },
+      };
+    }
+
+    let py = locus.pos[1];
+    if (liftGroundCenter && isGroundProj && py < 0.25) {
+      const r = locusEffectiveRadius(locus, 1.0);
+      py = clamp(Math.max(py, r), 0, world.height * 0.85);
+    }
+    if (Math.abs(locus.normal[2]) < 0.5 || py !== locus.pos[1]) {
+      return {
+        ...locus,
+        pos: [locus.pos[0], py, 0],
+        forward: flatFwd,
+        normal: [0, 0, 1],
+        ...(locus.shape ? { shape: { ...locus.shape } } : {}),
+      };
+    }
+    return locus;
+  };
+
   const bodiesInLocus = (locus: SpatialLocusData): Array<{ b: RigidBody; w: number }> => {
     const isPoint = !locus.shape || locus.shape.kind === 'point';
     if (isPoint && locus.entityId !== undefined) {
@@ -242,8 +297,13 @@ export function createRigidDriver(world: RigidWorld): SpatialWorldDriver {
           val = b.mat === 'slime_cube' ? b.m : 0;
           break;
         case 'water':
-        case 'blood':
           val = b.wet;
+          break;
+        case 'blood':
+          val = b.blood;
+          break;
+        case 'poison':
+          val = b.poison;
           break;
         case 'acid':
           val = b.acidCoat;
@@ -326,11 +386,12 @@ export function createRigidDriver(world: RigidWorld): SpatialWorldDriver {
     }
 
     // Non-disk shape (`polygon` N-gon, `cone`, `wall`, `ring`): strictly inside-shape targets.
-    const matched = bodiesInLocus(locus);
+    const effLocus = normalizeSideViewLocus(locus, false);
+    const matched = bodiesInLocus(effLocus);
     let absorbed = 0;
     let reactions = 0;
     let hitEntityId: string | undefined;
-    let hitPos: Vec3 = [locus.pos[0], locus.pos[1], 0];
+    let hitPos: Vec3 = [effLocus.pos[0], effLocus.pos[1], 0];
 
     if (matched.length > 0) {
       const budget = SPAWNABLE_MEASURES.has(measure) ? amount * 0.5 : amount;
@@ -348,10 +409,36 @@ export function createRigidDriver(world: RigidWorld): SpatialWorldDriver {
       });
     }
 
-    // For spawnable solid/barrel/keg measures, spawn bodies at sampled points strictly inside shape.
+    // Offensive non-disk shapes also damage overlapping barriers inside the shape.
     let rem = Math.max(0, amount - absorbed);
+    if (
+      rem > 1e-4 &&
+      (measure === 'damage' ||
+        measure === 'heat' ||
+        measure === 'frost' ||
+        measure === 'electric' ||
+        measure === 'kinetic' ||
+        measure === 'acid' ||
+        measure === 'lava')
+    ) {
+      for (const bar of [...world.barriers.values()]) {
+        if (rem <= 1e-4) break;
+        const bx = bar.x2 !== undefined ? 0.5 * (bar.x + bar.x2) : bar.x;
+        const by = bar.y2 !== undefined ? 0.5 * (bar.y + bar.y2) : bar.y;
+        if (pointInSpatialLocus([bx, by, 0], effLocus, 2, bar.radius + 0.25).inside) {
+          const res = world.damageBarrier(bar.id, rem);
+          if (res.absorbed > 0) {
+            absorbed += res.absorbed;
+            rem -= res.absorbed;
+            if (hitEntityId === undefined) hitPos = [bx, by, 0];
+          }
+        }
+      }
+    }
+
+    // For spawnable solid/barrel/keg measures, spawn bodies at sampled points strictly inside shape.
     if (SPAWNABLE_MEASURES.has(measure) && rem >= 14) {
-      const pts = samplePointsInSpatialLocus(locus, 0.85, 2, 8);
+      const pts = samplePointsInSpatialLocus(effLocus, 0.85, 2, 8);
       for (const pt of pts) {
         if (rem < 14) break;
         const share = Math.min(rem, 32);
@@ -538,10 +625,30 @@ export function createRigidDriver(world: RigidWorld): SpatialWorldDriver {
 
     for (const { b } of bodiesInLocus(locus)) {
       if (rem <= 0.5) break;
-      if (measure === 'water' || measure === 'blood') {
+      if (measure === 'water') {
         if (b.wet > 1 && b.wet < 99.5) {
           const gain = Math.min(100 - b.wet, rem * pScale);
           b.wet += gain;
+          const spent = Math.min(rem, gain / pScale);
+          rem -= spent;
+          absorbed += spent;
+          refined++;
+          hitPos = posOf(b);
+        }
+      } else if (measure === 'blood') {
+        if (b.blood > 1 && b.blood < 99.5) {
+          const gain = Math.min(100 - b.blood, rem * pScale);
+          b.blood += gain;
+          const spent = Math.min(rem, gain / pScale);
+          rem -= spent;
+          absorbed += spent;
+          refined++;
+          hitPos = posOf(b);
+        }
+      } else if (measure === 'poison') {
+        if (b.poison > 1 && b.poison < 99.5) {
+          const gain = Math.min(100 - b.poison, rem * pScale);
+          b.poison += gain;
           const spent = Math.min(rem, gain / pScale);
           rem -= spent;
           absorbed += spent;
@@ -670,15 +777,27 @@ export function createRigidDriver(world: RigidWorld): SpatialWorldDriver {
       return { absorbed: 0, swapped: false, posA: [0, 0, 0], posB: [0, 0, 0] };
     }
     const liveMovable = world.live().filter((b) => !b.fixed);
-    const a = (sourceEntityId !== undefined ? liveBodyById(sourceEntityId) : undefined) ?? liveMovable[0];
+    let a = sourceEntityId !== undefined ? liveBodyById(sourceEntityId) : undefined;
+    let b = targetEntityId !== undefined ? liveBodyById(targetEntityId) : undefined;
+    if (a && a.fixed) a = undefined;
+    if (b && b.fixed) b = undefined;
+    if (!a && b) {
+      a =
+        liveMovable
+          .filter((x) => x.id !== b!.id && x.anchored < 0.5 && Math.hypot(x.x - b!.x, x.y - b!.y) <= maxRange)
+          .sort((x, y) => Math.hypot(x.x - b!.x, x.y - b!.y) - Math.hypot(y.x - b!.x, y.y - b!.y))[0] ??
+        liveMovable.find((x) => x.id !== b!.id);
+    } else if (!a) {
+      a = liveMovable.find((x) => x.anchored < 0.5) ?? liveMovable[0];
+    }
     if (!a || !a.alive || a.fixed) {
       return { absorbed: 0, swapped: false, posA: a ? posOf(a) : [0, 0, 0], posB: [0, 0, 0] };
     }
-    const b =
-      (targetEntityId !== undefined ? liveBodyById(targetEntityId) : undefined) ??
-      liveMovable
-        .filter((x) => x.id !== a.id && Math.hypot(x.x - a.x, x.y - a.y) <= maxRange)
-        .sort((x, y) => Math.hypot(x.x - a.x, x.y - a.y) - Math.hypot(y.x - a.x, y.y - a.y))[0];
+    if (!b) {
+      b = liveMovable
+        .filter((x) => x.id !== a!.id && x.anchored < 0.5 && Math.hypot(x.x - a!.x, x.y - a!.y) <= maxRange)
+        .sort((x, y) => Math.hypot(x.x - a!.x, x.y - a!.y) - Math.hypot(y.x - a!.x, y.y - a!.y))[0];
+    }
 
     if (!b || !b.alive || b.fixed || a.id === b.id) {
       return { absorbed: 0, swapped: false, posA: posOf(a), posB: b ? posOf(b) : posOf(a) };
@@ -735,56 +854,89 @@ export function createRigidDriver(world: RigidWorld): SpatialWorldDriver {
 
   const setBarrier: SpatialWorldDriver['setBarrier'] = (channelId, locus, measure, strength) => {
     const hp = Math.max(1, strength);
-    if (locus.shape?.kind === 'wall') {
-      const { side } = makeSpatialFrame(locus.forward, locus.normal, 2);
-      const hw = Math.max(0.25, locus.shape.width * 0.5);
-      const p1 = addScaled(locus.pos, side, -hw);
-      const p2 = addScaled(locus.pos, side, hw);
+    const effLocus = normalizeSideViewLocus(locus, true);
+    if (effLocus.shape?.kind === 'wall') {
+      const { side } = makeSpatialFrame(effLocus.forward, DEFAULT_NORMAL, 2);
+      const hw = Math.max(0.25, effLocus.shape.width * 0.5);
+      const p1 = addScaled(effLocus.pos, side, -hw);
+      const p2 = addScaled(effLocus.pos, side, hw);
+      const minY = Math.min(p1[1], p2[1]);
+      const liftY = minY < 0 ? -minY : 0;
+      const y1 = p1[1] + liftY;
+      const y2 = p2[1] + liftY;
+      const liftedLocus: SpatialLocusData = {
+        ...effLocus,
+        pos: [0.5 * (p1[0] + p2[0]), 0.5 * (y1 + y2), 0],
+      };
       world.setBarrier(channelId, {
         channelId,
         x: p1[0],
-        y: p1[1],
+        y: y1,
         x2: p2[0],
-        y2: p2[1],
-        radius: Math.max(0.25, locus.shape.thickness * 0.5),
+        y2,
+        radius: Math.max(0.25, effLocus.shape.thickness * 0.5),
         hp,
         maxHp: hp,
         element: measure,
+        locus: liftedLocus,
       });
       return;
     }
 
-    const owner = liveBodyById(locus.entityId);
-    const r = Math.max(0.45, locusEffectiveRadius(locus, 1.35));
+    const owner = liveBodyById(effLocus.entityId);
+    const r = Math.max(0.45, locusEffectiveRadius(effLocus, 1.35));
+    const bx = owner ? owner.x : effLocus.pos[0];
+    const by = owner ? owner.y : effLocus.pos[1];
+    const finalLocus: SpatialLocusData = {
+      ...effLocus,
+      pos: [bx, by, 0],
+    };
     world.setBarrier(channelId, {
       channelId,
-      x: owner ? owner.x : locus.pos[0],
-      y: owner ? owner.y : locus.pos[1],
+      x: bx,
+      y: by,
       radius: r,
       hp,
       maxHp: hp,
       element: measure,
       ...(owner ? { entityId: owner.id } : {}),
+      locus: finalLocus,
     });
   };
 
   const updateBarrier: SpatialWorldDriver['updateBarrier'] = (channelId, locus, strength) => {
     const bar = world.barriers.get(channelId);
     if (!bar) return; // Never resurrect a shattered barrier.
-    if (locus.shape?.kind === 'wall') {
-      const { side } = makeSpatialFrame(locus.forward, locus.normal, 2);
-      const hw = Math.max(0.25, locus.shape.width * 0.5);
-      const p1 = addScaled(locus.pos, side, -hw);
-      const p2 = addScaled(locus.pos, side, hw);
+    const effLocus = normalizeSideViewLocus(locus, true);
+    if (effLocus.shape?.kind === 'wall') {
+      const { side } = makeSpatialFrame(effLocus.forward, DEFAULT_NORMAL, 2);
+      const hw = Math.max(0.25, effLocus.shape.width * 0.5);
+      const p1 = addScaled(effLocus.pos, side, -hw);
+      const p2 = addScaled(effLocus.pos, side, hw);
+      const minY = Math.min(p1[1], p2[1]);
+      const liftY = minY < 0 ? -minY : 0;
       bar.x = p1[0];
-      bar.y = p1[1];
+      bar.y = p1[1] + liftY;
       bar.x2 = p2[0];
-      bar.y2 = p2[1];
-      bar.radius = Math.max(0.25, locus.shape.thickness * 0.5);
+      bar.y2 = p2[1] + liftY;
+      bar.radius = Math.max(0.25, effLocus.shape.thickness * 0.5);
+      bar.locus = {
+        ...effLocus,
+        pos: [0.5 * (bar.x + bar.x2), 0.5 * (bar.y + bar.y2), 0],
+      };
     } else if (bar.entityId === undefined) {
-      bar.x = locus.pos[0];
-      bar.y = locus.pos[1];
-      bar.radius = Math.max(0.45, locusEffectiveRadius(locus, bar.radius));
+      bar.x = effLocus.pos[0];
+      bar.y = effLocus.pos[1];
+      bar.radius = Math.max(0.45, locusEffectiveRadius(effLocus, bar.radius));
+      bar.locus = {
+        ...effLocus,
+        pos: [bar.x, bar.y, 0],
+      };
+    } else {
+      bar.locus = {
+        ...effLocus,
+        pos: [bar.x, bar.y, 0],
+      };
     }
     if (strength > bar.maxHp) bar.maxHp = strength;
     bar.hp = Math.min(bar.hp, bar.maxHp);
@@ -798,14 +950,18 @@ export function createRigidDriver(world: RigidWorld): SpatialWorldDriver {
 
   const setField: SpatialWorldDriver['setField'] = (channelId, kind, locus, _measure, value) => {
     fieldKinds.set(channelId, kind);
+    const effLocus = normalizeSideViewLocus(locus, true);
+    const innerRadius = effLocus.shape?.kind === 'ring' ? Math.max(0, effLocus.shape.innerRadius) : 0;
     world.setField(channelId, {
       kind,
-      x: locus.pos[0],
-      y: locus.pos[1],
-      radius: Math.max(0.5, locusEffectiveRadius(locus, 2.2)),
+      x: effLocus.pos[0],
+      y: effLocus.pos[1],
+      radius: Math.max(0.5, locusEffectiveRadius(effLocus, 2.2)),
+      ...(innerRadius > 0 ? { innerRadius } : {}),
       strength: calibrateFieldStrength(kind, value, world.g),
-      dirX: locus.forward[0],
-      dirY: locus.forward[1],
+      dirX: effLocus.forward[0],
+      dirY: effLocus.forward[1],
+      locus: effLocus,
     });
   };
 
@@ -813,12 +969,15 @@ export function createRigidDriver(world: RigidWorld): SpatialWorldDriver {
     const kind = fieldKinds.get(channelId);
     const existing = world.fields.get(channelId);
     if (!kind || !existing) return;
-    existing.x = locus.pos[0];
-    existing.y = locus.pos[1];
-    existing.radius = Math.max(0.5, locusEffectiveRadius(locus, existing.radius));
+    const effLocus = normalizeSideViewLocus(locus, true);
+    existing.x = effLocus.pos[0];
+    existing.y = effLocus.pos[1];
+    existing.radius = Math.max(0.5, locusEffectiveRadius(effLocus, existing.radius));
+    existing.innerRadius = effLocus.shape?.kind === 'ring' ? Math.max(0, effLocus.shape.innerRadius) : 0;
     existing.strength = calibrateFieldStrength(kind, value, world.g);
-    existing.dirX = locus.forward[0];
-    existing.dirY = locus.forward[1];
+    existing.dirX = effLocus.forward[0];
+    existing.dirY = effLocus.forward[1];
+    existing.locus = effLocus;
   };
 
   const removeField = (channelId: number): void => {
@@ -836,24 +995,29 @@ export function createRigidDriver(world: RigidWorld): SpatialWorldDriver {
     stiffness,
     maxLength,
   ) => {
+    // Support fixed-point `fromPos -> toEnt` tethers cleanly (e.g. caster anchor -> hooked body)
+    // without mistakenly snapping `fromPos` onto an unrelated crate when `toEntityId` is explicit.
     const a =
       liveBodyById(fromEntityId) ??
-      world
-        .live()
-        .filter((b) => Math.hypot(b.x - fromPos[0], b.y - fromPos[1]) <= 1.6 + b.r)
-        .sort((x, y) => Math.hypot(x.x - fromPos[0], x.y - fromPos[1]) - Math.hypot(y.x - fromPos[0], y.y - fromPos[1]))[0];
+      (fromEntityId === undefined && toEntityId === undefined
+        ? world
+            .live()
+            .filter((b) => Math.hypot(b.x - fromPos[0], b.y - fromPos[1]) <= 0.9 + b.r)
+            .sort((x, y) => Math.hypot(x.x - fromPos[0], x.y - fromPos[1]) - Math.hypot(y.x - fromPos[0], y.y - fromPos[1]))[0]
+        : undefined);
     const b =
       liveBodyById(toEntityId) ??
       world
         .live()
-        .filter((x) => x.id !== a?.id && Math.hypot(x.x - toPos[0], x.y - toPos[1]) <= 1.6 + x.r)
+        .filter((x) => x.id !== a?.id && Math.hypot(x.x - toPos[0], x.y - toPos[1]) <= 1.2 + x.r)
         .sort((x, y) => Math.hypot(x.x - toPos[0], x.y - toPos[1]) - Math.hypot(y.x - toPos[0], y.y - toPos[1]))[0];
 
     const ax = a ? a.x : fromPos[0];
     const ay = a ? a.y : fromPos[1];
     const bx = b ? b.x : toPos[0];
     const by = b ? b.y : toPos[1];
-    const restLen = clamp(Math.hypot(bx - ax, by - ay) * 0.85, 0.2, Math.max(0.5, maxLength));
+    const span = Math.hypot(bx - ax, by - ay);
+    const restLen = clamp(Math.min(span * 0.35, 1.8), 0.2, Math.max(0.5, maxLength));
 
     world.setTether(channelId, {
       ...(a ? { aBodyId: a.id } : {}),
@@ -863,7 +1027,7 @@ export function createRigidDriver(world: RigidWorld): SpatialWorldDriver {
       bx,
       by,
       restLength: restLen,
-      stiffness: Math.max(0.5, stiffness * 10),
+      stiffness: Math.max(1.0, stiffness * 14),
       damping: Math.sqrt(Math.max(1, stiffness)) * 6,
     });
 

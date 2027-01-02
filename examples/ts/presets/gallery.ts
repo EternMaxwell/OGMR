@@ -23,6 +23,7 @@
 import {
   directGraph,
   dyadicBudgetPair,
+  dyadicShare,
   dyadicWeights,
   makeAreaGraph,
   makeBeamGraph,
@@ -31,9 +32,73 @@ import {
   makeConceptNode,
   makeEntryNode,
   makeLifNode,
+  type BoltGraphOptions,
+  type EffectSpec,
 } from "./builders.ts";
 import { ALCHEMY_LEXICON_ID, PHYSICAL_LEXICON_ID } from "./lexicon.ts";
 import type { PresetEntry, V1ChannelDoc, V1GraphDoc, V1NodeDoc } from "./types.ts";
+
+/** Single-shot ballistic bolt gated by hold(0.02s) so one click fires one crisp volley at any budget. */
+function makeSingleShotBoltGraph(opts: BoltGraphOptions): V1GraphDoc {
+  const entryMeasure = opts.entryMeasure ?? "mana";
+  const carrierMeasure = opts.carrierMeasure ?? entryMeasure;
+  const nodes: V1NodeDoc[] = [
+    makeEntryNode("in", entryMeasure),
+    makeConceptNode("gate", "hold", { duration: 0.02 }, entryMeasure),
+  ];
+  const channels: V1ChannelDoc[] = [makeChannel("in", "gate", { weight: 1 })];
+  let cursor = "gate";
+  let cursorExit: "rest" | "match" = "rest";
+
+  if (opts.scatter) {
+    nodes.push(makeConceptNode("scatter", "scatter", opts.scatter as Record<string, number>, carrierMeasure));
+    channels.push(makeChannel(cursor, "scatter", { exit: cursorExit, weight: 1 }));
+    cursor = "scatter";
+    cursorExit = "match";
+  }
+
+  nodes.push(
+    makeConceptNode("proj", "projectile", opts.projectile as Record<string, number> | undefined, carrierMeasure),
+  );
+  channels.push(makeChannel(cursor, "proj", { exit: cursorExit, weight: 1 }));
+
+  if (opts.trail) {
+    const trailW = dyadicShare(Math.min(0.25, opts.trail.weight ?? 0.2), 1);
+    nodes.push(makeConceptNode("trail", opts.trail.concept ?? "manifest", opts.trail.params, opts.trail.measure));
+    channels.push(makeChannel("proj", "trail", { exit: "flow", weight: trailW }));
+  }
+
+  const payloads: readonly EffectSpec[] =
+    opts.payloads && opts.payloads.length > 0
+      ? opts.payloads
+      : [{ concept: opts.payloadConcept ?? "manifest", measure: opts.payloadMeasure ?? "damage", params: opts.payloadParams, weight: 1 }];
+
+  const wireTarget = opts.impactArea ? "area" : "proj";
+  const wireExit = opts.impactArea ? "flow" : "match";
+  if (opts.impactArea) {
+    nodes.push(
+      makeConceptNode("area", opts.impactArea.concept, opts.impactArea.params, opts.impactArea.measure ?? carrierMeasure),
+    );
+    channels.push(makeChannel("proj", "area", { exit: "match", weight: 1 }));
+  }
+  const pWeights = dyadicWeights(payloads.map((e) => e.weight ?? 1), 1);
+  for (let i = 0; i < payloads.length; i++) {
+    const e = payloads[i]!;
+    const w = pWeights[i]!;
+    if (w <= 0) continue;
+    const name = payloads.length === 1 ? "hit" : `hit_${i}`;
+    nodes.push(makeConceptNode(name, e.concept ?? "manifest", e.params, e.measure));
+    channels.push(makeChannel(wireTarget, name, { exit: wireExit, weight: w }));
+  }
+
+  if (opts.onExpire) {
+    const expW = dyadicShare(opts.onExpire.weight ?? 1, 1);
+    nodes.push(makeConceptNode("expire", opts.onExpire.concept ?? "manifest", opts.onExpire.params, opts.onExpire.measure));
+    channels.push(makeChannel("proj", "expire", { exit: "rest", weight: expW }));
+  }
+
+  return directGraph(opts.lexicon ?? PHYSICAL_LEXICON_ID, nodes, channels, opts.id, opts.doc);
+}
 
 /* ========================================================================= */
 /* Multi-Branch & Specialized Gallery Graph Builders                         */
@@ -42,22 +107,24 @@ import type { PresetEntry, V1ChannelDoc, V1GraphDoc, V1NodeDoc } from "./types.t
 function buildFrostBoomerangGraph(): V1GraphDoc {
   const [wFrost, wDmg] = dyadicWeights([0.65, 0.35], 1);
   const nodes: V1NodeDoc[] = [
-    makeEntryNode("in", "frost"),
-    makeLifNode("lif", "frost", 40, 8.0),
-    makeConceptNode("rang", "boomerang", { speed: 20, returnDist: 9, radius: 0.35 }, "frost"),
-    makeConceptNode("trail", "manifest", { rate: 14 }, "frost"),
+    makeEntryNode("in", "mana"),
+    makeConceptNode("gate", "hold", { duration: 0.02 }, "mana"),
+    makeConceptNode("rang", "boomerang", { speed: 20, returnDist: 10, radius: 0.35 }, "mana"),
+    makeConceptNode("trail", "manifest", { rate: 14 }, "radiance"),
     makeConceptNode("hit_frost", "manifest", { rate: 0 }, "frost"),
     makeConceptNode("hit_dmg", "manifest", { rate: 0 }, "damage"),
-    makeConceptNode("catch_ring", "area_ring", { innerRadius: 0.6, outerRadius: 2.6 }, "frost"),
+    makeConceptNode("catch_self", "bind_caster", undefined, "frost"),
+    makeConceptNode("catch_ring", "area_ring", { innerRadius: 1.6, outerRadius: 3.4 }, "frost"),
     makeConceptNode("catch_burst", "manifest", { rate: 0 }, "frost"),
   ];
   const channels: V1ChannelDoc[] = [
-    makeChannel("in", "lif", { weight: 1 }),
-    makeChannel("lif", "rang", { weight: 1 }),
+    makeChannel("in", "gate", { weight: 1 }),
+    makeChannel("gate", "rang", { exit: "rest", weight: 1 }),
     makeChannel("rang", "trail", { exit: "flow", weight: 0.25 }),
     makeChannel("rang", "hit_frost", { exit: "match", weight: wFrost! }),
     makeChannel("rang", "hit_dmg", { exit: "match", weight: wDmg! }),
-    makeChannel("rang", "catch_ring", { exit: "rest", weight: 1 }),
+    makeChannel("rang", "catch_self", { exit: "rest", weight: 1 }),
+    makeChannel("catch_self", "catch_ring", { exit: "flow", weight: 1 }),
     makeChannel("catch_ring", "catch_burst", { exit: "flow", weight: 1 }),
   ];
   return directGraph(
@@ -65,7 +132,7 @@ function buildFrostBoomerangGraph(): V1GraphDoc {
     nodes,
     channels,
     "gallery:frost-boomerang",
-    "Curved returning frost boomerang slicing targets on MATCH and catching into a frost ring on REST",
+    "Single-shot curved returning frost boomerang slicing targets on MATCH and catching into a caster-safe hollow frost ring on REST",
   );
 }
 
@@ -78,15 +145,16 @@ function buildOrbitalFlameRingGraph(): V1GraphDoc {
     makeConceptNode(
       "orb",
       "orbit",
-      { radius: 2.8, angularSpeed: 4.5, phaseOffset: 0, duration: 3.5 },
+      { radius: 3.0, angularSpeed: 4.5, phaseOffset: 0, duration: 3.5 },
       "heat",
     ),
-    makeConceptNode("orb_zone", "area_polygon", { sides: 0, radius: 1.2 }, "heat"),
+    makeConceptNode("orb_zone", "area_polygon", { sides: 0, radius: 1.1 }, "heat"),
     makeConceptNode("orb_burn", "manifest", { rate: 18 }, "heat"),
     makeConceptNode("orb_glow", "manifest", { rate: 12 }, "radiance"),
     makeConceptNode("hit_dmg", "manifest", { rate: 0 }, "damage"),
     makeConceptNode("hit_heat", "manifest", { rate: 0 }, "heat"),
-    makeConceptNode("end_ring", "area_ring", { innerRadius: 1.2, outerRadius: 4.2 }, "heat"),
+    makeConceptNode("end_center", "bind_caster", undefined, "heat"),
+    makeConceptNode("end_ring", "area_ring", { innerRadius: 1.8, outerRadius: 4.8 }, "heat"),
     makeConceptNode("end_nova", "manifest", { rate: 0 }, "heat"),
   ];
   const channels: V1ChannelDoc[] = [
@@ -97,7 +165,8 @@ function buildOrbitalFlameRingGraph(): V1GraphDoc {
     makeChannel("orb_zone", "orb_glow", { exit: "flow", weight: wFlowRad! }),
     makeChannel("orb", "hit_dmg", { exit: "match", weight: wHitDmg! }),
     makeChannel("orb", "hit_heat", { exit: "match", weight: wHitHeat! }),
-    makeChannel("orb", "end_ring", { exit: "rest", weight: 1 }),
+    makeChannel("orb", "end_center", { exit: "rest", weight: 1 }),
+    makeChannel("end_center", "end_ring", { exit: "flow", weight: 1 }),
     makeChannel("end_ring", "end_nova", { exit: "flow", weight: 1 }),
   ];
   return directGraph(
@@ -105,7 +174,7 @@ function buildOrbitalFlameRingGraph(): V1GraphDoc {
     nodes,
     channels,
     "gallery:orbital-flame-ring",
-    "Caster-bound orbiting flame ring emitting continuous FLOW heat, MATCH impact scorch, and REST ring nova",
+    "Caster-bound orbiting flame ring emitting continuous FLOW heat, MATCH impact scorch, and a caster-centered hollow REST ring nova",
   );
 }
 
@@ -113,15 +182,15 @@ function buildChainLightningGraph(): V1GraphDoc {
   const [wElec, wDmg] = dyadicWeights([0.7, 0.3], 1);
   const nodes: V1NodeDoc[] = [
     makeEntryNode("in", "electric"),
-    makeLifNode("lif", "electric", 45, 8.0),
+    makeConceptNode("gate", "hold", { duration: 0.02 }, "electric"),
     makeConceptNode("arc", "chain", { maxHops: 5, jumpRange: 7.5 }, "electric"),
     makeConceptNode("hit_elec", "manifest", { rate: 0 }, "electric"),
     makeConceptNode("hit_dmg", "manifest", { rate: 0 }, "damage"),
     makeConceptNode("ground", "manifest", { rate: 0 }, "electric"),
   ];
   const channels: V1ChannelDoc[] = [
-    makeChannel("in", "lif", { weight: 1 }),
-    makeChannel("lif", "arc", { weight: 1 }),
+    makeChannel("in", "gate", { weight: 1 }),
+    makeChannel("gate", "arc", { exit: "rest", weight: 1 }),
     makeChannel("arc", "hit_elec", { exit: "match", weight: wElec! }),
     makeChannel("arc", "hit_dmg", { exit: "match", weight: wDmg! }),
     makeChannel("arc", "ground", { exit: "rest", weight: 1 }),
@@ -131,7 +200,7 @@ function buildChainLightningGraph(): V1GraphDoc {
     nodes,
     channels,
     "gallery:chain-lightning",
-    "LIF-pulsed electric chain arcing across up to 5 nearby targets via MATCH",
+    "Single-shot electric chain arcing across up to 5 nearby targets via MATCH",
   );
 }
 
@@ -139,15 +208,15 @@ function buildKineticShockwaveGraph(): V1GraphDoc {
   const [wPush, wHit] = dyadicBudgetPair(0.55, 1);
   const nodes: V1NodeDoc[] = [
     makeEntryNode("in", "kinetic"),
-    makeLifNode("lif", "kinetic", 50, 8.0),
+    makeConceptNode("gate", "hold", { duration: 0.02 }, "kinetic"),
     makeConceptNode("shock", "wave", { expandSpeed: 14, maxRadius: 9.0 }, "kinetic"),
     makeConceptNode("push", "launch", { impulseScale: 10 }, "kinetic"),
     makeConceptNode("strike", "manifest", { rate: 0 }, "kinetic"),
     makeConceptNode("rim", "manifest", { rate: 0 }, "damage"),
   ];
   const channels: V1ChannelDoc[] = [
-    makeChannel("in", "lif", { weight: 1 }),
-    makeChannel("lif", "shock", { weight: 1 }),
+    makeChannel("in", "gate", { weight: 1 }),
+    makeChannel("gate", "shock", { exit: "rest", weight: 1 }),
     makeChannel("shock", "push", { exit: "match", weight: wPush }),
     makeChannel("shock", "strike", { exit: "match", weight: wHit }),
     makeChannel("shock", "rim", { exit: "rest", weight: 1 }),
@@ -157,7 +226,7 @@ function buildKineticShockwaveGraph(): V1GraphDoc {
     nodes,
     channels,
     "gallery:kinetic-shockwave",
-    "Expanding kinetic radial wave launching targets outward on MATCH and snapping on REST",
+    "Single-shot expanding kinetic radial wave launching targets outward on MATCH and snapping on REST",
   );
 }
 
@@ -165,15 +234,15 @@ function buildFrostNovaWaveGraph(): V1GraphDoc {
   const [wChill, wSlow] = dyadicBudgetPair(0.6, 1);
   const nodes: V1NodeDoc[] = [
     makeEntryNode("in", "frost"),
-    makeLifNode("lif", "frost", 50, 8.0),
+    makeConceptNode("gate", "hold", { duration: 0.02 }, "frost"),
     makeConceptNode("nova", "wave", { expandSpeed: 11, maxRadius: 8.5 }, "frost"),
     makeConceptNode("chill", "manifest", { rate: 0 }, "frost"),
     makeConceptNode("slow", "damp", { factor: 0.35, upkeep: 12 }, "frost"),
     makeConceptNode("shatter", "manifest", { rate: 0 }, "damage"),
   ];
   const channels: V1ChannelDoc[] = [
-    makeChannel("in", "lif", { weight: 1 }),
-    makeChannel("lif", "nova", { weight: 1 }),
+    makeChannel("in", "gate", { weight: 1 }),
+    makeChannel("gate", "nova", { exit: "rest", weight: 1 }),
     makeChannel("nova", "chill", { exit: "match", weight: wChill }),
     makeChannel("nova", "slow", { exit: "match", weight: wSlow }),
     makeChannel("nova", "shatter", { exit: "rest", weight: 1 }),
@@ -183,61 +252,86 @@ function buildFrostNovaWaveGraph(): V1GraphDoc {
     nodes,
     channels,
     "gallery:frost-nova-wave",
-    "Cryogenic expanding wave chilling and damping targets crossed by the wavefront",
+    "Single-shot cryogenic expanding wave chilling and damping targets crossed by the wavefront",
   );
 }
 
 function buildBlinkStepGraph(): V1GraphDoc {
-  const [wRad, wKin] = dyadicBudgetPair(0.5, 1);
+  const [wSigil, wArc] = dyadicBudgetPair(0.45, 1);
+  const [wRad, wWard] = dyadicBudgetPair(0.35, 1);
+  const [wKin, wPush] = dyadicBudgetPair(0.6, 1);
   const nodes: V1NodeDoc[] = [
     makeEntryNode("in", "mana"),
-    makeLifNode("lif", "mana", 65, 8.0),
-    makeConceptNode("blink", "teleport", { maxRange: 14 }, "mana"),
-    makeConceptNode("tri", "area_polygon", { sides: 3, radius: 2.4 }, "mana"),
+    makeConceptNode("gate", "hold", { duration: 0.02 }, "mana"),
+    makeConceptNode("aim", "raycast", { maxRange: 9.0 }, "mana"),
+    makeConceptNode("blink", "teleport", { maxRange: 9.0 }, "mana"),
+    makeConceptNode("tri", "area_polygon", { sides: 3, radius: 2.6 }, "mana"),
     makeConceptNode("flash_rad", "manifest", { rate: 0 }, "radiance"),
+    makeConceptNode("ward", "barrier", { strength: 160, upkeep: 4 }, "mana"),
+    makeConceptNode("arc", "area_cone", { angle: 1.1, range: 5.5 }, "kinetic"),
     makeConceptNode("flash_kin", "manifest", { rate: 0 }, "kinetic"),
-    makeConceptNode("echo", "manifest", { rate: 0 }, "mana"),
+    makeConceptNode("shove", "launch", { impulseScale: 10 }, "kinetic"),
   ];
   const channels: V1ChannelDoc[] = [
-    makeChannel("in", "lif", { weight: 1 }),
-    makeChannel("lif", "blink", { weight: 1 }),
-    makeChannel("blink", "tri", { exit: "match", weight: 1 }),
+    makeChannel("in", "gate", { weight: 1 }),
+    makeChannel("gate", "aim", { exit: "rest", weight: 1 }),
+    makeChannel("aim", "blink", { exit: "match", weight: 1 }),
+    makeChannel("aim", "blink", { exit: "rest", weight: 1 }),
+    makeChannel("blink", "tri", { exit: "match", weight: wSigil }),
     makeChannel("tri", "flash_rad", { exit: "flow", weight: wRad }),
-    makeChannel("tri", "flash_kin", { exit: "flow", weight: wKin }),
-    makeChannel("blink", "echo", { exit: "rest", weight: 1 }),
+    makeChannel("tri", "ward", { exit: "flow", weight: wWard }),
+    makeChannel("blink", "arc", { exit: "match", weight: wArc }),
+    makeChannel("arc", "flash_kin", { exit: "flow", weight: wKin }),
+    makeChannel("arc", "shove", { exit: "flow", weight: wPush }),
+    makeChannel("blink", "arc", { exit: "rest", weight: 1 }),
   ];
   return directGraph(
     PHYSICAL_LEXICON_ID,
     nodes,
     channels,
     "gallery:blink-step",
-    "Single-shot instant forward teleport blinking into a triangular radiance-kinetic arrival sigil",
+    "Single-shot 9m forward raycast blink teleporting into a triangular radiance ward sigil and forward kinetic knockback cone",
   );
 }
 
 function buildRaycastBlinkGraph(): V1GraphDoc {
+  const [wWarp, wStrike] = dyadicBudgetPair(0.6, 1);
+  const [wArc, wWard] = dyadicBudgetPair(0.7, 1);
+  const [wZap, wPush] = dyadicBudgetPair(0.55, 1);
   const nodes: V1NodeDoc[] = [
     makeEntryNode("in", "electric"),
     makeConceptNode("ray", "raycast", { maxRange: 20 }, "electric"),
     makeConceptNode("warp_hit", "teleport", { maxRange: 20 }, "electric"),
+    makeConceptNode("arrival_arc", "area_cone", { angle: 1.1, range: 5.5 }, "electric"),
     makeConceptNode("arrival", "manifest", { rate: 0 }, "electric"),
+    makeConceptNode("arrival_shove", "launch", { impulseScale: 12 }, "kinetic"),
+    makeConceptNode("arrival_ring", "area_polygon", { sides: 0, radius: 2.6 }, "electric"),
+    makeConceptNode("arrival_ward", "barrier", { strength: 140, upkeep: 5 }, "electric"),
+    makeConceptNode("target_jolt", "manifest", { rate: 0 }, "electric"),
     makeConceptNode("warp_max", "teleport", { maxRange: 20 }, "electric"),
+    makeConceptNode("far_arc", "area_cone", { angle: 1.0, range: 5.0 }, "electric"),
     makeConceptNode("far_spark", "manifest", { rate: 0 }, "electric"),
   ];
   const channels: V1ChannelDoc[] = [
     makeChannel("in", "ray", { weight: 1 }),
-    makeChannel("ray", "warp_hit", { exit: "match", weight: 1 }),
-    makeChannel("warp_hit", "arrival", { exit: "match", weight: 1 }),
+    makeChannel("ray", "warp_hit", { exit: "match", weight: wWarp }),
+    makeChannel("warp_hit", "arrival_arc", { exit: "match", weight: wArc }),
+    makeChannel("arrival_arc", "arrival", { exit: "flow", weight: wZap }),
+    makeChannel("arrival_arc", "arrival_shove", { exit: "flow", weight: wPush }),
+    makeChannel("warp_hit", "arrival_ring", { exit: "match", weight: wWard }),
+    makeChannel("arrival_ring", "arrival_ward", { exit: "flow", weight: 1 }),
+    makeChannel("ray", "target_jolt", { exit: "match", weight: wStrike }),
     makeChannel("ray", "warp_max", { exit: "rest", weight: 1 }),
-    makeChannel("warp_max", "far_spark", { exit: "match", weight: 1 }),
-    makeChannel("warp_max", "far_spark", { exit: "rest", weight: 1 }),
+    makeChannel("warp_max", "far_arc", { exit: "match", weight: 1 }),
+    makeChannel("warp_max", "far_arc", { exit: "rest", weight: 1 }),
+    makeChannel("far_arc", "far_spark", { exit: "flow", weight: 1 }),
   ];
   return directGraph(
     PHYSICAL_LEXICON_ID,
     nodes,
     channels,
     "gallery:raycast-blink",
-    "Hitscan raycast locking a destination before executing an electric teleport",
+    "Hitscan 20m raycast blinking the caster all the way to the hit point with an electric arrival shock cone, knockback, and protective ward",
   );
 }
 
@@ -291,25 +385,28 @@ function buildElasticGrappleGraph(): V1GraphDoc {
 }
 
 function buildUpwardImpulseDashGraph(): V1GraphDoc {
+  const [wWake, wGust] = dyadicBudgetPair(0.6, 1);
   const nodes: V1NodeDoc[] = [
     makeEntryNode("in", "kinetic"),
-    makeLifNode("lif", "kinetic", 45, 8.0),
     makeConceptNode("self", "bind_caster", undefined, "kinetic"),
-    makeConceptNode("boost", "launch", { impulseScale: 16 }, "kinetic"),
+    makeConceptNode("boost", "launch", { impulseScale: 2.8 }, "kinetic"),
+    makeConceptNode("wake_cone", "area_cone", { angle: 1.2, range: 5.5 }, "kinetic"),
     makeConceptNode("wake", "manifest", { rate: 0 }, "kinetic"),
+    makeConceptNode("gust", "repel", { strength: 30, upkeep: 12 }, "kinetic"),
   ];
   const channels: V1ChannelDoc[] = [
-    makeChannel("in", "lif", { weight: 1 }),
-    makeChannel("lif", "self", { weight: 1 }),
+    makeChannel("in", "self", { weight: 1 }),
     makeChannel("self", "boost", { exit: "flow", weight: 1 }),
-    makeChannel("boost", "wake", { exit: "rest", weight: 1 }),
+    makeChannel("boost", "wake_cone", { exit: "rest", weight: 1 }),
+    makeChannel("wake_cone", "wake", { exit: "flow", weight: wWake }),
+    makeChannel("wake_cone", "gust", { exit: "flow", weight: wGust }),
   ];
   return directGraph(
     PHYSICAL_LEXICON_ID,
     nodes,
     channels,
     "gallery:upward-impulse-dash",
-    "Caster-bound kinetic impulse launch propelling the caster upward and forward",
+    "Caster-bound single kinetic dash impulse emitting a forward kinetic slipstream wake and repulsor cone",
   );
 }
 
@@ -443,26 +540,23 @@ function buildProximityMineGraph(): V1GraphDoc {
 }
 
 function buildWetLightningTrapGraph(): V1GraphDoc {
-  const [wElec, wWater] = dyadicBudgetPair(0.42, 1);
   const nodes: V1NodeDoc[] = [
     makeEntryNode("in", "mana"),
-    makeConceptNode("coil", "hold", { duration: 0.05 }, "electric"),
-    makeConceptNode("zone", "area_polygon", { sides: 0, radius: 3.8 }, "water"),
-    makeConceptNode("wet_sensor", "sense_substance", { threshold: 1, timeout: 8 }, "water"),
-    makeLifNode("capacitor", "damage", 30),
-    makeConceptNode("shock_arc", "chain", { maxHops: 4, jumpRange: 6.5 }, "damage"),
+    makeConceptNode("aim", "raycast", { maxRange: 10 }, "mana"),
+    makeConceptNode("zone", "area_polygon", { sides: 0, radius: 4.2 }, "mana"),
+    makeConceptNode("wet_sensor", "sense_substance", { threshold: 0.5, timeout: 2.5 }, "water"),
+    makeConceptNode("shock_arc", "chain", { maxHops: 5, jumpRange: 7.5 }, "damage"),
     makeConceptNode("shock_hit", "manifest", { rate: 0 }, "damage"),
     makeConceptNode("shock_end", "manifest", { rate: 0 }, "damage"),
-    makeConceptNode("dry_chill", "manifest", { rate: 0 }, "frost"),
+    makeConceptNode("dry_mist", "manifest", { rate: 0 }, "water"),
   ];
   const channels: V1ChannelDoc[] = [
-    makeChannel("in", "coil", { weight: wElec }),
-    makeChannel("in", "zone", { weight: wWater }),
-    makeChannel("coil", "capacitor", { exit: "rest", weight: 1 }),
+    makeChannel("in", "aim", { weight: 1 }),
+    makeChannel("aim", "zone", { exit: "match", weight: 1 }),
+    makeChannel("aim", "zone", { exit: "rest", weight: 1 }),
     makeChannel("zone", "wet_sensor", { exit: "flow", weight: 1 }),
-    makeChannel("wet_sensor", "capacitor", { exit: "match", weight: 1 }),
-    makeChannel("wet_sensor", "dry_chill", { exit: "rest", weight: 1 }),
-    makeChannel("capacitor", "shock_arc", { weight: 1 }),
+    makeChannel("wet_sensor", "shock_arc", { exit: "match", weight: 1 }),
+    makeChannel("wet_sensor", "dry_mist", { exit: "rest", weight: 1 }),
     makeChannel("shock_arc", "shock_hit", { exit: "match", weight: 1 }),
     makeChannel("shock_arc", "shock_end", { exit: "rest", weight: 1 }),
   ];
@@ -471,7 +565,7 @@ function buildWetLightningTrapGraph(): V1GraphDoc {
     nodes,
     channels,
     "gallery:wet-lightning-trap",
-    "Electric capacitor primed below threshold until sense_substance(water) MATCH trips a shock chain",
+    "Downrange raycast(10) wet-substance trap strictly gated behind sense_substance(water, timeout=2.5s) MATCH before discharging a high-voltage shock chain",
   );
 }
 
@@ -530,15 +624,20 @@ function buildTunnelBoreGraph(): V1GraphDoc {
 function buildMotionTripwireSnareGraph(): V1GraphDoc {
   const nodes: V1NodeDoc[] = [
     makeEntryNode("in", "kinetic"),
-    makeConceptNode("trip", "area_wall", { width: 6.0, thickness: 1.2 }, "kinetic"),
-    makeConceptNode("motion", "sense_motion", { minSpeed: 2.0, timeout: 8 }, "kinetic"),
+    makeConceptNode("offset", "scatter", { count: 1, spreadAngle: 0, forwardDist: 3.5 }, "kinetic"),
+    makeConceptNode("trip", "area_wall", { width: 6.0, thickness: 1.6 }, "kinetic"),
+    makeConceptNode("hostile", "sense_hostile", { minCount: 1, timeout: 8 }, "kinetic"),
+    makeConceptNode("motion", "sense_motion", { minSpeed: 1.0, timeout: 8 }, "kinetic"),
     makeConceptNode("snare", "anchor", { strength: 50, upkeep: 10 }, "kinetic"),
     makeConceptNode("pulse", "manifest", { rate: 0 }, "kinetic"),
   ];
   const channels: V1ChannelDoc[] = [
-    makeChannel("in", "trip", { weight: 1 }),
-    makeChannel("trip", "motion", { exit: "flow", weight: 1 }),
+    makeChannel("in", "offset", { weight: 1 }),
+    makeChannel("offset", "trip", { exit: "match", weight: 1 }),
+    makeChannel("trip", "hostile", { exit: "flow", weight: 1 }),
+    makeChannel("hostile", "motion", { exit: "match", weight: 1 }),
     makeChannel("motion", "snare", { exit: "match", weight: 1 }),
+    makeChannel("hostile", "pulse", { exit: "rest", weight: 1 }),
     makeChannel("motion", "pulse", { exit: "rest", weight: 1 }),
   ];
   return directGraph(
@@ -546,7 +645,7 @@ function buildMotionTripwireSnareGraph(): V1GraphDoc {
     nodes,
     channels,
     "gallery:motion-tripwire-snare",
-    "Wall-shaped motion sensor locking fast-moving intruders in a reversible anchor field",
+    "Forward wall-shaped hostile motion tripwire locking moving intruders in a reversible anchor field without tripping on allies",
   );
 }
 
@@ -554,6 +653,7 @@ function buildSentinelPulseWardGraph(): V1GraphDoc {
   const [wRad, wHeat] = dyadicBudgetPair(0.6, 1);
   const nodes: V1NodeDoc[] = [
     makeEntryNode("in", "radiance"),
+    makeConceptNode("offset", "scatter", { count: 1, spreadAngle: 0, forwardDist: 4.0 }, "radiance"),
     makeConceptNode("tri", "area_polygon", { sides: 3, radius: 4.5 }, "radiance"),
     makeConceptNode("detect", "sense_entity", { minCount: 1, timeout: 6 }, "radiance"),
     makeConceptNode("bursts", "pulse_repeat", { count: 4, interval: 0.35 }, "radiance"),
@@ -563,7 +663,8 @@ function buildSentinelPulseWardGraph(): V1GraphDoc {
     makeConceptNode("dim", "manifest", { rate: 0 }, "radiance"),
   ];
   const channels: V1ChannelDoc[] = [
-    makeChannel("in", "tri", { weight: 1 }),
+    makeChannel("in", "offset", { weight: 1 }),
+    makeChannel("offset", "tri", { exit: "match", weight: 1 }),
     makeChannel("tri", "detect", { exit: "flow", weight: 1 }),
     makeChannel("detect", "bursts", { exit: "match", weight: 1 }),
     makeChannel("bursts", "flash", { exit: "match", weight: wRad }),
@@ -576,22 +677,22 @@ function buildSentinelPulseWardGraph(): V1GraphDoc {
     nodes,
     channels,
     "gallery:sentinel-pulse-ward",
-    "Triangular entity sensor firing 4 timed radiance-heat bursts via pulse_repeat on detection",
+    "Forward triangular entity sensor firing 4 timed radiance-heat bursts onto live target positions via pulse_repeat",
   );
 }
 
 function buildResonantEchoChimeGraph(): V1GraphDoc {
   const nodes: V1NodeDoc[] = [
     makeEntryNode("in", "mana"),
-    makeLifNode("lif", "mana", 50, 8.0),
+    makeConceptNode("gate", "hold", { duration: 0.02 }, "mana"),
     makeConceptNode("echo", "split_echo", { count: 4, decay: 0.7 }, "mana"),
     makeConceptNode("ring", "wave", { expandSpeed: 12, maxRadius: 7.0 }, "kinetic"),
     makeConceptNode("hit", "manifest", { rate: 0 }, "kinetic"),
     makeConceptNode("glow", "manifest", { rate: 0 }, "radiance"),
   ];
   const channels: V1ChannelDoc[] = [
-    makeChannel("in", "lif", { weight: 1 }),
-    makeChannel("lif", "echo", { weight: 1 }),
+    makeChannel("in", "gate", { weight: 1 }),
+    makeChannel("gate", "echo", { exit: "rest", weight: 1 }),
     makeChannel("echo", "ring", { exit: "match", weight: 1 }),
     makeChannel("ring", "hit", { exit: "match", weight: 1 }),
     makeChannel("echo", "glow", { exit: "rest", weight: 1 }),
@@ -601,7 +702,7 @@ function buildResonantEchoChimeGraph(): V1GraphDoc {
     nodes,
     channels,
     "gallery:resonant-echo-chime",
-    "Attenuated split_echo emitting 4 decaying kinetic shockwaves and a radiant residual chime",
+    "Single-shot attenuated split_echo emitting 4 decaying kinetic shockwaves and a radiant residual chime",
   );
 }
 
@@ -711,14 +812,17 @@ function buildBloodAlchemicalDistillGraph(): V1GraphDoc {
   const [wPool, wCoat, wDistill] = dyadicWeights([0.3, 0.25, 0.45], 1);
   const nodes: V1NodeDoc[] = [
     makeEntryNode("in", "blood"),
-    makeConceptNode("basin", "area_polygon", { sides: 6, radius: 3.8 }, "blood"),
+    makeConceptNode("aim", "raycast", { maxRange: 9.0 }, "blood"),
+    makeConceptNode("basin", "area_polygon", { sides: 6, radius: 3.4 }, "blood"),
     makeConceptNode("pool", "manifest", { rate: 0 }, "blood"),
     makeConceptNode("coat", "imbue", { duration: 6.0 }, "blood"),
     makeConceptNode("steep", "hold", { duration: 0.08 }, "blood"),
     makeConceptNode("refine", "distill", { purity: 2.6 }, "blood"),
   ];
   const channels: V1ChannelDoc[] = [
-    makeChannel("in", "basin", { weight: 1 }),
+    makeChannel("in", "aim", { weight: 1 }),
+    makeChannel("aim", "basin", { exit: "match", weight: 1 }),
+    makeChannel("aim", "basin", { exit: "rest", weight: 1 }),
     makeChannel("basin", "pool", { exit: "flow", weight: wPool! }),
     makeChannel("basin", "coat", { exit: "flow", weight: wCoat! }),
     makeChannel("basin", "steep", { exit: "flow", weight: wDistill! }),
@@ -729,7 +833,7 @@ function buildBloodAlchemicalDistillGraph(): V1GraphDoc {
     nodes,
     channels,
     "gallery:blood-alchemical-distill",
-    "Hexagonal blood basin depositing and imbuing blood before refining purity via hold(0.08) + distill",
+    "Downrange raycast(9) hexagonal blood basin depositing and imbuing blood safely away from the caster before refining purity via hold(0.08) + distill",
   );
 }
 
@@ -777,9 +881,9 @@ export const GALLERY_PRESETS: readonly PresetEntry[] = [
     domain: "spatial",
     group: "spatial-v1",
     lexicon: PHYSICAL_LEXICON_ID,
-    technique: "IN(heat) -> LIF(60) -> projectile(PULSE) --MATCH--> area_polygon -> manifest(heat)",
+    technique: "IN(heat) -> LIF(110) -> projectile(PULSE) --MATCH--> area_polygon -> manifest(heat)",
     featured: true,
-    budget: 100,
+    budget: 150,
     graph: () =>
       makeBoltGraph({
         lexicon: PHYSICAL_LEXICON_ID,
@@ -787,7 +891,7 @@ export const GALLERY_PRESETS: readonly PresetEntry[] = [
         doc: "LIF-gated ballistic fireball demonstrating FlowKind.PULSE on projectile",
         entryMeasure: "heat",
         carrierMeasure: "heat",
-        lif: { threshold: 60, leak: 8.0 },
+        lif: { threshold: 110, leak: 6.0 },
         projectile: { speed: 24, gravity: 2, radius: 0.2 },
         impactArea: { concept: "area_polygon", params: { sides: 0, radius: 3.0 }, measure: "heat" },
         payloads: [
@@ -830,19 +934,18 @@ export const GALLERY_PRESETS: readonly PresetEntry[] = [
     id: "gallery:ricochet-rail",
     kind: "gallery",
     title: "Ricochet Rail",
-    what: "High-velocity kinetic bolt bouncing up to 5 times off solid surfaces via floor(bounce)",
+    what: "Single-shot high-velocity kinetic bolt bouncing up to 5 times off solid surfaces via floor(bounce)",
     domain: "spatial",
     group: "spatial",
     lexicon: PHYSICAL_LEXICON_ID,
     budget: 100,
     graph: () =>
-      makeBoltGraph({
+      makeSingleShotBoltGraph({
         lexicon: PHYSICAL_LEXICON_ID,
         id: "gallery:ricochet-rail",
-        doc: "Kinetic rail bolt ricocheting up to 5 times across surfaces",
+        doc: "Single-shot kinetic rail bolt ricocheting up to 5 times across surfaces",
         entryMeasure: "kinetic",
         carrierMeasure: "kinetic",
-        lif: { threshold: 40, leak: 8.0 },
         projectile: { speed: 38, gravity: 0, bounce: 5, radius: 0.14 },
         payloads: [
           { concept: "manifest", measure: "kinetic", weight: 0.65 },
@@ -855,19 +958,18 @@ export const GALLERY_PRESETS: readonly PresetEntry[] = [
     id: "gallery:piercing-lance",
     kind: "gallery",
     title: "Piercing Lance",
-    what: "Hyper-velocity kinetic lance skewering up to 4 targets in line via floor(pierce)",
+    what: "Single-shot hyper-velocity kinetic lance skewering up to 4 targets in line via floor(pierce)",
     domain: "spatial",
     group: "spatial",
     lexicon: PHYSICAL_LEXICON_ID,
     budget: 100,
     graph: () =>
-      makeBoltGraph({
+      makeSingleShotBoltGraph({
         lexicon: PHYSICAL_LEXICON_ID,
         id: "gallery:piercing-lance",
-        doc: "Piercing kinetic lance penetrating up to 4 bodies along its trajectory",
+        doc: "Single-shot piercing kinetic lance penetrating up to 4 bodies along its trajectory",
         entryMeasure: "kinetic",
         carrierMeasure: "kinetic",
-        lif: { threshold: 50, leak: 8.0 },
         projectile: { speed: 46, gravity: 0, pierce: 4, radius: 0.16 },
         trail: { concept: "manifest", measure: "kinetic", params: { rate: 16 }, weight: 0.2 },
         payloads: [
@@ -880,19 +982,18 @@ export const GALLERY_PRESETS: readonly PresetEntry[] = [
     id: "gallery:seeker-missile",
     kind: "gallery",
     title: "Seeker Missile",
-    what: "Homing arcane missile steering tightly onto nearby targets before detonating",
+    what: "Single-shot homing arcane missile steering tightly onto nearby targets before detonating",
     domain: "spatial",
     group: "spatial",
     lexicon: PHYSICAL_LEXICON_ID,
     budget: 100,
     graph: () =>
-      makeBoltGraph({
+      makeSingleShotBoltGraph({
         lexicon: PHYSICAL_LEXICON_ID,
         id: "gallery:seeker-missile",
-        doc: "Homing missile steering toward targets and bursting into damage + heat",
+        doc: "Single-shot homing missile steering toward targets and bursting into damage + heat",
         entryMeasure: "mana",
         carrierMeasure: "mana",
-        lif: { threshold: 45, leak: 8.0 },
         projectile: { speed: 20, gravity: 0, homing: 14, radius: 0.2 },
         impactArea: { concept: "area_polygon", params: { sides: 0, radius: 2.6 }, measure: "mana" },
         payloads: [
@@ -932,11 +1033,11 @@ export const GALLERY_PRESETS: readonly PresetEntry[] = [
     id: "gallery:chain-lightning",
     kind: "gallery",
     title: "Chain Lightning",
-    what: "High-voltage chain carrier arcing across up to 5 distinct targets within 7.5m hops",
+    what: "Single-shot high-voltage chain carrier arcing across up to 5 distinct targets within 7.5m hops",
     domain: "spatial",
     group: "spatial-v1",
     lexicon: PHYSICAL_LEXICON_ID,
-    technique: "LIF(45) -> chain(maxHops=5, jumpRange=7.5) --MATCH--> electric + damage",
+    technique: "hold(0.02s) -> chain(maxHops=5, jumpRange=7.5) --MATCH--> electric + damage",
     featured: true,
     budget: 100,
     graph: buildChainLightningGraph,
@@ -969,7 +1070,7 @@ export const GALLERY_PRESETS: readonly PresetEntry[] = [
     id: "gallery:blink-step",
     kind: "gallery",
     title: "Blink Step",
-    what: "Instant forward teleport discharging a triangular radiance-kinetic arrival burst",
+    what: "Single-shot forward teleport discharging a triangular radiance ward sigil and forward kinetic shock cone",
     domain: "spatial",
     group: "spatial",
     lexicon: PHYSICAL_LEXICON_ID,
@@ -980,7 +1081,7 @@ export const GALLERY_PRESETS: readonly PresetEntry[] = [
     id: "gallery:raycast-blink",
     kind: "gallery",
     title: "Raycast Blink",
-    what: "Hitscan raycast locking a line-of-sight anchor before executing an electric teleport",
+    what: "Hitscan raycast striking the target downrange while blinking caster to safe standoff with a forward electric cone",
     domain: "spatial",
     group: "spatial",
     lexicon: PHYSICAL_LEXICON_ID,
@@ -1013,7 +1114,7 @@ export const GALLERY_PRESETS: readonly PresetEntry[] = [
     id: "gallery:upward-impulse-dash",
     kind: "gallery",
     title: "Upward Impulse Dash",
-    what: "Caster-bound kinetic launch delivering an instantaneous directional dash impulse",
+    what: "Caster-bound kinetic launch delivering a single directional dash impulse with a forward repulsor wake",
     domain: "spatial",
     group: "spatial",
     lexicon: PHYSICAL_LEXICON_ID,
@@ -1110,19 +1211,18 @@ export const GALLERY_PRESETS: readonly PresetEntry[] = [
     id: "gallery:shotgun-scatter",
     kind: "gallery",
     title: "Shotgun Scatter",
-    what: "LIF-pulsed 5-way angular scatter fan launching kinetic pellets in a tight spread",
+    what: "Single-shot 5-way angular scatter fan launching kinetic pellets in a tight spread",
     domain: "spatial",
     group: "spatial",
     lexicon: PHYSICAL_LEXICON_ID,
     budget: 100,
     graph: () =>
-      makeBoltGraph({
+      makeSingleShotBoltGraph({
         lexicon: PHYSICAL_LEXICON_ID,
         id: "gallery:shotgun-scatter",
-        doc: "5-pellet kinetic scatter volley",
+        doc: "Single-shot 5-pellet kinetic scatter volley",
         entryMeasure: "kinetic",
         carrierMeasure: "kinetic",
-        lif: { threshold: 50, leak: 8.0 },
         scatter: { count: 5, spreadAngle: 0.7, forwardDist: 0.5 },
         projectile: { speed: 30, gravity: 1.5, radius: 0.12 },
         payloads: [
@@ -1179,7 +1279,7 @@ export const GALLERY_PRESETS: readonly PresetEntry[] = [
     id: "gallery:gravity-singularity",
     kind: "gallery",
     title: "Gravity Singularity",
-    what: "Reversible inward attraction well pulling nearby bodies toward the locus center",
+    what: "Downrange raycast-aimed reversible inward attraction well pulling nearby bodies toward the locus center",
     domain: "spatial",
     group: "spatial",
     lexicon: PHYSICAL_LEXICON_ID,
@@ -1189,17 +1289,20 @@ export const GALLERY_PRESETS: readonly PresetEntry[] = [
         PHYSICAL_LEXICON_ID,
         [
           makeEntryNode("in", "mana"),
+          makeConceptNode("aim", "raycast", { maxRange: 11 }, "mana"),
           makeConceptNode("well", "area_polygon", { sides: 0, radius: 5.2 }, "mana"),
           makeConceptNode("pull", "attract", { strength: 34, upkeep: 12 }, "mana"),
           makeConceptNode("collapse", "manifest", { rate: 0 }, "kinetic"),
         ],
         [
-          makeChannel("in", "well", { weight: 1 }),
+          makeChannel("in", "aim", { weight: 1 }),
+          makeChannel("aim", "well", { exit: "match", weight: 1 }),
+          makeChannel("aim", "well", { exit: "rest", weight: 1 }),
           makeChannel("well", "pull", { exit: "flow", weight: 1 }),
           makeChannel("pull", "collapse", { exit: "rest", weight: 1 }),
         ],
         "gallery:gravity-singularity",
-        "Reversible inward attract field collapsing into a kinetic pulse on expiry",
+        "Raycast-aimed reversible inward attract field collapsing into a kinetic pulse on expiry",
       ),
   },
   {
@@ -1233,7 +1336,7 @@ export const GALLERY_PRESETS: readonly PresetEntry[] = [
     id: "gallery:cyclone-vortex",
     kind: "gallery",
     title: "Cyclone Vortex",
-    what: "Reversible tangential swirl vortex entraining bodies and particles around the eye",
+    what: "Downrange raycast-aimed reversible tangential swirl vortex entraining bodies and particles around the eye",
     domain: "spatial",
     group: "spatial",
     lexicon: PHYSICAL_LEXICON_ID,
@@ -1243,24 +1346,27 @@ export const GALLERY_PRESETS: readonly PresetEntry[] = [
         PHYSICAL_LEXICON_ID,
         [
           makeEntryNode("in", "kinetic"),
+          makeConceptNode("aim", "raycast", { maxRange: 11 }, "kinetic"),
           makeConceptNode("eye", "area_polygon", { sides: 0, radius: 5.0 }, "kinetic"),
           makeConceptNode("swirl", "vortex", { strength: 28, upkeep: 12 }, "kinetic"),
           makeConceptNode("gust", "manifest", { rate: 18 }, "kinetic"),
         ],
         [
-          makeChannel("in", "eye", { weight: 1 }),
+          makeChannel("in", "aim", { weight: 1 }),
+          makeChannel("aim", "eye", { exit: "match", weight: 1 }),
+          makeChannel("aim", "eye", { exit: "rest", weight: 1 }),
           makeChannel("eye", "swirl", { exit: "flow", weight: 1 }),
           makeChannel("swirl", "gust", { exit: "flow", weight: 0.3 }),
         ],
         "gallery:cyclone-vortex",
-        "Reversible cyclonic vortex with sustained kinetic gale flow",
+        "Raycast-aimed reversible cyclonic vortex with sustained kinetic gale flow",
       ),
   },
   {
     id: "gallery:anti-gravity-lift",
     kind: "gallery",
     title: "Anti-Gravity Lift",
-    what: "Square buoyant lift zone counteracting gravity to suspend bodies in mid-air",
+    what: "Downrange raycast-aimed square buoyant lift zone counteracting gravity to suspend bodies in mid-air",
     domain: "spatial",
     group: "spatial",
     lexicon: PHYSICAL_LEXICON_ID,
@@ -1270,17 +1376,20 @@ export const GALLERY_PRESETS: readonly PresetEntry[] = [
         PHYSICAL_LEXICON_ID,
         [
           makeEntryNode("in", "mana"),
+          makeConceptNode("aim", "raycast", { maxRange: 11 }, "mana"),
           makeConceptNode("zone", "area_polygon", { sides: 4, radius: 4.2 }, "mana"),
           makeConceptNode("lift", "levitate", { lift: 22, upkeep: 10 }, "mana"),
           makeConceptNode("glow", "manifest", { rate: 0 }, "radiance"),
         ],
         [
-          makeChannel("in", "zone", { weight: 1 }),
+          makeChannel("in", "aim", { weight: 1 }),
+          makeChannel("aim", "zone", { exit: "match", weight: 1 }),
+          makeChannel("aim", "zone", { exit: "rest", weight: 1 }),
           makeChannel("zone", "lift", { exit: "flow", weight: 1 }),
           makeChannel("lift", "glow", { exit: "rest", weight: 1 }),
         ],
         "gallery:anti-gravity-lift",
-        "Square levitation zone reversing downward gravity while sustained",
+        "Raycast-aimed square levitation zone reversing downward gravity while sustained",
       ),
   },
   {
@@ -1441,11 +1550,11 @@ export const GALLERY_PRESETS: readonly PresetEntry[] = [
     id: "gallery:wet-lightning-trap",
     kind: "gallery",
     title: "Wet Lightning Trap",
-    what: "Primed electric capacitor triggered by sense_substance(water, timeout=8) into a shock chain",
+    what: "Downrange raycast(10) wet-substance trap strictly gated behind sense_substance(water, timeout=2.5s) MATCH before discharging a high-voltage shock chain",
     domain: "spatial",
     group: "spatial-v1",
     lexicon: PHYSICAL_LEXICON_ID,
-    technique: "electric prime + sense_substance(water, timeout=8) --MATCH--> LIF -> chain(damage)",
+    technique: "raycast(10) -> area_polygon -> sense_substance(water, timeout=2.5s) --MATCH--> chain(damage)",
     featured: true,
     budget: 100,
     graph: buildWetLightningTrapGraph,
@@ -1503,7 +1612,7 @@ export const GALLERY_PRESETS: readonly PresetEntry[] = [
     id: "gallery:motion-tripwire-snare",
     kind: "gallery",
     title: "Motion Tripwire Snare",
-    what: "Wall-shaped motion sensor locking fast-moving intruders inside a reversible anchor field",
+    what: "Forward wall-shaped hostile motion sensor locking moving intruders inside a reversible anchor field",
     domain: "spatial",
     group: "spatial",
     lexicon: PHYSICAL_LEXICON_ID,
@@ -1514,7 +1623,7 @@ export const GALLERY_PRESETS: readonly PresetEntry[] = [
     id: "gallery:sentinel-pulse-ward",
     kind: "gallery",
     title: "Sentinel Pulse Ward",
-    what: "Triangular entity sensor triggering 4 timed radiance-heat pulses via pulse_repeat",
+    what: "Forward triangular entity sensor triggering 4 timed radiance-heat pulses onto live target positions via pulse_repeat",
     domain: "spatial",
     group: "spatial",
     lexicon: PHYSICAL_LEXICON_ID,
@@ -1620,7 +1729,7 @@ export const GALLERY_PRESETS: readonly PresetEntry[] = [
     id: "gallery:poison-cloud-weaken",
     kind: "gallery",
     title: "Poison Cloud Weaken",
-    what: "Lingering toxic cloud simultaneously applying weaken, poison imbue coating, and miasma",
+    what: "Raycast-aimed lingering toxic cloud downrange applying weaken, poison imbue coating, and miasma",
     domain: "spatial",
     group: "spatial",
     lexicon: ALCHEMY_LEXICON_ID,
@@ -1629,8 +1738,9 @@ export const GALLERY_PRESETS: readonly PresetEntry[] = [
       makeAreaGraph({
         lexicon: ALCHEMY_LEXICON_ID,
         id: "gallery:poison-cloud-weaken",
-        doc: "Toxic cloud combining weaken aura, poison coating, and lingering miasma",
+        doc: "Raycast-aimed toxic cloud combining weaken aura, poison coating, and lingering miasma downrange",
         entryMeasure: "poison",
+        aim: { concept: "raycast", params: { maxRange: 10 }, measure: "poison" },
         shaper: "area_polygon",
         shaperParams: { sides: 0, radius: 4.2 },
         effects: [
@@ -1668,7 +1778,7 @@ export const GALLERY_PRESETS: readonly PresetEntry[] = [
     id: "gallery:blood-alchemical-distill",
     kind: "gallery",
     title: "Blood Alchemical Distill",
-    what: "Hexagonal basin depositing and imbuing blood reagent before concentrating purity via hold(0.08) + distill",
+    what: "Downrange raycast(9) hexagonal basin depositing and imbuing blood safely away from caster before concentrating purity via hold(0.08) + distill",
     domain: "spatial",
     group: "spatial",
     lexicon: ALCHEMY_LEXICON_ID,

@@ -2,12 +2,13 @@ import {
   MUTED,
   SURFACE,
   alpha,
+  clipSegNear3D,
   conceptColor,
   drawCaster,
   drawFrame,
+  drawShapedOverlay,
   drawWorld,
   geom,
-  region,
   signedName,
 } from './render.js';
 
@@ -483,25 +484,50 @@ function paintCell(cv, cell, s, W = 196) {
         const c = a.kind === 'gate' ? '#fde68a' : hex(conceptColor(a.concept, a.sign ?? Math.sign(a.strength ?? 1)));
         if (a.path && a.path.length > 1) {
           ctx.beginPath();
-          a.path.forEach((q, k) => { const [x, yy] = g.px(q); k ? ctx.lineTo(x, yy) : ctx.moveTo(x, yy); });
-          ctx.strokeStyle = alpha(c, 0.1);
-          ctx.lineWidth = Math.max(2, 2 * a.radius * g.s);
-          ctx.lineCap = 'round';
-          ctx.stroke();
-          ctx.lineCap = 'butt';
+          let started = false;
+          for (let k = 1; k < a.path.length; k++) {
+            const seg = g.is3d ? clipSegNear3D(g, a.path[k - 1], a.path[k], 0.25) : [a.path[k - 1], a.path[k]];
+            if (!seg) continue;
+            const [x1, y1] = g.px(seg[0]);
+            const [x2, y2] = g.px(seg[1]);
+            ctx.moveTo(x1, y1);
+            ctx.lineTo(x2, y2);
+            started = true;
+          }
+          if (started) {
+            ctx.strokeStyle = alpha(c, 0.1);
+            ctx.lineWidth = Math.max(2, 2 * a.radius * g.s);
+            ctx.lineCap = 'round';
+            ctx.stroke();
+            ctx.lineCap = 'butt';
+          }
         }
-        region(ctx, g, a.pos, a.forward, a.radius, a.coneCos, a.kind === 'gate' ? null : alpha(c, 0.12), c, a.kind === 'emitter' ? null : [5, 3]);
+        if (a.pos && (!g.is3d || g.depth(a.pos) >= 0.25 || a.shape)) {
+          drawShapedOverlay(ctx, g, a, a.kind === 'gate' ? null : alpha(c, 0.12), c, a.kind === 'emitter' ? null : [5, 3]);
+        }
       }
       for (const tr of s.paths ?? []) {
         if (tr.pts.length < 2) continue;
         ctx.beginPath();
-        tr.pts.forEach((q, k) => { const [x, yy] = g.px(q); k ? ctx.lineTo(x, yy) : ctx.moveTo(x, yy); });
-        ctx.strokeStyle = alpha(hex(conceptColor(tr.payload)), 0.85);
-        ctx.lineWidth = 1.25;
-        ctx.stroke();
+        let hasSeg = false;
+        for (let k = 1; k < tr.pts.length; k++) {
+          const seg = g.is3d ? clipSegNear3D(g, tr.pts[k - 1], tr.pts[k], 0.25) : [tr.pts[k - 1], tr.pts[k]];
+          if (!seg) continue;
+          const [x1, y1] = g.px(seg[0]);
+          const [x2, y2] = g.px(seg[1]);
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          hasSeg = true;
+        }
+        if (hasSeg) {
+          ctx.strokeStyle = alpha(hex(conceptColor(tr.payload)), 0.85);
+          ctx.lineWidth = 1.25;
+          ctx.stroke();
+        }
       }
       for (const e of s.events ?? []) {
         if (!e.pos) continue;
+        if (g.is3d && g.depth(e.pos) < 0.25) continue;
         const [x, yy] = g.px(e.pos);
         ctx.lineWidth = 1.4;
         if (e.type === 'carrier-contact') {

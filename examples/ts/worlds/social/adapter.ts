@@ -26,6 +26,7 @@ import {
   CloseReason,
   CONCEPT_ID_NONE,
   Context,
+  FlowKind,
   LOCUS_TAG_ANY,
   MEASURE_ID_NONE,
   UnhandledLocusPolicy,
@@ -278,8 +279,11 @@ interface PulseRepeatState {
   readonly totalBursts: number;
   remainingBursts: number;
   readonly interval: number;
+  readonly totalDuration: number;
+  elapsed: number;
   timer: number;
   anchorId: string;
+  readonly firedLoci: SocialLocusData[];
 }
 
 interface PropagateState {
@@ -836,7 +840,7 @@ export class SocialSession {
   }
 
   getRunResidual(runId: number): number {
-    if (!this.hasActiveChannels(runId)) return 0;
+    if (!this.activeRunIds.has(runId)) return 0;
     const b = this.runLedgers.get(runId);
     if (!b) return 0;
     return Math.max(
@@ -1276,6 +1280,14 @@ function makeHoldHandler(mName: MeasureNameLookup): OutConceptHandler<SocialSess
         node: Number(info.channelId),
         actorId: loc.actorId,
       });
+      session.pushPulse({
+        channelId: Number(info.channelId),
+        runId,
+        kind: 'out-open',
+        measure: mName(info.measureId),
+        concept: 'hold',
+        amount: 0,
+      });
     },
     pulse: (_session, _info, outCtx) => {
       outCtx?.consume(0);
@@ -1318,6 +1330,7 @@ function makePulseRepeatHandler(mName: MeasureNameLookup): OutConceptHandler<Soc
       const loc = resolveSocialLocus(session.world, info.inLocus);
       const count = Math.max(1, Math.floor(paramAt(info.params, 0, 3)));
       const interval = clamp(paramAt(info.params, 1, 0.25), 0.02, 10);
+      const totalDuration = count * interval;
       session.repeats.set(key, {
         vizId: session.allocVizId(),
         runId,
@@ -1325,8 +1338,11 @@ function makePulseRepeatHandler(mName: MeasureNameLookup): OutConceptHandler<Soc
         totalBursts: count,
         remainingBursts: count,
         interval,
+        totalDuration,
+        elapsed: 0,
         timer: 0,
         anchorId: loc.actorId,
+        firedLoci: [],
       });
       openCtx.setBandwidth(0);
       openCtx.setOutLocus(encodeLocus(loc));
@@ -1337,8 +1353,17 @@ function makePulseRepeatHandler(mName: MeasureNameLookup): OutConceptHandler<Soc
         node: Number(info.channelId),
         actorId: loc.actorId,
       });
+      session.pushPulse({
+        channelId: Number(info.channelId),
+        runId,
+        kind: 'out-open',
+        measure: mName(info.measureId),
+        concept: 'pulse_repeat',
+        amount: 0,
+      });
     },
     pulse: (_session, _info, outCtx) => {
+      // Sealed carrier: bursts advance strictly on timed stream ticks.
       outCtx?.consume(0);
     },
     stream: (session, info, outCtx) => {
@@ -1350,39 +1375,55 @@ function makePulseRepeatHandler(mName: MeasureNameLookup): OutConceptHandler<Soc
         outCtx.close();
         return;
       }
-      if (info.dTau <= 0) return;
       const loc = resolveSocialLocus(session.world, info.inLocus);
+      const encoded = encodeLocus(loc);
       rep.anchorId = loc.actorId;
-      rep.timer += info.dTau;
+      outCtx.setOutLocus(encoded);
+      if (info.dTau <= 0) return;
 
-      while (rep.remainingBursts > 0 && rep.timer >= rep.interval) {
-        rep.timer -= rep.interval;
-        rep.remainingBursts--;
+      rep.elapsed += info.dTau;
+      const targetBursts = Math.min(
+        rep.totalBursts,
+        Math.floor((rep.elapsed + 1e-9) / rep.interval),
+      );
+      while (rep.firedLoci.length < targetBursts) {
+        rep.firedLoci.push(loc);
+        rep.remainingBursts = Math.max(0, rep.totalBursts - rep.firedLoci.length);
+        const burstNum = rep.firedLoci.length;
         session.emitRipple({
           ttl: 0.5,
           actorId: rep.anchorId,
           radius: 0.9,
           kind: 'pulse',
           concept: 'pulse_repeat',
-          label: `burst ${rep.totalBursts - rep.remainingBursts}/${rep.totalBursts}`,
+          label: `burst ${burstNum}/${rep.totalBursts}`,
         });
-      }
-
-      if (rep.remainingBursts <= 0) {
-        const encoded = encodeLocus(loc);
-        const gains = makeExactEqualGains(rep.totalBursts, 0.85);
-        outCtx.consume(0);
-        outCtx.setOutLocus(encoded);
-        for (const g of gains) {
-          outCtx.addMatch(encoded, g);
-        }
-        outCtx.close();
         session.pushEvent({
           run: runId,
           type: 'fire',
-          detail: `pulse_repeat released ${rep.totalBursts} burst(s) @ ${rep.anchorId}`,
+          detail: `pulse_repeat burst ${burstNum}/${rep.totalBursts} @ ${rep.anchorId}`,
           node: Number(info.channelId),
           actorId: rep.anchorId,
+        });
+      }
+      rep.timer = Math.max(0, rep.elapsed - rep.firedLoci.length * rep.interval);
+
+      if (rep.firedLoci.length >= rep.totalBursts) {
+        const lastLoc = rep.firedLoci[rep.firedLoci.length - 1] ?? loc;
+        outCtx.consume(0);
+        outCtx.setOutLocus(encodeLocus(lastLoc));
+        const gains = makeExactEqualGains(rep.firedLoci.length, 0.85);
+        for (let i = 0; i < rep.firedLoci.length; i++) {
+          outCtx.addMatch(encodeLocus(rep.firedLoci[i]!), gains[i]!);
+        }
+        outCtx.close();
+        session.pushPulse({
+          channelId: Number(info.channelId),
+          runId,
+          kind: 'stream',
+          measure: mName(info.measureId),
+          concept: 'pulse_repeat',
+          amount: info.budget,
         });
       }
     },
@@ -1439,6 +1480,14 @@ function makeSplitEchoHandler(mName: MeasureNameLookup): OutConceptHandler<Socia
     open: (session, info, openCtx) => {
       const loc = resolveSocialLocus(session.world, info.inLocus);
       openCtx.setOutLocus(encodeLocus(loc));
+      session.pushPulse({
+        channelId: Number(info.channelId),
+        runId: runIdOf(session, info.sourceTag),
+        kind: 'out-open',
+        measure: mName(info.measureId),
+        concept: 'split_echo',
+        amount: 0,
+      });
     },
     pulse: (session, info, outCtx) => {
       settle(
@@ -1703,6 +1752,14 @@ function makeExpressHandler(
         elapsed: 0,
       });
       openCtx.setOutLocus(encodeLocus(loc));
+      session.pushPulse({
+        channelId: Number(info.channelId),
+        runId,
+        kind: 'out-open',
+        measure: measureName,
+        concept: 'express',
+        amount: 0,
+      });
     },
     pulse: (session, info, outCtx) => {
       settle(
@@ -1751,7 +1808,7 @@ function makePropagateHandler(
       const loc = resolveSocialLocus(session.world, info.inLocus);
       const maxHops = Math.max(1, Math.floor(paramAt(info.params, 0, 4)));
       const minTrust = clamp(paramAt(info.params, 1, 0.2), 0, 1);
-      const hopDelay = clamp(Math.min(paramAt(info.params, 2, 0.14), 0.14), 0.05, 0.14);
+      const hopDelay = clamp(paramAt(info.params, 2, 0.35), 0.05, 5.0);
       const isHostile =
         fixedIsHostile !== null
           ? fixedIsHostile
@@ -2010,6 +2067,14 @@ function makeDebateHandler(mName: MeasureNameLookup): OutConceptHandler<SocialSe
   return {
     open: (session, info, openCtx) => {
       openCtx.setOutLocus(encodeLocus(resolveSocialLocus(session.world, info.inLocus)));
+      session.pushPulse({
+        channelId: Number(info.channelId),
+        runId: runIdOf(session, info.sourceTag),
+        kind: 'out-open',
+        measure: mName(info.measureId),
+        concept: 'debate',
+        amount: 0,
+      });
     },
     pulse: (session, info, outCtx) => {
       settle(
@@ -2105,6 +2170,14 @@ function makeLeakHandler(mName: MeasureNameLookup): OutConceptHandler<SocialSess
   return {
     open: (session, info, openCtx) => {
       openCtx.setOutLocus(encodeLocus(resolveSocialLocus(session.world, info.inLocus)));
+      session.pushPulse({
+        channelId: Number(info.channelId),
+        runId: runIdOf(session, info.sourceTag),
+        kind: 'out-open',
+        measure: mName(info.measureId),
+        concept: 'leak',
+        amount: 0,
+      });
     },
     pulse: (session, info, outCtx) => {
       settle(

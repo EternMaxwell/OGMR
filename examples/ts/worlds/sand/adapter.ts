@@ -136,10 +136,69 @@ export function createSandDriver(world: SandWorld): SpatialWorldDriver {
   const fieldKinds = new Map<number, SpatialFieldKind>();
   const tetherMaxLen = new Map<number, number>();
 
+  const worldW = world.w * CELL;
+  const worldH = world.h * CELL;
+
+  const normalizeSideViewLocus = (locus: SpatialLocusData, liftGroundCenter = false): SpatialLocusData => {
+    const isGroundProj =
+      Math.abs(locus.normal[1]) > 0.7 || locus.tag === 'ground' || locus.tag === 'surface';
+    const fwdX = locus.forward[0];
+    const fwdY = locus.forward[1];
+    const fwdLen = Math.hypot(fwdX, fwdY);
+    const flatFwd: Vec3 = fwdLen > 1e-6 ? [fwdX / fwdLen, fwdY / fwdLen, 0] : [1, 0, 0];
+
+    if (locus.shape?.kind === 'wall') {
+      const width = Math.max(0.25, locus.shape.width);
+      if (isGroundProj) {
+        const yBase = clamp(locus.pos[1], 0, Math.max(0, worldH - 0.5));
+        const yTop = Math.min(worldH, yBase + width);
+        const effW = Math.max(0.25, yTop - yBase);
+        const dirSign = flatFwd[0] >= 0 ? 1 : -1;
+        return {
+          ...locus,
+          pos: [clamp(locus.pos[0], CELL, worldW - CELL), yBase + effW * 0.5, 0],
+          forward: [dirSign, 0, 0],
+          normal: [0, 0, 1],
+          shape: { kind: 'wall', width: effW, thickness: locus.shape.thickness },
+        };
+      }
+      const { side } = makeSpatialFrame(flatFwd, DEFAULT_NORMAL, 2);
+      const hw = width * 0.5;
+      const p1 = addScaled([locus.pos[0], locus.pos[1], 0], side, -hw);
+      const p2 = addScaled([locus.pos[0], locus.pos[1], 0], side, hw);
+      const minY = Math.min(p1[1], p2[1]);
+      const liftY = minY < 0 ? -minY : 0;
+      return {
+        ...locus,
+        pos: [locus.pos[0], clamp(locus.pos[1] + liftY, 0, worldH), 0],
+        forward: flatFwd,
+        normal: [0, 0, 1],
+        shape: { ...locus.shape },
+      };
+    }
+
+    let py = locus.pos[1];
+    if (liftGroundCenter && isGroundProj && py < 0.5) {
+      const r = locusEffectiveRadius(locus, 1.0);
+      py = clamp(Math.max(py, r), 0, worldH * 0.85);
+    }
+    if (Math.abs(locus.normal[2]) < 0.5 || py !== locus.pos[1]) {
+      return {
+        ...locus,
+        pos: [locus.pos[0], py, 0],
+        forward: flatFwd,
+        normal: [0, 0, 1],
+        ...(locus.shape ? { shape: { ...locus.shape } } : {}),
+      };
+    }
+    return locus;
+  };
+
   const cellsInLocus = (
-    locus: SpatialLocusData,
+    rawLocus: SpatialLocusData,
     accept: (mat: number, idx: number) => boolean,
   ): Array<{ cx: number; cy: number; i: number; d: number; w: number }> => {
+    const locus = normalizeSideViewLocus(rawLocus, false);
     const bounds = spatialLocusBounds(locus, 2);
     const x0 = Math.max(0, Math.floor(bounds.min[0] / CELL) - 1);
     const x1 = Math.min(world.w - 1, Math.ceil(bounds.max[0] / CELL) + 1);
@@ -335,20 +394,43 @@ export function createSandDriver(world: SandWorld): SpatialWorldDriver {
     }
 
     // Non-disk geometric shape (`polygon` N-gon, `cone`, `wall`, `ring`): exact per-cell execution.
+    const effLocus = normalizeSideViewLocus(locus, false);
     const reactionsBefore = world.reactionCount;
     let absorbed = 0;
-    let hitPos: Vec3 = [locus.pos[0], locus.pos[1], 0];
+    let hitPos: Vec3 = [effLocus.pos[0], effLocus.pos[1], 0];
     const matId = MEASURE_TO_MAT[measure];
 
+    const damageOverlappingBarriers = (budget: number): number => {
+      if (!(budget > 0)) return 0;
+      let used = 0;
+      for (const bar of [...world.barriers.values()]) {
+        if (used >= budget) break;
+        const bx = (bar.x2 !== undefined ? 0.5 * (bar.x + bar.x2) : bar.x) * CELL;
+        const by = (bar.y2 !== undefined ? 0.5 * (bar.y + bar.y2) : bar.y) * CELL;
+        if (pointInSpatialLocus([bx, by, 0], effLocus, 2, bar.radius * CELL + CELL).inside) {
+          const res = world.damageBarrier(bar.id, budget - used);
+          if (res.absorbed > 0) {
+            used += res.absorbed;
+            hitPos = [bx, by, 0];
+          }
+        }
+      }
+      return used;
+    };
+
     if (matId !== undefined) {
+      if (matId === LAVA || matId === ACID) {
+        absorbed += damageOverlappingBarriers(amount);
+      }
+      const remMat = Math.max(0, amount - absorbed);
       const costPerCell = 1.5;
-      const free = cellsInLocus(locus, (m) => m === EMPTY || m === STEAM);
-      const maxCells = Math.min(free.length, Math.floor(amount / costPerCell));
+      const free = remMat >= costPerCell ? cellsInLocus(effLocus, (m) => m === EMPTY || m === STEAM) : [];
+      const maxCells = Math.min(free.length, Math.floor(remMat / costPerCell));
       for (let k = 0; k < maxCells; k++) {
         const c = free[k]!;
         world.set(c.cx, c.cy, matId);
       }
-      absorbed = Math.min(amount, maxCells * costPerCell);
+      absorbed = Math.min(amount, absorbed + maxCells * costPerCell);
       if (free[0] && maxCells > 0) hitPos = [(free[0].cx + 0.5) * CELL, (free[0].cy + 0.5) * CELL, 0];
       return {
         absorbed: clamp(absorbed, 0, amount),
@@ -358,11 +440,36 @@ export function createSandDriver(world: SandWorld): SpatialWorldDriver {
     }
 
     if (measure === 'heat' || measure === 'radiance' || measure === 'frost') {
+      absorbed += damageOverlappingBarriers(amount);
+      const rem = Math.max(0, amount - absorbed);
       const cooling = measure === 'frost';
-      const cs = cellsInLocus(locus, (_m, idx) => (cooling ? world.temp[idx]! > -175 : world.temp[idx]! < 2195));
-      if (cs.length === 0) return { absorbed: 0, hitPos, reactions: 0 };
-      const shares = distribute(amount, cs.map((c) => c.w));
-      const scaleJ = cooling ? 1_100_000 : measure === 'heat' ? 1_200_000 : 750_000;
+      const cs =
+        rem > 1e-6
+          ? cellsInLocus(
+              effLocus,
+              (m, idx) => m !== EMPTY && (cooling ? world.temp[idx]! > -175 : world.temp[idx]! < 2195),
+            )
+          : [];
+      if (cs.length === 0) {
+        return {
+          absorbed: clamp(absorbed, 0, amount),
+          hitPos,
+          reactions: Math.max(0, world.reactionCount - reactionsBefore),
+        };
+      }
+      const weights = cs.map((c) => {
+        const mt = world.mat[c.i]!;
+        const prio = cooling
+          ? mt === WATER || mt === LAVA || mt === FIRE || mt === STEAM
+            ? 3.0
+            : 1.0
+          : mt === OIL || mt === GUNPOWDER || mt === WOOD || mt === ICE
+            ? 3.2
+            : 1.0;
+        return c.w * prio;
+      });
+      const shares = distribute(rem, weights);
+      const scaleJ = cooling ? 3_200_000 : measure === 'heat' ? 2_400_000 : 1_500_000;
       cs.forEach((c, k) => {
         const s = shares[k]!;
         const cap = Math.max(3000, CAPACITY[world.mat[c.i]!]!);
@@ -382,17 +489,45 @@ export function createSandDriver(world: SandWorld): SpatialWorldDriver {
     }
 
     if (measure === 'electric') {
-      const cs = cellsInLocus(locus, (m, idx) => m !== EMPTY && world.charge[idx]! < 99);
-      if (cs.length === 0) return { absorbed: 0, hitPos, reactions: 0 };
-      const shares = distribute(amount, cs.map((c) => c.w));
+      absorbed += damageOverlappingBarriers(amount);
+      const rem = Math.max(0, amount - absorbed);
+      const cs = rem > 1e-6 ? cellsInLocus(effLocus, (m, idx) => m !== EMPTY && world.charge[idx]! < 99) : [];
+      if (cs.length === 0) {
+        return {
+          absorbed: clamp(absorbed, 0, amount),
+          hitPos,
+          reactions: Math.max(0, world.reactionCount - reactionsBefore),
+        };
+      }
+      const weights = cs.map((c) => {
+        const mt = world.mat[c.i]!;
+        const prio =
+          mt === METAL || mt === GUNPOWDER
+            ? 3.2
+            : mt === WATER || mt === BLOOD || mt === ACID
+              ? 2.4
+              : 0.45;
+        return c.w * prio;
+      });
+      const shares = distribute(rem, weights);
       cs.forEach((c, k) => {
         const s = shares[k]!;
+        const mt = world.mat[c.i]!;
+        const chargeGain =
+          mt === METAL
+            ? 14.0
+            : mt === GUNPOWDER
+              ? 12.0
+              : mt === WATER || mt === BLOOD || mt === ACID
+                ? 12.5
+                : 2.2;
         const room = Math.max(0, 100 - world.charge[c.i]!);
-        const addC = Math.min(room, s * 2.2);
+        const addC = Math.min(room, s * chargeGain);
         if (addC > 0) {
           world.charge[c.i] = world.charge[c.i]! + addC;
-          world.temp[c.i] = clamp(world.temp[c.i]! + addC * 0.8, -180, 2200);
-          absorbed += Math.min(s, addC / 2.2);
+          const heatFactor = mt === WATER || mt === BLOOD || mt === ACID ? 3.6 : 0.9;
+          world.temp[c.i] = clamp(world.temp[c.i]! + addC * heatFactor, -180, 2200);
+          absorbed += Math.min(s, addC / chargeGain);
         }
       });
       if (cs[0]) hitPos = [(cs[0].cx + 0.5) * CELL, (cs[0].cy + 0.5) * CELL, 0];
@@ -404,10 +539,18 @@ export function createSandDriver(world: SandWorld): SpatialWorldDriver {
     }
 
     if (measure === 'kinetic') {
-      const cs = cellsInLocus(locus, (m) => m !== EMPTY);
-      if (cs.length === 0) return { absorbed: 0, hitPos, reactions: 0 };
-      const shares = distribute(amount, cs.map((c) => c.w));
-      const dir = norm([locus.forward[0], locus.forward[1], 0], [1, 0, 0]);
+      absorbed += damageOverlappingBarriers(amount);
+      const rem = Math.max(0, amount - absorbed);
+      const cs = rem > 1e-6 ? cellsInLocus(effLocus, (m) => m !== EMPTY) : [];
+      if (cs.length === 0) {
+        return {
+          absorbed: clamp(absorbed, 0, amount),
+          hitPos,
+          reactions: Math.max(0, world.reactionCount - reactionsBefore),
+        };
+      }
+      const shares = distribute(rem, cs.map((c) => c.w));
+      const dir = norm([effLocus.forward[0], effLocus.forward[1], 0], [1, 0, 0]);
       cs.forEach((c, k) => {
         const s = shares[k]!;
         const mt = world.mat[c.i]!;
@@ -478,13 +621,17 @@ export function createSandDriver(world: SandWorld): SpatialWorldDriver {
       return { absorbed: clamp(res.absorbed, 0, amount), converted: res.converted, hitPos: [locus.pos[0], locus.pos[1], 0] };
     }
 
-    const matId = MEASURE_TO_MAT[targetMeasure];
+    const isKineticPulverize = targetMeasure === 'kinetic';
+    const matId = isKineticPulverize ? SAND : MEASURE_TO_MAT[targetMeasure];
     if (matId === undefined) return { absorbed: 0, converted: 0, hitPos: [locus.pos[0], locus.pos[1], 0] };
     const costPerCell = 1.6;
-    const cs = cellsInLocus(locus, (m) => m !== EMPTY && m !== matId);
+    const cs = cellsInLocus(locus, (m) => (isKineticPulverize ? isSolidCell(m) : m !== EMPTY && m !== matId));
     const maxCount = Math.min(cs.length, Math.floor(amount / costPerCell));
     for (let k = 0; k < maxCount; k++) {
       world.set(cs[k]!.cx, cs[k]!.cy, matId);
+    }
+    if (isKineticPulverize && maxCount > 0) {
+      world.crumbled += maxCount;
     }
     return {
       absorbed: clamp(maxCount * costPerCell, 0, amount),
@@ -633,30 +780,39 @@ export function createSandDriver(world: SandWorld): SpatialWorldDriver {
     let absorbed = 0;
     let refined = 0;
     let hitPos: Vec3 = [(matching[0]!.cx + 0.5) * CELL, (matching[0]!.cy + 0.5) * CELL, 0];
+    const capLife = clamp(4 * pScale, 4, 14);
 
     for (const c of matching) {
-      if (rem < 1.2) break;
-      if (matId === ACID) {
-        const capLife = clamp(4 * pScale, 4, 14);
-        const room = Math.max(0, capLife - world.life[c.i]!);
-        if (room > 0.2) {
-          const gain = Math.min(room, rem * 0.5);
-          world.life[c.i] = world.life[c.i]! + gain;
-          const spent = Math.min(rem, gain * 2);
-          rem -= spent;
-          absorbed += spent;
-          refined++;
-        }
+      if (rem < 0.8) break;
+      // Concentrate / refine existing reagent pool cells honestly up to purity cap.
+      const room = Math.max(0, capLife - world.life[c.i]!);
+      if (room > 0.2) {
+        const gain = Math.min(room, rem / 1.5);
+        world.life[c.i] = world.life[c.i]! + gain;
+        const spent = Math.min(rem, gain * 1.5);
+        rem -= spent;
+        absorbed += spent;
+        refined++;
       }
-      // Purify adjacent mixed water/sand impurities into the distilled reagent.
+      // Purify adjacent mixed fluid/sand/steam impurities into the distilled reagent.
       for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
         if (rem < 1.5) break;
         const nx = c.cx + dx;
         const ny = c.cy + dy;
         if (!world.inside(nx, ny)) continue;
         const nm = world.mat[world.idx(nx, ny)]!;
-        if ((nm === WATER || nm === SAND) && nm !== matId) {
+        if (
+          nm !== matId &&
+          (nm === WATER ||
+            nm === SAND ||
+            nm === STEAM ||
+            nm === SLIME ||
+            nm === BLOOD ||
+            nm === OIL ||
+            nm === POISON)
+        ) {
           world.set(nx, ny, matId);
+          world.life[world.idx(nx, ny)] = Math.min(capLife, 2 * pScale);
           rem -= 1.5;
           absorbed += 1.5;
           refined++;
@@ -769,12 +925,112 @@ export function createSandDriver(world: SandWorld): SpatialWorldDriver {
     };
   };
 
-  const applySwap: SpatialWorldDriver['applySwap'] = () => ({
-    absorbed: 0,
-    swapped: false,
-    posA: [0, 0, 0],
-    posB: [0, 0, 0],
-  });
+  const applySwap: SpatialWorldDriver['applySwap'] = (
+    _sourceEntityId,
+    _targetEntityId,
+    maxRange,
+    amount,
+  ) => {
+    if (!(amount > 0) || !(maxRange > 0)) {
+      return { absorbed: 0, swapped: false, posA: [0, 0, 0], posB: [0, 0, 0] };
+    }
+    // Locate candidate granular/fluid patches across the cellular arena.
+    const patches: Array<{ cx: number; cy: number; domMat: number; count: number }> = [];
+    const step = 4;
+    for (let cy = 4; cy < world.h - 2; cy += step) {
+      for (let cx = 4; cx < world.w - 4; cx += step) {
+        let count = 0;
+        let domMat = EMPTY;
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            const m = world.mat[world.idx(cx + dx, cy + dy)]!;
+            if (isFluidOrPowder(m)) {
+              count++;
+              if (domMat === EMPTY) domMat = m;
+            }
+          }
+        }
+        if (count >= 3 && domMat !== EMPTY) {
+          patches.push({ cx, cy, domMat, count });
+        }
+      }
+    }
+    if (patches.length < 2) {
+      return { absorbed: 0, swapped: false, posA: [0, 0, 0], posB: [0, 0, 0] };
+    }
+
+    // Prefer swapping two patches of different movable materials separated by 1.0m..maxRange.
+    let bestA: (typeof patches)[number] | undefined;
+    let bestB: (typeof patches)[number] | undefined;
+    let bestScore = -Infinity;
+    for (let i = 0; i < patches.length; i++) {
+      const a = patches[i]!;
+      for (let j = i + 1; j < patches.length; j++) {
+        const b = patches[j]!;
+        const dMeters = Math.hypot(a.cx - b.cx, a.cy - b.cy) * CELL;
+        if (dMeters < 1.0 || dMeters > maxRange) continue;
+        const diffBonus = a.domMat !== b.domMat ? 1000 : 0;
+        const score = diffBonus + (a.count + b.count) - dMeters * 2;
+        if (score > bestScore) {
+          bestScore = score;
+          bestA = a;
+          bestB = b;
+        }
+      }
+    }
+    if (!bestA || !bestB) {
+      return { absorbed: 0, swapped: false, posA: [0, 0, 0], posB: [0, 0, 0] };
+    }
+
+    const costPerCell = 1.5;
+    let rem = amount;
+    let swappedCount = 0;
+    for (let dy = -2; dy <= 2 && rem >= costPerCell; dy++) {
+      for (let dx = -2; dx <= 2 && rem >= costPerCell; dx++) {
+        if (dx * dx + dy * dy > 5) continue;
+        const ax = bestA.cx + dx;
+        const ay = bestA.cy + dy;
+        const bx = bestB.cx + dx;
+        const by = bestB.cy + dy;
+        if (!world.inside(ax, ay) || !world.inside(bx, by)) continue;
+        const ai = world.idx(ax, ay);
+        const bi = world.idx(bx, by);
+        const ma = world.mat[ai]!;
+        const mb = world.mat[bi]!;
+        if (isSolidCell(ma) || isSolidCell(mb)) continue;
+        if (ma === EMPTY && mb === EMPTY) continue;
+        if (ma === mb && Math.abs(world.temp[ai]! - world.temp[bi]!) < 1) continue;
+        world.mat[ai] = mb;
+        world.mat[bi] = ma;
+        const ta = world.temp[ai]!;
+        world.temp[ai] = world.temp[bi]!;
+        world.temp[bi] = ta;
+        const ca = world.charge[ai]!;
+        world.charge[ai] = world.charge[bi]!;
+        world.charge[bi] = ca;
+        const ia = world.integ[ai]!;
+        world.integ[ai] = world.integ[bi]!;
+        world.integ[bi] = ia;
+        const la = world.life[ai]!;
+        world.life[ai] = world.life[bi]!;
+        world.life[bi] = la;
+        rem -= costPerCell;
+        swappedCount++;
+      }
+    }
+
+    const posA: Vec3 = [(bestA.cx + 0.5) * CELL, (bestA.cy + 0.5) * CELL, 0];
+    const posB: Vec3 = [(bestB.cx + 0.5) * CELL, (bestB.cy + 0.5) * CELL, 0];
+    if (swappedCount === 0) {
+      return { absorbed: 0, swapped: false, posA, posB };
+    }
+    return {
+      absorbed: clamp(swappedCount * costPerCell, 0, amount),
+      swapped: true,
+      posA,
+      posB,
+    };
+  };
 
   const applyLaunch: SpatialWorldDriver['applyLaunch'] = (locus, _measure, amount, impulseScale) => {
     if (!(amount > 0) || !(impulseScale > 0)) {
@@ -818,52 +1074,74 @@ export function createSandDriver(world: SandWorld): SpatialWorldDriver {
 
   const setBarrier: SpatialWorldDriver['setBarrier'] = (channelId, locus, measure, strength) => {
     const hp = Math.max(1, strength);
-    if (locus.shape?.kind === 'wall') {
-      const { side } = makeSpatialFrame(locus.forward, locus.normal, 2);
-      const hw = Math.max(0.25, locus.shape.width * 0.5);
-      const p1 = addScaled(locus.pos, side, -hw);
-      const p2 = addScaled(locus.pos, side, hw);
+    const effLocus = normalizeSideViewLocus(locus, true);
+    if (effLocus.shape?.kind === 'wall') {
+      const { side } = makeSpatialFrame(effLocus.forward, DEFAULT_NORMAL, 2);
+      const hw = Math.max(0.25, effLocus.shape.width * 0.5);
+      const p1 = addScaled(effLocus.pos, side, -hw);
+      const p2 = addScaled(effLocus.pos, side, hw);
+      const minY = Math.min(p1[1], p2[1]);
+      const liftY = minY < 0 ? -minY : 0;
+      const y1 = p1[1] + liftY;
+      const y2 = p2[1] + liftY;
+      const liftedLocus: SpatialLocusData = {
+        ...effLocus,
+        pos: [0.5 * (p1[0] + p2[0]), 0.5 * (y1 + y2), 0],
+      };
       world.setBarrier(channelId, {
         channelId,
         x: p1[0] / CELL,
-        y: p1[1] / CELL,
+        y: y1 / CELL,
         x2: p2[0] / CELL,
-        y2: p2[1] / CELL,
-        radius: Math.max(1, (locus.shape.thickness * 0.5) / CELL),
+        y2: y2 / CELL,
+        radius: Math.max(1, (effLocus.shape.thickness * 0.5) / CELL),
         hp,
         maxHp: hp,
         element: measure,
+        locus: liftedLocus,
       });
       return;
     }
     world.setBarrier(channelId, {
       channelId,
-      x: locus.pos[0] / CELL,
-      y: locus.pos[1] / CELL,
-      radius: Math.max(1.5, locusEffectiveRadius(locus, 1.0) / CELL),
+      x: effLocus.pos[0] / CELL,
+      y: effLocus.pos[1] / CELL,
+      radius: Math.max(1.5, locusEffectiveRadius(effLocus, 1.0) / CELL),
       hp,
       maxHp: hp,
       element: measure,
+      locus: effLocus,
     });
   };
 
   const updateBarrier: SpatialWorldDriver['updateBarrier'] = (channelId, locus, strength) => {
     const bar = world.barriers.get(channelId);
     if (!bar) return; // Never resurrect a shattered barrier.
-    if (locus.shape?.kind === 'wall') {
-      const { side } = makeSpatialFrame(locus.forward, locus.normal, 2);
-      const hw = Math.max(0.25, locus.shape.width * 0.5);
-      const p1 = addScaled(locus.pos, side, -hw);
-      const p2 = addScaled(locus.pos, side, hw);
+    const effLocus = normalizeSideViewLocus(locus, true);
+    if (effLocus.shape?.kind === 'wall') {
+      const { side } = makeSpatialFrame(effLocus.forward, DEFAULT_NORMAL, 2);
+      const hw = Math.max(0.25, effLocus.shape.width * 0.5);
+      const p1 = addScaled(effLocus.pos, side, -hw);
+      const p2 = addScaled(effLocus.pos, side, hw);
+      const minY = Math.min(p1[1], p2[1]);
+      const liftY = minY < 0 ? -minY : 0;
       bar.x = p1[0] / CELL;
-      bar.y = p1[1] / CELL;
+      bar.y = (p1[1] + liftY) / CELL;
       bar.x2 = p2[0] / CELL;
-      bar.y2 = p2[1] / CELL;
-      bar.radius = Math.max(1, (locus.shape.thickness * 0.5) / CELL);
+      bar.y2 = (p2[1] + liftY) / CELL;
+      bar.radius = Math.max(1, (effLocus.shape.thickness * 0.5) / CELL);
+      bar.locus = {
+        ...effLocus,
+        pos: [0.5 * (bar.x + bar.x2) * CELL, 0.5 * (bar.y + bar.y2) * CELL, 0],
+      };
     } else {
-      bar.x = locus.pos[0] / CELL;
-      bar.y = locus.pos[1] / CELL;
-      bar.radius = Math.max(1.5, locusEffectiveRadius(locus, bar.radius * CELL) / CELL);
+      bar.x = effLocus.pos[0] / CELL;
+      bar.y = effLocus.pos[1] / CELL;
+      bar.radius = Math.max(1.5, locusEffectiveRadius(effLocus, bar.radius * CELL) / CELL);
+      bar.locus = {
+        ...effLocus,
+        pos: [bar.x * CELL, bar.y * CELL, 0],
+      };
     }
     if (strength > bar.maxHp) bar.maxHp = strength;
     bar.hp = Math.min(bar.hp, bar.maxHp);
@@ -877,14 +1155,19 @@ export function createSandDriver(world: SandWorld): SpatialWorldDriver {
 
   const setField: SpatialWorldDriver['setField'] = (channelId, kind, locus, _measure, value) => {
     fieldKinds.set(channelId, kind);
+    const effLocus = normalizeSideViewLocus(locus, true);
+    const innerRadius =
+      effLocus.shape?.kind === 'ring' ? Math.max(0, effLocus.shape.innerRadius / CELL) : 0;
     world.setField(channelId, {
       kind,
-      x: locus.pos[0] / CELL,
-      y: locus.pos[1] / CELL,
-      radius: Math.max(2, locusEffectiveRadius(locus, 1.5) / CELL),
+      x: effLocus.pos[0] / CELL,
+      y: effLocus.pos[1] / CELL,
+      radius: Math.max(2, locusEffectiveRadius(effLocus, 1.5) / CELL),
+      ...(innerRadius > 0 ? { innerRadius } : {}),
       strength: calibrateFieldStrength(kind, value),
-      dirX: locus.forward[0],
-      dirY: locus.forward[1],
+      dirX: effLocus.forward[0],
+      dirY: effLocus.forward[1],
+      locus: effLocus,
     });
   };
 
@@ -892,12 +1175,16 @@ export function createSandDriver(world: SandWorld): SpatialWorldDriver {
     const kind = fieldKinds.get(channelId);
     const existing = world.fields.get(channelId);
     if (!kind || !existing) return;
-    existing.x = locus.pos[0] / CELL;
-    existing.y = locus.pos[1] / CELL;
-    existing.radius = Math.max(2, locusEffectiveRadius(locus, existing.radius * CELL) / CELL);
+    const effLocus = normalizeSideViewLocus(locus, true);
+    existing.x = effLocus.pos[0] / CELL;
+    existing.y = effLocus.pos[1] / CELL;
+    existing.radius = Math.max(2, locusEffectiveRadius(effLocus, existing.radius * CELL) / CELL);
+    existing.innerRadius =
+      effLocus.shape?.kind === 'ring' ? Math.max(0, effLocus.shape.innerRadius / CELL) : 0;
     existing.strength = calibrateFieldStrength(kind, value);
-    existing.dirX = locus.forward[0];
-    existing.dirY = locus.forward[1];
+    existing.dirX = effLocus.forward[0];
+    existing.dirY = effLocus.forward[1];
+    existing.locus = effLocus;
   };
 
   const removeField = (channelId: number): void => {

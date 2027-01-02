@@ -1586,6 +1586,12 @@ export class BlueprintEditor {
     const prev = this.undoStack.pop();
     if (!prev) return;
     this.graph = prev.graph;
+    const nextLex = this.graph?.lexicon ?? '';
+    if (nextLex && hasOwn(this.lexiconRegistry, nextLex)) {
+      this._activateLexicon(getOwn(this.lexiconRegistry, nextLex));
+    }
+    this._refreshLexiconDropdown();
+    this.onLexiconChange?.(nextLex);
     const chain = this.getScopeChain(prev.scopePath);
     this.scopePath = chain.length > 0 ? chain[chain.length - 1].path : [];
     this.selection = null;
@@ -2333,7 +2339,13 @@ export class BlueprintEditor {
     this.emitChange();
     this.render();
     if (openAfter && typeof requestAnimationFrame === 'function') requestAnimationFrame(() => this.fitView());
-    this.onNotify(instantiate ? `Created & instantiated Subgraph "${key}"` : `Created Subgraph "${key}"`);
+    if (!defaultMeasure && this.measureList.length === 0) {
+      this.onNotify(
+        `Created Subgraph "${key}" — note: ${this.activeLexiconId || 'ogmr.core.v1'} defines 0 measures; pick a domain lexicon or omit lexicon to assign measures.`,
+      );
+    } else {
+      this.onNotify(instantiate ? `Created & instantiated Subgraph "${key}"` : `Created Subgraph "${key}"`);
+    }
     return key;
   }
 
@@ -3195,20 +3207,28 @@ export class BlueprintEditor {
       for (const inst of parentScope?.instances ?? []) {
         parentUses.set(inst.graph, (parentUses.get(inst.graph) ?? 0) + 1);
       }
+      const noMeasures = this.measureList.length === 0;
+      const newSubTitle = noMeasures
+        ? 'Create nested Subgraph (note: ogmr.core.v1 has 0 measures — switch to a domain lexicon or omit lexicon to validate)'
+        : 'Create a nested inline Subgraph inside this Subgraph';
       this.defPillsEl.innerHTML = siblingKeys.map((k) => {
         const uses = parentUses.get(k) ?? 0;
         const active = k === curKey;
         return `<button class="def-pill ${active ? 'active' : ''}" data-sib-sub="${esc(k)}" title="Switch to Subgraph '${esc(k)}' (${uses} inst)">${esc(k)}${uses > 1 ? ` <span style="opacity:.65">×${uses}</span>` : ''}</button>`;
-      }).join('') + '<button class="def-pill" id="bp-new-sub" title="Create a nested inline Subgraph inside this Subgraph">+ Sub</button>';
+      }).join('') + `<button class="def-pill" id="bp-new-sub" title="${esc(newSubTitle)}">+ Sub</button>`;
 
       for (const b of this.defPillsEl.querySelectorAll('[data-sib-sub]')) {
         b.onclick = () => this.setScopePath([...parentPath, b.dataset.sibSub]);
       }
     } else {
+      const noMeasures = this.measureList.length === 0;
+      const newSubTitle = noMeasures
+        ? 'Create Subgraph (note: ogmr.core.v1 has 0 measures — switch to a domain lexicon or omit lexicon to validate)'
+        : 'Create a new reusable inline Subgraph in this scope';
       this.defPillsEl.innerHTML = childSubKeys.map((k) => {
         const uses = useCounts.get(k) ?? 0;
         return `<button class="def-pill" data-child-sub="${esc(k)}" title="Open inline Subgraph '${esc(k)}' (${uses} inst)">${esc(k)}${uses > 1 ? ` <span style="opacity:.65">×${uses}</span>` : ''}</button>`;
-      }).join('') + '<button class="def-pill" id="bp-new-sub" title="Create a new reusable inline Subgraph in this scope">+ Sub</button>';
+      }).join('') + `<button class="def-pill" id="bp-new-sub" title="${esc(newSubTitle)}">+ Sub</button>`;
 
       for (const b of this.defPillsEl.querySelectorAll('[data-child-sub]')) {
         b.onclick = () => this.setScopePath([...this.scopePath, b.dataset.childSub]);

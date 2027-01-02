@@ -49,6 +49,11 @@ export const SANCTIFIED_OCCULT_MEASURES: ReadonlySet<OccultMeasureName> = new Se
   'resonance',
 ]);
 
+export const PROFANE_CONSECRATION_MEASURES: ReadonlySet<string> = new Set([
+  ...HOSTILE_OCCULT_MEASURES,
+  'blood',
+]);
+
 export type OccultEntityKind = 'person' | 'relic' | 'altar' | 'summon' | 'sanctum';
 export type TieKind = 'bloodline' | 'covenant' | 'resonance' | 'curse';
 export type OccultScope = 'entity' | 'bloodline' | 'covenant' | 'sanctum' | 'relic' | 'pair';
@@ -134,6 +139,8 @@ export interface OccultVowBinding {
   toId: string;
   kind: TieKind;
   tieIds: number[];
+  fromVowDelta: number;
+  toVowDelta: number;
 }
 
 export interface RitualThreadViz {
@@ -317,6 +324,7 @@ export class OccultWorld {
   readonly vows = new Map<number, OccultVowBinding>();
   readonly summons = new Map<number, string>();
   readonly brokenWards: number[] = [];
+  readonly brokenWardAttackers = new Map<number, string>();
 
   /** Live UI animation threads along sympathetic ties. */
   readonly threads: RitualThreadViz[] = [];
@@ -392,7 +400,7 @@ export class OccultWorld {
     add('portrait', 'Old Portrait', 'Ancestral Effigy', 'relic', 'ashford', 'ashford_oath', 'ashford_crypt', 'portrait', 3, [0.34, 0.14], {
       spirit: 28, blood: 42, resonance: 46, memory: 66, corruption: 18, hex: 16, dread: 18,
     });
-    add('bell', 'Bell Tower', 'Omen Belfry', 'altar', 'covenant', 'vesper_order', 'belfry_spire', 'mirror', 3, [0.84, 0.20], {
+    add('bell', 'Bell Tower', 'Omen Belfry', 'altar', 'covenant', 'vesper_order', 'vesper_archive', 'mirror', 3, [0.84, 0.20], {
       spirit: 38, resonance: 54, omen: stage ? 28 : 14, aether: 48, dread: 12,
     });
     add('seal', 'Iron Seal', 'Warding Relic', 'relic', 'vesper', 'inner_covenant', 'vesper_archive', 'seal', 3, [0.72, 0.84], {
@@ -407,7 +415,7 @@ export class OccultWorld {
       this.ties.push(makeTie(this.nextTieId++, b, a, kind, weight));
     };
 
-    // 1. Bloodline layer (rich connected Ashford & Vesper cycles -- zero degree-1 dead-ends)
+    // 1. Bloodline layer (rich connected Ashford, Vesper & Covenant cycles -- zero dead-ends)
     tie('matriarch', 'heir', 'bloodline', 0.92);
     tie('heir', 'portrait', 'bloodline', 0.80);
     tie('matriarch', 'chalice', 'bloodline', 0.88);
@@ -418,8 +426,12 @@ export class OccultWorld {
     tie('archivist', 'seal', 'bloodline', 0.74);
     tie('archivist', 'mirror', 'bloodline', 0.72);
     tie('mirror', 'seal', 'bloodline', 0.68);
+    tie('altar', 'warden', 'bloodline', 0.78);
+    tie('warden', 'lantern', 'bloodline', 0.74);
+    tie('lantern', 'bell', 'bloodline', 0.70);
+    tie('bell', 'altar', 'bloodline', 0.72);
 
-    // 2. Covenant layer (cross-linked sanctum oath network)
+    // 2. Covenant layer (cross-linked sanctum oath network -- zero dead-ends)
     tie('altar', 'chalice', 'covenant', 0.88);
     tie('altar', 'mirror', 'covenant', 0.88);
     tie('altar', 'lantern', 'covenant', 0.84);
@@ -428,6 +440,10 @@ export class OccultWorld {
     tie('altar', 'archivist', 'covenant', 0.70);
     tie('chalice', 'lantern', 'covenant', 0.78);
     tie('chalice', 'matriarch', 'covenant', 0.74);
+    tie('matriarch', 'heir', 'covenant', 0.76);
+    tie('heir', 'portrait', 'covenant', 0.70);
+    tie('portrait', 'reliquary', 'covenant', 0.68);
+    tie('reliquary', 'chalice', 'covenant', 0.72);
     tie('mirror', 'archivist', 'covenant', 0.80);
     tie('mirror', 'bell', 'covenant', 0.74);
     tie('lantern', 'seal', 'covenant', 0.76);
@@ -437,8 +453,10 @@ export class OccultWorld {
     tie('matriarch', 'warden', 'covenant', 0.70);
     tie('seal', 'archivist', 'covenant', 0.72);
 
-    // 3. Resonance layer (deep harmonic web connecting relics, altars, and keepers)
+    // 3. Resonance layer (deep harmonic web connecting relics, altars, and keepers -- zero dead-ends)
     tie('chalice', 'portrait', 'resonance', 0.74);
+    tie('heir', 'chalice', 'resonance', 0.72);
+    tie('heir', 'portrait', 'resonance', 0.74);
     tie('archivist', 'mirror', 'resonance', 0.86);
     tie('archivist', 'bell', 'resonance', 0.78);
     tie('mirror', 'bell', 'resonance', 0.82);
@@ -508,10 +526,7 @@ export class OccultWorld {
 
   private syncEntityHalos(): void {
     for (const e of this.entities.values()) {
-      // Preserve manual toggle key -1 while syncing real channel wards/veils/consecrations.
-      const manualWard = e.wardSeal.get(-1);
       e.wardSeal.clear();
-      if (manualWard !== undefined) e.wardSeal.set(-1, manualWard);
 
       const manualConceal = e.conceal.get(-1);
       e.conceal.clear();
@@ -642,6 +657,7 @@ export class OccultWorld {
 
   removeWard(channelId: number): boolean {
     const removed = this.wards.delete(channelId);
+    this.brokenWardAttackers.delete(channelId);
     if (removed) this.syncEntityHalos();
     return removed;
   }
@@ -650,9 +666,18 @@ export class OccultWorld {
     return this.brokenWards.splice(0, this.brokenWards.length);
   }
 
-  private pushBrokenWard(channelId: number): void {
+  takeBrokenWardAttacker(channelId: number): string | undefined {
+    const attacker = this.brokenWardAttackers.get(channelId);
+    if (attacker !== undefined) this.brokenWardAttackers.delete(channelId);
+    return attacker;
+  }
+
+  private pushBrokenWard(channelId: number, attackerId?: string): void {
     if (!this.brokenWards.includes(channelId)) {
       this.brokenWards.push(channelId);
+    }
+    if (attackerId && this.entities.has(attackerId)) {
+      this.brokenWardAttackers.set(channelId, attackerId);
     }
     this.brokenWardsTotal++;
   }
@@ -661,7 +686,12 @@ export class OccultWorld {
    * Active wards on `entityId` intercept incoming hostile conduits/measures.
    * When a ward's HP drops to 0, its `channelId` is pushed to `brokenWards`.
    */
-  interceptWard(entityId: string, measure: string, amount: number): OccultInterceptResult {
+  interceptWard(
+    entityId: string,
+    measure: string,
+    amount: number,
+    attackerId?: string,
+  ): OccultInterceptResult {
     if (!(amount > 0)) return { intercepted: 0, remaining: 0, brokenWards: [] };
     let remaining = amount;
     let intercepted = 0;
@@ -685,7 +715,10 @@ export class OccultWorld {
         ward.hp = 0;
         this.wards.delete(channelId);
         brokenWards.push(channelId);
-        this.pushBrokenWard(channelId);
+        this.pushBrokenWard(
+          channelId,
+          attackerId && attackerId !== entityId ? attackerId : undefined,
+        );
         this.logEvent(entityId, 'WARD SHATTER!', '#22d3ee', 2.8);
       }
     }
@@ -743,8 +776,25 @@ export class OccultWorld {
     const cleanMeasure = isOccultMeasure(measure) ? measure : 'spirit';
     const id = `summon_${cleanMeasure}_${channelId}`;
     const angle = ((channelId * 1.73 + 0.5) % (Math.PI * 2));
-    const hx = clamp(anchor.hint[0] + 0.12 * Math.cos(angle), 0.08, 0.92);
-    const hy = clamp(anchor.hint[1] + 0.12 * Math.sin(angle), 0.08, 0.92);
+    const spawnRadius = 0.17;
+    let hx = clamp(anchor.hint[0] + spawnRadius * Math.cos(angle), 0.08, 0.92);
+    let hy = clamp(anchor.hint[1] + spawnRadius * Math.sin(angle), 0.08, 0.92);
+    let bestMinDist = -1;
+    for (let k = 0; k < 8; k++) {
+      const a = angle + k * (Math.PI / 4);
+      const cx = clamp(anchor.hint[0] + spawnRadius * Math.cos(a), 0.08, 0.92);
+      const cy = clamp(anchor.hint[1] + spawnRadius * Math.sin(a), 0.08, 0.92);
+      let minDist = Infinity;
+      for (const ent of this.entities.values()) {
+        const d = Math.hypot(cx - ent.hint[0], cy - ent.hint[1]);
+        if (d < minDist) minDist = d;
+      }
+      if (minDist > bestMinDist) {
+        bestMinDist = minDist;
+        hx = cx;
+        hy = cy;
+      }
+    }
     const p = clamp(power, 10, 100);
 
     const init: Partial<Record<OccultMeasureName, number>> = {
@@ -798,7 +848,10 @@ export class OccultWorld {
       }
     }
     for (const [wid, w] of [...this.wards.entries()]) {
-      if (w.entityId === summonId) this.wards.delete(wid);
+      if (w.entityId === summonId) {
+        this.wards.delete(wid);
+        this.brokenWardAttackers.delete(wid);
+      }
     }
     for (const [vid, v] of [...this.veils.entries()]) {
       if (v.entityId === summonId) this.veils.delete(vid);
@@ -822,10 +875,22 @@ export class OccultWorld {
     const t1 = makeTie(this.nextTieId++, fromId, toId, kind, weight, channelId);
     const t2 = makeTie(this.nextTieId++, toId, fromId, kind, weight, channelId);
     this.ties.push(t1, t2);
-    a.stats.vow = clamp(a.stats.vow + 10, 0, 100);
-    b.stats.vow = clamp(b.stats.vow + 10, 0, 100);
+    const prevFromVow = a.stats.vow;
+    const prevToVow = b.stats.vow;
+    a.stats.vow = clamp(prevFromVow + 10, 0, 100);
+    b.stats.vow = clamp(prevToVow + 10, 0, 100);
+    const fromVowDelta = a.stats.vow - prevFromVow;
+    const toVowDelta = b.stats.vow - prevToVow;
 
-    const binding: OccultVowBinding = { channelId, fromId, toId, kind, tieIds: [t1.id, t2.id] };
+    const binding: OccultVowBinding = {
+      channelId,
+      fromId,
+      toId,
+      kind,
+      tieIds: [t1.id, t2.id],
+      fromVowDelta,
+      toVowDelta,
+    };
     this.vows.set(channelId, binding);
     this.logEvent(fromId, 'VOW BOUND!', '#3b82f6');
     return binding;
@@ -835,6 +900,14 @@ export class OccultWorld {
     const binding = this.vows.get(channelId);
     if (!binding) return false;
     this.vows.delete(channelId);
+    const a = this.entities.get(binding.fromId);
+    if (a && binding.fromVowDelta > 0) {
+      a.stats.vow = clamp(a.stats.vow - binding.fromVowDelta, 0, 100);
+    }
+    const b = this.entities.get(binding.toId);
+    if (b && binding.toVowDelta > 0) {
+      b.stats.vow = clamp(b.stats.vow - binding.toVowDelta, 0, 100);
+    }
     const removeSet = new Set(binding.tieIds);
     for (let i = this.ties.length - 1; i >= 0; i--) {
       const t = this.ties[i]!;
@@ -874,7 +947,14 @@ export class OccultWorld {
     let mult = 1;
     for (const c of this.consecrations.values()) {
       if (!c.entityIds.includes(entityId)) continue;
-      if (c.measure === measure || SANCTIFIED_OCCULT_MEASURES.has(measure)) {
+      const cIsProfane = PROFANE_CONSECRATION_MEASURES.has(c.measure);
+      const cIsSanctified =
+        isOccultMeasure(c.measure) && SANCTIFIED_OCCULT_MEASURES.has(c.measure);
+      const aligned =
+        c.measure === measure ||
+        (cIsProfane && HOSTILE_OCCULT_MEASURES.has(measure)) ||
+        (cIsSanctified && SANCTIFIED_OCCULT_MEASURES.has(measure));
+      if (aligned) {
         mult *= c.multiplier;
       }
     }
@@ -887,7 +967,7 @@ export class OccultWorld {
     entityIds: readonly string[],
     measure: string,
     amount: number,
-    opts?: { hostile?: boolean; bypassWard?: boolean },
+    opts?: { hostile?: boolean; bypassWard?: boolean; attackerId?: string },
   ): OccultChannelResult {
     const brokenWards: number[] = [];
     const affected: string[] = [];
@@ -910,7 +990,7 @@ export class OccultWorld {
     for (const e of entities) {
       let rem = share;
       if (isHostile && !opts?.bypassWard) {
-        const inter = this.interceptWard(e.id, measure, rem);
+        const inter = this.interceptWard(e.id, measure, rem, opts?.attackerId);
         interceptedTotal += inter.intercepted;
         absorbed += inter.intercepted;
         rem = inter.remaining;
@@ -918,7 +998,7 @@ export class OccultWorld {
       }
       if (rem <= 1e-12) continue;
 
-      const mult = isHostile ? 1 : this.consecrationMultiplierFor(e.id, measure);
+      const mult = this.consecrationMultiplierFor(e.id, measure);
       const room = Math.max(0, 100 - e.stats[measure]);
       if (room > 1e-9) anyRoom = true;
       const delta = Math.min(room, rem * mult);
@@ -1148,13 +1228,13 @@ export class OccultWorld {
   // ---- Interactive World Actions ------------------------------------------------------
 
   toggleWards(): void {
-    const list = [this.entities.get('altar'), this.entities.get('heir')].filter(
-      (x): x is OccultEntity => x !== undefined,
-    );
-    const active = list.some((e) => e.wardSeal.has(-1));
-    for (const e of list) {
-      if (active) e.wardSeal.delete(-1);
-      else e.wardSeal.set(-1, 0.75);
+    const active = this.wards.has(-1) || this.wards.has(-2);
+    if (active) {
+      this.removeWard(-1);
+      this.removeWard(-2);
+    } else {
+      this.setWard(-1, 'altar', 60, 'faith');
+      this.setWard(-2, 'heir', 50, 'faith');
     }
   }
 
@@ -1177,6 +1257,10 @@ export class OccultWorld {
         e.stats.dread = Math.max(0, e.stats.dread - 18);
         e.stats.vitality = clamp(e.stats.vitality + 14, 0, 100);
         e.stats.faith = clamp(e.stats.faith + 10, 0, 100);
+      } else {
+        e.stats.corruption = Math.max(0, e.stats.corruption - 20);
+        e.stats.hex = Math.max(0, e.stats.hex - 18);
+        e.stats.dread = Math.max(0, e.stats.dread - 16);
       }
     }
   }

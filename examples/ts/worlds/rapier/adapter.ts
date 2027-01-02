@@ -72,7 +72,9 @@ function toWorldMeasure(measure: string): string {
   return measure === 'electric' ? 'electricity' : measure;
 }
 
-function toTransmuteMaterial(measure: string): RapierMaterial | null {
+function toTransmuteMaterial(
+  measure: string,
+): RapierMaterial | 'acid' | 'oil' | 'water' | 'lava' | 'poison' | 'blood' | 'slime' | null {
   switch (measure) {
     case 'stone':
       return 'stone';
@@ -80,8 +82,24 @@ function toTransmuteMaterial(measure: string): RapierMaterial | null {
       return 'metal';
     case 'ice':
       return 'ice';
+    case 'wood':
+      return 'wood';
     case 'gunpowder':
       return 'explosive';
+    case 'acid':
+      return 'acid';
+    case 'oil':
+      return 'oil';
+    case 'water':
+      return 'water';
+    case 'lava':
+      return 'lava';
+    case 'poison':
+      return 'poison';
+    case 'blood':
+      return 'blood';
+    case 'slime':
+      return 'slime';
     default:
       return null;
   }
@@ -158,6 +176,31 @@ export function createRapierDriver(world: RapierWorld): SpatialWorldDriver {
       }
     }
     return out;
+  };
+
+  const liftGroundProjectedLocus = (
+    locus: SpatialLocusData,
+    fallbackRadius: number,
+  ): { locus: SpatialLocusData; center: Vec3; radius: number } => {
+    const r = Math.max(0.5, locusEffectiveRadius(locus, fallbackRadius));
+    const shape = locus.shape;
+    let verticalHalf = r;
+    if (shape?.kind === 'wall') {
+      verticalHalf = Math.max(0.5, shape.width * 0.5);
+    } else if (shape?.kind === 'polygon') {
+      const sides = Math.floor(shape.sides);
+      verticalHalf = sides >= 3 && sides < 16 ? Math.max(0.5, shape.radius * 0.5) : Math.max(0.5, shape.radius);
+    } else if (shape?.kind === 'cone') {
+      verticalHalf = 0.5;
+    }
+
+    const pos: [number, number, number] = [locus.pos[0], locus.pos[1], locus.pos[2]];
+    if (pos[2] <= 0.1 && locus.tag !== 'caster') {
+      pos[2] = Math.max(pos[2], verticalHalf);
+    }
+    const lifted: SpatialLocusData =
+      pos[2] !== locus.pos[2] ? { ...locus, pos } : locus;
+    return { locus: lifted, center: pos, radius: r };
   };
 
   const getEntities = (): SpatialEntitySnapshot[] => world.live().map(toSnapshot);
@@ -269,6 +312,12 @@ export function createRapierDriver(world: RapierWorld): SpatialWorldDriver {
           break;
         case 'acid':
           val = b.acidCoat;
+          break;
+        case 'poison':
+          val = b.poison;
+          break;
+        case 'blood':
+          val = b.blood;
           break;
         case 'kinetic': {
           const v = world.vel(b);
@@ -414,7 +463,26 @@ export function createRapierDriver(world: RapierWorld): SpatialWorldDriver {
     if (!mat || !(amount > 0) || !Number.isFinite(amount)) {
       return { absorbed: 0, converted: 0, hitPos: [locus.pos[0], locus.pos[1], locus.pos[2]] };
     }
-    const candidates = bodiesInLocus(locus).filter(({ b }) => b.mat !== mat);
+    const candidates = bodiesInLocus(locus).filter(({ b }) => {
+      switch (mat) {
+        case 'oil':
+          return b.oiled < 95;
+        case 'acid':
+          return b.acidCoat < 95;
+        case 'water':
+          return b.wet < 95 || b.burning > 2;
+        case 'lava':
+          return b.burning < 95 || b.temp < 1180;
+        case 'poison':
+          return b.poison < 95;
+        case 'blood':
+          return b.blood < 95;
+        case 'slime':
+          return b.imbued !== 'slime' || b.imbuePower < 95;
+        default:
+          return b.mat !== mat;
+      }
+    });
     if (candidates.length === 0) {
       return { absorbed: 0, converted: 0, hitPos: [locus.pos[0], locus.pos[1], locus.pos[2]] };
     }
@@ -461,44 +529,58 @@ export function createRapierDriver(world: RapierWorld): SpatialWorldDriver {
     let hitPos: Vec3 = [locus.pos[0], locus.pos[1], locus.pos[2]];
 
     for (const [id, f] of [...world.fields.entries()]) {
-      if (rem < 5) break;
+      if (rem <= 1e-6) break;
+      if (f.locus?.tag === 'caster') continue;
+      if (locus.sourceId !== undefined && f.locus?.sourceId === locus.sourceId) continue;
       if (pointInSpatialLocus(f.center, locus, 3, f.radius).inside) {
-        world.removeField(id);
-        fieldKinds.delete(id);
-        const spent = Math.min(rem, 15);
-        rem -= spent;
-        rawAbsorbed += spent;
-        dispelled++;
-        hitPos = [f.center[0], f.center[1], f.center[2]];
+        const cost = Math.max(12, Math.abs(f.strength) * 18);
+        if (rem >= cost * 0.5) {
+          world.removeField(id);
+          fieldKinds.delete(id);
+          const spent = Math.min(rem, cost);
+          rem -= spent;
+          rawAbsorbed += spent;
+          dispelled++;
+          hitPos = [f.center[0], f.center[1], f.center[2]];
+        }
       }
     }
     for (const [id, bar] of [...world.barriers.entries()]) {
-      if (rem < 5) break;
+      if (rem <= 1e-6) break;
+      if (!bar.alive || bar.hp <= 0) continue;
+      if (bar.locus?.tag === 'caster') continue;
+      if (locus.sourceId !== undefined && bar.locus?.sourceId === locus.sourceId) continue;
+      if (bar.ownerId !== undefined && locus.sourceId !== undefined && String(bar.ownerId) === locus.sourceId) {
+        continue;
+      }
       if (pointInSpatialLocus(bar.center, locus, 3, bar.radius).inside) {
-        world.removeBarrier(id);
-        const spent = Math.min(rem, 15);
-        rem -= spent;
-        rawAbsorbed += spent;
-        dispelled++;
-        hitPos = [bar.center[0], bar.center[1], bar.center[2]];
+        const res = world.damageBarrier(id, rem);
+        if (res.absorbed > 0) {
+          rem -= res.absorbed;
+          rawAbsorbed += res.absorbed;
+          if (res.broken) dispelled++;
+          hitPos = [bar.center[0], bar.center[1], bar.center[2]];
+        }
       }
     }
     for (const [id, t] of [...world.tethers.entries()]) {
       if (rem < 5) break;
       const a = world.bodyById(t.aId);
-      if (a && pointInSpatialLocus(world.pos(a), locus, 3, a.size).inside) {
+      const hitA = a !== undefined && pointInSpatialLocus(world.pos(a), locus, 3, a.size).inside;
+      const hitAnchor = t.anchor !== undefined && pointInSpatialLocus(t.anchor, locus, 3, 0.5).inside;
+      if (hitA || hitAnchor) {
         world.removeTether(id);
         tetherMeta.delete(id);
         const spent = Math.min(rem, 12);
         rem -= spent;
         rawAbsorbed += spent;
         dispelled++;
-        hitPos = world.pos(a);
+        hitPos = hitA && a ? world.pos(a) : t.anchor ? [t.anchor[0], t.anchor[1], t.anchor[2]] : hitPos;
       }
     }
     for (const { b, p } of bodiesInLocus(locus)) {
       if (rem <= 0) break;
-      const dirt = b.burning + b.frost + b.oiled + b.charge + b.acidCoat + b.imbuePower;
+      const dirt = b.burning + b.frost + b.oiled + b.charge + b.acidCoat + b.poison + b.blood + b.imbuePower;
       if (dirt <= 0) continue;
       const ratio = clamp((rem * 3) / dirt, 0, 1);
       b.burning *= 1 - ratio;
@@ -506,6 +588,8 @@ export function createRapierDriver(world: RapierWorld): SpatialWorldDriver {
       b.oiled *= 1 - ratio;
       b.charge *= 1 - ratio;
       b.acidCoat *= 1 - ratio;
+      b.poison *= 1 - ratio;
+      b.blood *= 1 - ratio;
       b.imbuePower *= 1 - ratio;
       if (b.imbuePower < 1) b.imbued = null;
       const spent = Math.min(rem, (dirt * ratio) / 3);
@@ -519,7 +603,8 @@ export function createRapierDriver(world: RapierWorld): SpatialWorldDriver {
   };
 
   const applyImbue: SpatialWorldDriver['applyImbue'] = (locus, reagent, amount, _duration) => {
-    if (!(amount > 0) || !RAPIER_NATIVE_MEASURES.has(reagent)) {
+    const allowed = RAPIER_NATIVE_MEASURES.has(reagent) || reagent === 'poison' || reagent === 'blood';
+    if (!(amount > 0) || !allowed) {
       return { absorbed: 0, count: 0, hitPos: [locus.pos[0], locus.pos[1], locus.pos[2]] };
     }
     const targets = bodiesInLocus(locus);
@@ -534,13 +619,9 @@ export function createRapierDriver(world: RapierWorld): SpatialWorldDriver {
     let hitPos: Vec3 = [locus.pos[0], locus.pos[1], locus.pos[2]];
 
     for (const { b, p } of targets) {
-      const base = b.imbued === wm ? b.imbuePower : 0;
-      const room = Math.max(0, 100 - base);
-      const gain = Math.min(room, share * 2);
-      if (gain > 0) {
-        b.imbued = wm;
-        b.imbuePower = clamp(base + gain, 0, 100);
-        absorbed += gain / 2;
+      const used = world.imbueBody(b, wm, share);
+      if (used > 0) {
+        absorbed += used;
         count++;
         if (hitEntityId === undefined) {
           hitEntityId = String(b.id);
@@ -556,7 +637,7 @@ export function createRapierDriver(world: RapierWorld): SpatialWorldDriver {
     };
   };
 
-  const applyCatalyze: SpatialWorldDriver['applyCatalyze'] = (locus, _measure, amount, boost) => {
+  const applyCatalyze: SpatialWorldDriver['applyCatalyze'] = (locus, measure, amount, boost) => {
     if (!(amount > 0) || !Number.isFinite(amount)) {
       return { absorbed: 0, reactions: 0, hitPos: [locus.pos[0], locus.pos[1], locus.pos[2]] };
     }
@@ -568,7 +649,7 @@ export function createRapierDriver(world: RapierWorld): SpatialWorldDriver {
 
     for (const { b, p } of bodiesInLocus(locus)) {
       if (rem <= 0.5 || !b.alive) break;
-      const res = world.catalyze(p, b.size + 0.1, rem);
+      const res = world.catalyze(p, b.size + 0.1, rem, measure);
       if (res.absorbed > 0) {
         rawAbsorbed += res.absorbed;
         rem -= res.absorbed;
@@ -580,10 +661,12 @@ export function createRapierDriver(world: RapierWorld): SpatialWorldDriver {
   };
 
   const applyDistill: SpatialWorldDriver['applyDistill'] = (locus, measure, amount, purity) => {
-    if (!(amount > 0) || !RAPIER_NATIVE_MEASURES.has(measure)) {
+    const allowed = RAPIER_NATIVE_MEASURES.has(measure) || measure === 'poison' || measure === 'blood';
+    if (!(amount > 0) || !allowed) {
       return { absorbed: 0, refined: 0, hitPos: [locus.pos[0], locus.pos[1], locus.pos[2]] };
     }
     const pScale = clamp(purity, 0.25, 5.0);
+    const wm = toWorldMeasure(measure);
     let rem = amount;
     let absorbed = 0;
     let refined = 0;
@@ -598,18 +681,42 @@ export function createRapierDriver(world: RapierWorld): SpatialWorldDriver {
             ? 'oiled'
             : measure === 'acid'
               ? 'acidCoat'
-              : null;
-      if (!field) continue;
-      const cur = b[field];
-      if (cur <= 1 || cur >= 99.5) continue;
-      const gain = Math.min(100 - cur, rem * pScale);
-      if (gain > 0.1) {
-        b[field] = cur + gain;
-        const spent = Math.min(rem, gain / pScale);
-        rem -= spent;
-        absorbed += spent;
-        refined++;
-        hitPos = p;
+              : measure === 'poison'
+                ? 'poison'
+                : measure === 'blood'
+                  ? 'blood'
+                  : measure === 'heat' || measure === 'lava'
+                    ? 'burning'
+                    : measure === 'frost' || measure === 'ice'
+                      ? 'frost'
+                      : measure === 'electric'
+                        ? 'charge'
+                        : null;
+      if (field) {
+        const cur = b[field];
+        if (cur > 1 && cur < 99.5) {
+          const gain = Math.min(100 - cur, rem * pScale);
+          if (gain > 0.1) {
+            b[field] = cur + gain;
+            const spent = Math.min(rem, gain / pScale);
+            rem -= spent;
+            absorbed += spent;
+            refined++;
+            hitPos = p;
+            continue;
+          }
+        }
+      }
+      if (b.imbued === wm && b.imbuePower > 1 && b.imbuePower < 99.5) {
+        const gain = Math.min(100 - b.imbuePower, rem * pScale);
+        if (gain > 0.1) {
+          b.imbuePower += gain;
+          const spent = Math.min(rem, gain / pScale);
+          rem -= spent;
+          absorbed += spent;
+          refined++;
+          hitPos = p;
+        }
       }
     }
     return { absorbed: clamp(absorbed, 0, amount), refined, hitPos };
@@ -700,16 +807,27 @@ export function createRapierDriver(world: RapierWorld): SpatialWorldDriver {
       return { absorbed: 0, swapped: false, posA: [0, 0, 0], posB: [0, 0, 0] };
     }
     const live = world.live();
-    const a = (sourceEntityId !== undefined ? liveBodyById(sourceEntityId) : undefined) ?? live[0];
+    let a = sourceEntityId !== undefined ? liveBodyById(sourceEntityId) : undefined;
+    let b = targetEntityId !== undefined ? liveBodyById(targetEntityId) : undefined;
+    if (!a && b) {
+      const pb = world.pos(b);
+      a =
+        live
+          .filter((x) => x.id !== b!.id && !x.anchored && dist(world.pos(x), pb) <= maxRange)
+          .sort((x, y) => dist(world.pos(x), pb) - dist(world.pos(y), pb))[0] ??
+        live.find((x) => x.id !== b!.id);
+    } else if (!a) {
+      a = live.find((x) => !x.anchored) ?? live[0];
+    }
     if (!a) {
       return { absorbed: 0, swapped: false, posA: [0, 0, 0], posB: [0, 0, 0] };
     }
     const pa = world.pos(a);
-    const b =
-      (targetEntityId !== undefined ? liveBodyById(targetEntityId) : undefined) ??
-      live
-        .filter((x) => x.id !== a.id && dist(world.pos(x), pa) <= maxRange)
+    if (!b) {
+      b = live
+        .filter((x) => x.id !== a!.id && !x.anchored && dist(world.pos(x), pa) <= maxRange)
         .sort((x, y) => dist(world.pos(x), pa) - dist(world.pos(y), pa))[0];
+    }
 
     if (!b || a.id === b.id) {
       return { absorbed: 0, swapped: false, posA: pa, posB: b ? world.pos(b) : pa };
@@ -777,12 +895,26 @@ export function createRapierDriver(world: RapierWorld): SpatialWorldDriver {
 
   const setBarrier: SpatialWorldDriver['setBarrier'] = (channelId, locus, measure, strength) => {
     const owner = liveBodyById(locus.entityId);
+    if (owner) {
+      const center = world.pos(owner);
+      const r = Math.max(0.5, locusEffectiveRadius(locus, 1.4));
+      world.setBarrier(channelId, {
+        center,
+        radius: r,
+        hp: Math.max(1, strength),
+        measure: toWorldMeasure(measure),
+        ownerId: owner.id,
+        locus: { ...locus, pos: center },
+      });
+      return;
+    }
+    const { locus: adjLocus, center, radius } = liftGroundProjectedLocus(locus, 1.4);
     world.setBarrier(channelId, {
-      center: owner ? world.pos(owner) : locus.pos,
-      radius: Math.max(0.5, locusEffectiveRadius(locus, 1.4)),
+      center,
+      radius,
       hp: Math.max(1, strength),
       measure: toWorldMeasure(measure),
-      ...(owner ? { ownerId: owner.id } : {}),
+      locus: adjLocus,
     });
   };
 
@@ -790,8 +922,15 @@ export function createRapierDriver(world: RapierWorld): SpatialWorldDriver {
     const bar = world.barriers.get(channelId);
     if (!bar || !bar.alive) return; // Never resurrect a shattered barrier.
     if (bar.ownerId === undefined) {
-      bar.center = [locus.pos[0], locus.pos[1], locus.pos[2]];
-      bar.radius = Math.max(0.5, locusEffectiveRadius(locus, bar.radius));
+      const { locus: adjLocus, center, radius } = liftGroundProjectedLocus(locus, bar.radius);
+      bar.center = [center[0], center[1], center[2]];
+      bar.radius = radius;
+      bar.locus = adjLocus;
+    } else {
+      const owner = world.bodyById(bar.ownerId);
+      const center = owner ? world.pos(owner) : bar.center;
+      bar.center = [center[0], center[1], center[2]];
+      bar.locus = { ...locus, pos: [center[0], center[1], center[2]] };
     }
     if (strength > bar.maxHp) bar.maxHp = strength;
     bar.hp = Math.min(bar.hp, bar.maxHp);
@@ -805,14 +944,15 @@ export function createRapierDriver(world: RapierWorld): SpatialWorldDriver {
 
   const setField: SpatialWorldDriver['setField'] = (channelId, kind, locus, _measure, value) => {
     fieldKinds.set(channelId, kind);
+    const { locus: adjLocus, center, radius } = liftGroundProjectedLocus(locus, 2.4);
     world.setField(channelId, {
       kind,
-      center: locus.pos,
-      radius: Math.max(0.5, locusEffectiveRadius(locus, 2.4)),
+      center,
+      radius,
       strength: calibrateFieldStrength(kind, value, world.g),
-      forward: locus.forward,
-      axis: locus.normal,
-      locus,
+      forward: adjLocus.forward,
+      axis: adjLocus.normal,
+      locus: adjLocus,
     });
   };
 
@@ -820,12 +960,13 @@ export function createRapierDriver(world: RapierWorld): SpatialWorldDriver {
     const kind = fieldKinds.get(channelId);
     const existing = world.fields.get(channelId);
     if (!kind || !existing) return;
-    existing.center = [locus.pos[0], locus.pos[1], locus.pos[2]];
-    existing.radius = Math.max(0.5, locusEffectiveRadius(locus, existing.radius));
+    const { locus: adjLocus, center, radius } = liftGroundProjectedLocus(locus, existing.radius);
+    existing.center = [center[0], center[1], center[2]];
+    existing.radius = radius;
     existing.strength = calibrateFieldStrength(kind, value, world.g);
-    existing.forward = [locus.forward[0], locus.forward[1], locus.forward[2]];
-    existing.axis = [locus.normal[0], locus.normal[1], locus.normal[2]];
-    existing.locus = locus;
+    existing.forward = [adjLocus.forward[0], adjLocus.forward[1], adjLocus.forward[2]];
+    existing.axis = [adjLocus.normal[0], adjLocus.normal[1], adjLocus.normal[2]];
+    existing.locus = adjLocus;
   };
 
   const removeField = (channelId: number): void => {
@@ -843,35 +984,58 @@ export function createRapierDriver(world: RapierWorld): SpatialWorldDriver {
     stiffness,
     maxLength,
   ) => {
-    const a =
-      liveBodyById(fromEntityId) ??
-      world
+    let b = liveBodyById(toEntityId);
+    let a = liveBodyById(fromEntityId);
+    if (!a) {
+      a = world
         .live()
-        .filter((b) => dist(world.pos(b), fromPos) <= 2.0 + b.size)
+        .filter((x) => x.id !== b?.id && dist(world.pos(x), fromPos) <= 2.0 + x.size)
         .sort((x, y) => dist(world.pos(x), fromPos) - dist(world.pos(y), fromPos))[0];
-    if (!a) return;
-    const b =
-      liveBodyById(toEntityId) ??
-      world
+    }
+    if (!b) {
+      b = world
         .live()
-        .filter((x) => x.id !== a.id && dist(world.pos(x), toPos) <= 2.0 + x.size)
+        .filter((x) => x.id !== a?.id && dist(world.pos(x), toPos) <= 2.0 + x.size)
         .sort((x, y) => dist(world.pos(x), toPos) - dist(world.pos(y), toPos))[0];
+    }
 
-    const posA = world.pos(a);
-    const posB: Vec3 = b ? world.pos(b) : toPos;
-    const restLen = clamp(dist(posA, posB) * 0.85, 0.25, Math.max(0.5, maxLength));
-    world.setTether(channelId, {
-      aId: a.id,
-      ...(b ? { bId: b.id } : { anchor: toPos }),
-      restLength: restLen,
-      stiffness: Math.max(0.5, stiffness * 8),
-      damping: Math.sqrt(Math.max(1, stiffness)) * 5,
-    });
-    tetherMeta.set(channelId, {
-      aId: a.id,
-      ...(b ? { bId: b.id } : { anchor: [toPos[0], toPos[1], toPos[2]] }),
-      maxLength: Math.max(0.5, maxLength),
-    });
+    if (a) {
+      const posA = world.pos(a);
+      const posB: Vec3 = b ? world.pos(b) : toPos;
+      const span = dist(posA, posB);
+      const restLen = clamp(Math.min(span * 0.35, 1.8), 0.25, Math.max(0.5, maxLength));
+      world.setTether(channelId, {
+        aId: a.id,
+        ...(b ? { bId: b.id } : { anchor: toPos }),
+        restLength: restLen,
+        stiffness: Math.max(10, stiffness * 14),
+        damping: Math.sqrt(Math.max(1, stiffness)) * 8,
+        maxForce: 8000,
+      });
+      tetherMeta.set(channelId, {
+        aId: a.id,
+        ...(b ? { bId: b.id } : { anchor: [toPos[0], toPos[1], toPos[2]] }),
+        maxLength: Math.max(0.5, maxLength),
+      });
+    } else if (b) {
+      // Fixed-point fromPos -> toEnt tether (e.g. caster grapple / hookbolt in non-RPG 3D world).
+      const posB = world.pos(b);
+      const span = dist(posB, fromPos);
+      const restLen = clamp(Math.min(span * 0.35, 1.8), 0.25, Math.max(0.5, maxLength));
+      world.setTether(channelId, {
+        aId: b.id,
+        anchor: fromPos,
+        restLength: restLen,
+        stiffness: Math.max(10, stiffness * 14),
+        damping: Math.sqrt(Math.max(1, stiffness)) * 8,
+        maxForce: 8000,
+      });
+      tetherMeta.set(channelId, {
+        aId: b.id,
+        anchor: [fromPos[0], fromPos[1], fromPos[2]],
+        maxLength: Math.max(0.5, maxLength),
+      });
+    }
   };
 
   const removeTether = (channelId: number): void => {

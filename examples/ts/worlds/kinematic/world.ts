@@ -10,7 +10,7 @@
  */
 import type { SpatialLocusData } from '../../kits/locus.ts';
 import { pointInSpatialLocus } from '../../kits/physical-shapes.ts';
-import { distribute, falloffWeight } from '../../kits/spatial.ts';
+import { distribute, falloffWeight, makeSpatialFrame } from '../../kits/spatial.ts';
 import { clamp } from '../../kits/util.ts';
 import { dist, dot, len, norm, sub, type Vec3 } from '../../kits/vec.ts';
 
@@ -47,6 +47,8 @@ export interface KinPoint {
   oiled: number;
   charge: number;
   acidCoat: number;
+  poison: number;
+  blood: number;
   burning: number;
   /** Effective damage amplification from acidCoat and active `weaken` fields. */
   vulnerability: number;
@@ -107,6 +109,7 @@ export interface KinBarrier {
   maxHp: number;
   measure: string;
   ownerId?: number;
+  locus?: SpatialLocusData;
   alive: boolean;
 }
 
@@ -116,6 +119,7 @@ export interface KinBarrierSpec {
   hp: number;
   measure?: string;
   ownerId?: number;
+  locus?: SpatialLocusData;
 }
 
 export interface KinTether {
@@ -176,7 +180,7 @@ const MAX_SPEED = 45;
 const MAX_POINTS = 96;
 const MAX_REACTION_LOG = 48;
 const KINETIC_J_PER_UNIT = 32;
-const SPAWN_COST = 20;
+const SPAWN_COST = 8;
 const ORBITAL_G = 0.048;
 const ORBITAL_CORE_MASS_THRESHOLD = 180;
 const SHELL_MIN_X = -2;
@@ -229,6 +233,209 @@ function matFromMeasure(measure: string): KinMaterial | null {
     default:
       return null;
   }
+}
+
+function raycast3DBarrier(
+  origin: Vec3,
+  dir: Vec3,
+  maxDist: number,
+  bar: { center: Vec3; radius: number; locus?: SpatialLocusData },
+): { t: number; point: Vec3; normal: Vec3 } | null {
+  const loc = bar.locus;
+  const shape = loc?.shape;
+
+  if (
+    !loc ||
+    !shape ||
+    shape.kind === 'point' ||
+    (shape.kind === 'polygon' && (Math.floor(shape.sides) < 3 || Math.floor(shape.sides) >= 16))
+  ) {
+    const center = loc ? loc.pos : bar.center;
+    const radius = shape?.kind === 'polygon' ? Math.max(0.2, shape.radius) : bar.radius;
+    const oc = sub(origin, center);
+    const b = dot(oc, dir);
+    const c = dot(oc, oc) - radius * radius;
+    const disc = b * b - c;
+    if (disc < 0) return null;
+    const t = -b - Math.sqrt(disc);
+    if (t < 0 || t > maxDist) return null;
+    const pt: Vec3 = [origin[0] + dir[0] * t, origin[1] + dir[1] * t, origin[2] + dir[2] * t];
+    return { t, point: pt, normal: norm(sub(pt, center), [0, 0, 1]) };
+  }
+
+  const { forward: f, side, normal: n } = makeSpatialFrame(loc.forward, loc.normal, 3);
+  const o = sub(origin, loc.pos);
+
+  if (shape.kind === 'wall') {
+    const hx = Math.max(0.05, shape.thickness * 0.5);
+    const hy = Math.max(0.1, shape.width * 0.5);
+    const hz = hy;
+    const lo = [dot(o, f), dot(o, side), dot(o, n)] as const;
+    const ld = [dot(dir, f), dot(dir, side), dot(dir, n)] as const;
+    const h = [hx, hy, hz] as const;
+    let tMin = -Infinity;
+    let tMax = maxDist;
+    let hitAxis = -1;
+    let hitSign = 0;
+    for (let axis = 0; axis < 3; axis++) {
+      const oa = lo[axis]!;
+      const da = ld[axis]!;
+      const ha = h[axis]!;
+      if (Math.abs(da) < 1e-12) {
+        if (oa < -ha || oa > ha) return null;
+      } else {
+        let t1 = (-ha - oa) / da;
+        let t2 = (ha - oa) / da;
+        let s1 = -1;
+        if (t1 > t2) {
+          const tmp = t1;
+          t1 = t2;
+          t2 = tmp;
+          s1 = 1;
+        }
+        if (t1 > tMin) {
+          tMin = t1;
+          hitAxis = axis;
+          hitSign = s1;
+        }
+        if (t2 < tMax) tMax = t2;
+        if (tMin > tMax) return null;
+      }
+    }
+    if (tMin < 0 || tMin > maxDist) return null;
+    const pt: Vec3 = [origin[0] + dir[0] * tMin, origin[1] + dir[1] * tMin, origin[2] + dir[2] * tMin];
+    let normal: Vec3;
+    if (hitAxis === 0) normal = [f[0] * hitSign, f[1] * hitSign, f[2] * hitSign];
+    else if (hitAxis === 1) normal = [side[0] * hitSign, side[1] * hitSign, side[2] * hitSign];
+    else if (hitAxis === 2) normal = [n[0] * hitSign, n[1] * hitSign, n[2] * hitSign];
+    else normal = norm([-dir[0], -dir[1], -dir[2]], [0, 0, 1]);
+    return { t: tMin, point: pt, normal };
+  }
+
+  if (shape.kind === 'polygon') {
+    const sides = Math.floor(shape.sides);
+    const R = Math.max(0.2, shape.radius);
+    const halfSlab = R * 0.5;
+    const apothem = R * Math.cos(Math.PI / sides);
+    const sector = (2 * Math.PI) / sides;
+    const halfSector = Math.PI / sides;
+    let tMin = -Infinity;
+    let tMax = maxDist;
+    let hitNormal: Vec3 | null = null;
+
+    const clipHalfSpace = (pNorm: Vec3, distLimit: number): boolean => {
+      const num = distLimit - dot(o, pNorm);
+      const den = dot(dir, pNorm);
+      if (Math.abs(den) < 1e-12) {
+        return num >= -1e-9;
+      }
+      const t = num / den;
+      if (den < 0) {
+        if (t > tMin) {
+          tMin = t;
+          hitNormal = pNorm;
+        }
+      } else {
+        if (t < tMax) tMax = t;
+      }
+      return tMin <= tMax;
+    };
+
+    if (!clipHalfSpace(n, halfSlab)) return null;
+    if (!clipHalfSpace([-n[0], -n[1], -n[2]], halfSlab)) return null;
+    for (let k = 0; k < sides; k++) {
+      const theta = k * sector + halfSector;
+      const c = Math.cos(theta);
+      const s = Math.sin(theta);
+      const en: Vec3 = [f[0] * c + side[0] * s, f[1] * c + side[1] * s, f[2] * c + side[2] * s];
+      if (!clipHalfSpace(en, apothem)) return null;
+    }
+    if (tMin < 0 || tMin > maxDist) return null;
+    const pt: Vec3 = [origin[0] + dir[0] * tMin, origin[1] + dir[1] * tMin, origin[2] + dir[2] * tMin];
+    return { t: tMin, point: pt, normal: hitNormal ?? norm([-dir[0], -dir[1], -dir[2]], [0, 0, 1]) };
+  }
+
+  if (shape.kind === 'cone') {
+    const R = Math.max(0.2, shape.range);
+    const halfAngle = clamp(shape.angle * 0.5, 0.02, Math.PI);
+    const cosA = Math.cos(halfAngle);
+    let best: { t: number; point: Vec3; normal: Vec3 } | null = null;
+
+    const b = dot(o, dir);
+    const c = dot(o, o) - R * R;
+    const disc = b * b - c;
+    if (disc >= 0) {
+      const t = -b - Math.sqrt(disc);
+      if (t >= 0 && t <= maxDist) {
+        const pt: Vec3 = [origin[0] + dir[0] * t, origin[1] + dir[1] * t, origin[2] + dir[2] * t];
+        const rel = sub(pt, loc.pos);
+        const rLen = len(rel);
+        if (rLen > 1e-9 && dot(rel, f) / rLen >= cosA - 1e-6) {
+          const outN = norm(rel, f);
+          if (dot(dir, outN) < 0) {
+            best = { t, point: pt, normal: outN };
+          }
+        }
+      }
+    }
+
+    if (halfAngle < Math.PI - 1e-3) {
+      const df = dot(dir, f);
+      const of = dot(o, f);
+      const cos2 = cosA * cosA;
+      const qa = df * df - cos2;
+      const qb = 2 * (df * of - dot(dir, o) * cos2);
+      const qc = of * of - dot(o, o) * cos2;
+      const tryConeT = (t: number) => {
+        if (t < 0 || t > maxDist || (best && t >= best.t)) return;
+        const pt: Vec3 = [origin[0] + dir[0] * t, origin[1] + dir[1] * t, origin[2] + dir[2] * t];
+        const rel = sub(pt, loc.pos);
+        const h = dot(rel, f);
+        const rLen = len(rel);
+        if (h <= 0.05 || rLen > R + 1e-6) return;
+        const outN = norm(
+          [rel[0] * cos2 - f[0] * h, rel[1] * cos2 - f[1] * h, rel[2] * cos2 - f[2] * h],
+          side,
+        );
+        if (dot(dir, outN) < 0) {
+          best = { t, point: pt, normal: outN };
+        }
+      };
+      if (Math.abs(qa) > 1e-12) {
+        const dCone = qb * qb - 4 * qa * qc;
+        if (dCone >= 0) {
+          const sq = Math.sqrt(dCone);
+          tryConeT((-qb - sq) / (2 * qa));
+          tryConeT((-qb + sq) / (2 * qa));
+        }
+      } else if (Math.abs(qb) > 1e-12) {
+        tryConeT(-qc / qb);
+      }
+    }
+    return best;
+  }
+
+  const rOut = Math.max(0.2, shape.outerRadius);
+  const rIn = clamp(shape.innerRadius, 0, rOut);
+  const d0 = len(o);
+  const b = dot(o, dir);
+  if (d0 >= rOut) {
+    const disc = b * b - (dot(o, o) - rOut * rOut);
+    if (disc < 0) return null;
+    const t = -b - Math.sqrt(disc);
+    if (t < 0 || t > maxDist) return null;
+    const pt: Vec3 = [origin[0] + dir[0] * t, origin[1] + dir[1] * t, origin[2] + dir[2] * t];
+    return { t, point: pt, normal: norm(sub(pt, loc.pos), [0, 0, 1]) };
+  }
+  if (d0 <= rIn && rIn > 0.05) {
+    const disc = b * b - (dot(o, o) - rIn * rIn);
+    if (disc < 0) return null;
+    const t = -b + Math.sqrt(disc);
+    if (t < 0 || t > maxDist) return null;
+    const pt: Vec3 = [origin[0] + dir[0] * t, origin[1] + dir[1] * t, origin[2] + dir[2] * t];
+    return { t, point: pt, normal: norm(sub(loc.pos, pt), [0, 0, 1]) };
+  }
+  return null;
 }
 
 export class KinematicWorld {
@@ -405,6 +612,8 @@ export class KinematicWorld {
       oiled: 0,
       charge: 0,
       acidCoat: 0,
+      poison: 0,
+      blood: 0,
       burning: 0,
       vulnerability: 0,
       anchored: false,
@@ -469,6 +678,7 @@ export class KinematicWorld {
       maxHp,
       measure: spec.measure ?? 'solid',
       ...(spec.ownerId !== undefined ? { ownerId: spec.ownerId } : {}),
+      ...(spec.locus ? { locus: { ...spec.locus, pos: [spec.center[0], spec.center[1], spec.center[2]] } } : {}),
       alive: true,
     };
     this.barriers.set(channelId, b);
@@ -480,6 +690,7 @@ export class KinematicWorld {
     const b = this.barriers.get(channelId);
     if (!b) return;
     b.center = [center[0], center[1], center[2]];
+    if (b.locus) b.locus = { ...b.locus, pos: [center[0], center[1], center[2]] };
     this.syncFieldAndBarrierState();
   }
 
@@ -527,12 +738,22 @@ export class KinematicWorld {
     return d <= f.radius + pad ? d : -1;
   }
 
+  private barrierContains(b: KinBarrier, pos: Vec3, pad: number): boolean {
+    if (b.locus && b.locus.shape && b.locus.shape.kind !== 'point') {
+      return pointInSpatialLocus(pos, b.locus, 3, pad).inside;
+    }
+    return dist(b.center, pos) <= b.radius + pad;
+  }
+
   private syncFieldAndBarrierState(): void {
     // Keep owner-bound barriers centered on their owners.
     for (const b of this.barriers.values()) {
       if (b.ownerId !== undefined) {
         const owner = this.pointById(b.ownerId);
-        if (owner) b.center = [owner.pos[0], owner.pos[1], owner.pos[2]];
+        if (owner) {
+          b.center = [owner.pos[0], owner.pos[1], owner.pos[2]];
+          if (b.locus) b.locus = { ...b.locus, pos: [owner.pos[0], owner.pos[1], owner.pos[2]] };
+        }
       }
     }
     for (const p of this.points) {
@@ -555,14 +776,14 @@ export class KinematicWorld {
       let bHp = 0;
       for (const b of this.barriers.values()) {
         if (!b.alive || b.hp <= 0) continue;
-        if (b.ownerId === p.id || dist(b.center, p.pos) <= b.radius + p.r) {
+        if (b.ownerId === p.id || this.barrierContains(b, p.pos, p.r)) {
           bHp += b.hp;
         }
       }
       p.anchored = anchored;
       p.cloaked = cloaked;
       p.barrierHp = bHp;
-      p.vulnerability = clamp(p.acidCoat * 0.015 + weakenSum * 0.5, 0, 3);
+      p.vulnerability = clamp((p.acidCoat + p.poison) * 0.015 + weakenSum * 0.5, 0, 3);
     }
   }
 
@@ -571,6 +792,24 @@ export class KinematicWorld {
       this.brokenBarriers.push(channelId);
     }
     this.brokenBarriersTotal++;
+  }
+
+  damageBarrier(channelId: number, amount: number): { absorbed: number; broken: boolean } {
+    const b = this.barriers.get(channelId);
+    if (!b || !b.alive || b.hp <= 0 || !(amount > 0)) return { absorbed: 0, broken: false };
+    const dealt = Math.min(b.hp, amount);
+    b.hp -= dealt;
+    let broken = false;
+    if (b.hp <= 1e-9) {
+      b.hp = 0;
+      b.alive = false;
+      this.barriers.delete(channelId);
+      this.pushBrokenBarrier(channelId);
+      this.logReaction(b.center, 'DISPEL!', '#22d3ee');
+      broken = true;
+    }
+    this.syncFieldAndBarrierState();
+    return { absorbed: dealt, broken };
   }
 
   /** Intercepts incoming damage with active barriers enclosing `pos` or owning `ownerId`. */
@@ -587,7 +826,10 @@ export class KinematicWorld {
 
     for (const [channelId, b] of [...this.barriers.entries()]) {
       if (!b.alive || b.hp <= 0 || remaining <= 1e-12) continue;
-      const covers = (ownerId !== undefined && b.ownerId === ownerId) || dist(b.center, pos) <= b.radius + 0.35;
+      const isDirectionalCone = b.locus?.shape?.kind === 'cone';
+      const covers =
+        (!isDirectionalCone && ownerId !== undefined && b.ownerId === ownerId) ||
+        this.barrierContains(b, pos, 0.35);
       if (!covers) continue;
       // Elemental affinity: heat melts ice barriers faster; acid corrodes solid barriers faster.
       const mult =
@@ -731,40 +973,49 @@ export class KinematicWorld {
         return { absorbed: 0, hits: [], reactions, brokenBarriers, destroyedIds };
       }
       const spent = Math.min(amount, 80);
-      const mass = clamp(spent * 0.9, 15, 90);
-      const r = clamp(0.22 + mass * 0.0025, 0.22, 0.5);
+      const mass = clamp(spent * 0.9, 10, 90);
+      const r = clamp(0.2 + mass * 0.0025, 0.2, 0.5);
       const pt = this.add([center[0], center[1], Math.max(r, center[2])], { mass, r, mat: spawnMat });
       return { absorbed: spent, hits: [pt], reactions, brokenBarriers, destroyedIds };
     }
 
-    const targets = this.targetsIn(center, radius, opts);
-    if (targets.length === 0) {
-      // Even without points inside, a damaging measure can still hit an enclosing barrier!
-      if (
-        measure === 'damage' ||
-        measure === 'kinetic' ||
-        measure === 'heat' ||
-        measure === 'lava' ||
-        measure === 'electricity' ||
-        measure === 'acid' ||
-        measure === 'frost' ||
-        (measure === 'cohesion' && sign < 0)
-      ) {
-        const inter = this.interceptBarriers(center, amount, measure);
-        return {
-          absorbed: inter.intercepted,
-          hits: [],
-          reactions,
-          brokenBarriers: inter.broken,
-          destroyedIds,
-        };
+    const isOffensive =
+      measure === 'damage' ||
+      measure === 'pierce' ||
+      measure === 'slash' ||
+      measure === 'blunt' ||
+      measure === 'poison' ||
+      measure === 'radiance' ||
+      measure === 'kinetic' ||
+      measure === 'heat' ||
+      measure === 'lava' ||
+      measure === 'electricity' ||
+      measure === 'acid' ||
+      measure === 'frost' ||
+      (measure === 'cohesion' && sign < 0);
+
+    let absorbed = 0;
+    let remAmount = amount;
+    if (isOffensive) {
+      const inter = this.interceptBarriers(center, remAmount, measure, opts?.targetId);
+      if (inter.intercepted > 0) {
+        absorbed += inter.intercepted;
+        remAmount = inter.remaining;
+        for (const id of inter.broken) brokenBarriers.push(id);
       }
-      return { absorbed: 0, hits: [], reactions, brokenBarriers, destroyedIds };
+      if (remAmount <= 1e-9) {
+        this.syncFieldAndBarrierState();
+        return { absorbed: clamp(absorbed, 0, amount), hits: [], reactions, brokenBarriers, destroyedIds };
+      }
     }
 
-    const shares = distribute(amount, targets.map((t) => t.w));
+    const targets = this.targetsIn(center, radius, opts);
+    if (targets.length === 0) {
+      return { absorbed: clamp(absorbed, 0, amount), hits: [], reactions, brokenBarriers, destroyedIds };
+    }
+
+    const shares = distribute(remAmount, targets.map((t) => t.w));
     const hits: KinPoint[] = [];
-    let absorbed = 0;
 
     switch (measure) {
       case 'heat':
@@ -1075,12 +1326,21 @@ export class KinematicWorld {
           const share = shares[i]!;
           if (!p.alive || share <= 0) return;
           let used = 0;
+          if (measure === 'poison') {
+            const room = Math.max(0, 100 - p.poison);
+            const added = Math.min(room, share * 1.15);
+            p.poison += added;
+            used += (added / 1.15) * 0.4;
+          }
           if (measure === 'radiance' && p.cloaked) {
             this.manualCloak.delete(p.id);
           }
-          used = this.damagePoint(p, share, measure, brokenBarriers, destroyedIds);
+          const rem = Math.max(0, share - used);
+          if (rem > 0) {
+            used += this.damagePoint(p, rem, measure, brokenBarriers, destroyedIds);
+          }
           if (used > 0) {
-            absorbed += used;
+            absorbed += Math.min(share, used);
             hits.push(p);
           }
         });
@@ -1105,10 +1365,111 @@ export class KinematicWorld {
   transmute(
     center: Vec3,
     radius: number,
-    targetMat: KinMaterial,
+    targetMat: KinMaterial | 'acid' | 'oil' | 'water' | 'lava' | 'poison' | 'blood' | 'slime',
     amount: number,
   ): { absorbed: number; hits: KinPoint[] } {
     if (!(amount > 0)) return { absorbed: 0, hits: [] };
+    if (
+      targetMat === 'oil' ||
+      targetMat === 'acid' ||
+      targetMat === 'water' ||
+      targetMat === 'lava' ||
+      targetMat === 'poison' ||
+      targetMat === 'blood' ||
+      targetMat === 'slime'
+    ) {
+      const candidates = this.alive().filter((p) => {
+        if (dist(center, p.pos) > radius + p.r) return false;
+        switch (targetMat) {
+          case 'oil':
+            return p.oiled < 95;
+          case 'acid':
+            return p.acidCoat < 95;
+          case 'water':
+            return p.wet < 95 || p.burning > 2;
+          case 'lava':
+            return p.burning < 95 || p.temp < MAX_TEMP - 20;
+          case 'poison':
+            return p.poison < 95;
+          case 'blood':
+            return p.blood < 95;
+          case 'slime':
+            return p.imbued !== 'slime' || p.imbuePower < 95;
+        }
+      });
+      if (candidates.length === 0) return { absorbed: 0, hits: [] };
+      const costPerPoint = 18;
+      const maxCount = Math.min(candidates.length, Math.max(1, Math.floor(amount / costPerPoint)));
+      let absorbed = 0;
+      const hits: KinPoint[] = [];
+      const reactions: string[] = [];
+      const brokenBarriers: number[] = [];
+      const destroyedIds: number[] = [];
+      for (let i = 0; i < maxCount; i++) {
+        const p = candidates[i]!;
+        if (!p.alive) continue;
+        const spent = Math.min(costPerPoint, amount - absorbed);
+        if (spent <= 0) break;
+        if (targetMat === 'oil') {
+          p.oiled = clamp(p.oiled + 70, 0, 100);
+          p.wet = Math.max(0, p.wet - 50);
+          p.frost = Math.max(0, p.frost - 40);
+          if (p.temp >= 95 || p.burning > 5) {
+            p.burning = clamp(p.burning + 30 + p.oiled * 0.5, 0, 100);
+            p.temp = clamp(p.temp + 100, MIN_TEMP, MAX_TEMP);
+            p.oiled = 0;
+            this.reactionsCount++;
+            this.logReaction(p.pos, 'IGNITE!', '#f97316');
+          }
+        } else if (targetMat === 'acid') {
+          p.acidCoat = clamp(p.acidCoat + 70, 0, 100);
+          p.wet = Math.max(0, p.wet - 40);
+          this.syncFieldAndBarrierState();
+          this.damagePoint(p, spent * 1.4, 'acid', brokenBarriers, destroyedIds);
+          this.reactionsCount++;
+          this.logReaction(p.pos, 'CORRODE!', '#a3e635');
+        } else if (targetMat === 'water') {
+          p.wet = clamp(p.wet + 70, 0, 100);
+          p.burning = Math.max(0, p.burning - 60);
+          p.temp = Math.min(p.temp, Math.max(AMBIENT_TEMP, p.temp - 80));
+        } else if (targetMat === 'lava') {
+          p.frost = 0;
+          p.wet = 0;
+          p.temp = clamp(p.temp + 220, MIN_TEMP, MAX_TEMP);
+          p.burning = clamp(p.burning + 60, 0, 100);
+          if (p.oiled > 5) {
+            p.burning = 100;
+            p.oiled = 0;
+            this.reactionsCount++;
+            this.logReaction(p.pos, 'IGNITE!', '#f97316');
+          }
+          if (p.mat === 'explosive' && p.temp >= 140) {
+            this.triggerDetonation(p, reactions, brokenBarriers, destroyedIds);
+          } else {
+            this.damagePoint(p, spent * 0.9, 'lava', brokenBarriers, destroyedIds);
+          }
+        } else if (targetMat === 'poison') {
+          p.poison = clamp(p.poison + 70, 0, 100);
+          this.logReaction(p.pos, 'TOXIC!', '#22c55e');
+        } else if (targetMat === 'blood') {
+          p.blood = clamp(p.blood + 70, 0, 100);
+          p.burning = Math.max(0, p.burning - 40);
+          this.logReaction(p.pos, 'BLOOD!', '#dc2626');
+        } else {
+          p.imbued = 'slime';
+          p.imbuePower = clamp(p.imbuePower + 70, 0, 100);
+          if (!p.anchored) {
+            p.vel[0] *= 0.5;
+            p.vel[1] *= 0.5;
+            p.vel[2] *= 0.5;
+          }
+        }
+        absorbed += spent;
+        hits.push(p);
+      }
+      this.syncFieldAndBarrierState();
+      return { absorbed: clamp(absorbed, 0, amount), hits };
+    }
     const candidates = this.alive().filter(
       (p) => p.mat !== targetMat && dist(center, p.pos) <= radius + p.r,
     );
@@ -1170,29 +1531,38 @@ export class KinematicWorld {
     let absorbed = 0;
 
     for (const [id, f] of [...this.fields.entries()]) {
-      if (rem < 5) break;
+      if (rem <= 1e-6) break;
+      if (f.locus?.tag === 'caster') continue;
       if (dist(center, f.center) <= radius + f.radius) {
-        this.fields.delete(id);
-        removedFields.push(id);
-        const spent = Math.min(rem, 15);
-        rem -= spent;
-        absorbed += spent;
+        const cost = Math.max(12, Math.abs(f.strength) * 18);
+        if (rem >= cost * 0.5) {
+          this.fields.delete(id);
+          removedFields.push(id);
+          const spent = Math.min(rem, cost);
+          rem -= spent;
+          absorbed += spent;
+        }
       }
     }
     for (const [id, b] of [...this.barriers.entries()]) {
-      if (rem < 5) break;
+      if (rem <= 1e-6) break;
+      if (!b.alive || b.hp <= 0) continue;
+      if (b.locus?.tag === 'caster') continue;
       if (dist(center, b.center) <= radius + b.radius) {
-        this.barriers.delete(id);
-        removedBarriers.push(id);
-        const spent = Math.min(rem, 15);
-        rem -= spent;
-        absorbed += spent;
+        const res = this.damageBarrier(id, rem);
+        if (res.absorbed > 0) {
+          rem -= res.absorbed;
+          absorbed += res.absorbed;
+          if (res.broken) removedBarriers.push(id);
+        }
       }
     }
     for (const [id, t] of [...this.tethers.entries()]) {
       if (rem < 5) break;
       const a = this.pointById(t.aId);
-      if (a && dist(center, a.pos) <= radius + a.r) {
+      const hitA = a !== undefined && dist(center, a.pos) <= radius + a.r;
+      const hitAnchor = t.anchor !== undefined && dist(center, t.anchor) <= radius + 0.5;
+      if (hitA || hitAnchor) {
         this.tethers.delete(id);
         removedTethers.push(id);
         const spent = Math.min(rem, 12);
@@ -1203,7 +1573,7 @@ export class KinematicWorld {
     for (const p of this.alive()) {
       if (rem <= 0) break;
       if (dist(center, p.pos) > radius + p.r) continue;
-      const dirt = p.burning + p.frost + p.oiled + p.charge + p.acidCoat + p.imbuePower;
+      const dirt = p.burning + p.frost + p.oiled + p.charge + p.acidCoat + p.poison + p.blood + p.imbuePower;
       if (dirt <= 0) continue;
       const cleanseRatio = clamp((rem * 3) / dirt, 0, 1);
       const cleared = dirt * cleanseRatio;
@@ -1212,6 +1582,8 @@ export class KinematicWorld {
       p.oiled *= 1 - cleanseRatio;
       p.charge *= 1 - cleanseRatio;
       p.acidCoat *= 1 - cleanseRatio;
+      p.poison *= 1 - cleanseRatio;
+      p.blood *= 1 - cleanseRatio;
       p.imbuePower *= 1 - cleanseRatio;
       if (p.imbuePower < 1) p.imbued = null;
       const spent = Math.min(rem, cleared / 3);
@@ -1230,6 +1602,57 @@ export class KinematicWorld {
     };
   }
 
+  /** Imbues a single point with `measure` and synchronizes its physical coating fields. */
+  imbuePoint(p: KinPoint, measure: string, share: number): number {
+    if (!p.alive || !(share > 0)) return 0;
+    const base = p.imbued === measure ? p.imbuePower : 0;
+    const room = Math.max(0, 100 - base);
+    const gain = Math.min(room, share * 2);
+    if (gain <= 0) return 0;
+    const used = gain / 2;
+    p.imbued = measure;
+    p.imbuePower = clamp(base + gain, 0, 100);
+    const coatGain = clamp(used * 1.15, 0, 55);
+    switch (measure) {
+      case 'oil':
+        p.oiled = clamp(p.oiled + coatGain, 0, 100);
+        break;
+      case 'water':
+      case 'liquid':
+        p.wet = clamp(p.wet + coatGain, 0, 100);
+        p.burning = Math.max(0, p.burning - coatGain * 0.5);
+        break;
+      case 'poison':
+        p.poison = clamp(p.poison + coatGain, 0, 100);
+        break;
+      case 'acid':
+        p.acidCoat = clamp(p.acidCoat + coatGain, 0, 100);
+        break;
+      case 'heat':
+      case 'lava':
+        p.burning = clamp(p.burning + coatGain, 0, 100);
+        p.temp = clamp(p.temp + coatGain * 1.2, MIN_TEMP, MAX_TEMP);
+        break;
+      case 'frost':
+      case 'ice':
+        p.frost = clamp(p.frost + coatGain, 0, 100);
+        p.temp = clamp(p.temp - coatGain * 0.8, MIN_TEMP, MAX_TEMP);
+        break;
+      case 'electricity':
+      case 'electric':
+        p.charge = clamp(p.charge + coatGain, 0, 100);
+        break;
+      case 'blood':
+        p.blood = clamp(p.blood + coatGain, 0, 100);
+        p.burning = Math.max(0, p.burning - coatGain * 0.4);
+        break;
+      default:
+        break;
+    }
+    this.syncFieldAndBarrierState();
+    return used;
+  }
+
   imbue(
     center: Vec3,
     radius: number,
@@ -1243,13 +1666,9 @@ export class KinematicWorld {
     let absorbed = 0;
     const hits: KinPoint[] = [];
     for (const p of targets) {
-      const base = p.imbued === measure ? p.imbuePower : 0;
-      const room = Math.max(0, 100 - base);
-      const gain = Math.min(room, share * 2);
-      if (gain <= 0) continue;
-      p.imbued = measure;
-      p.imbuePower = clamp(base + gain, 0, 100);
-      absorbed += gain / 2;
+      const used = this.imbuePoint(p, measure, share);
+      if (used <= 0) continue;
+      absorbed += used;
       hits.push(p);
     }
     return { absorbed: clamp(absorbed, 0, amount), hits };
@@ -1259,6 +1678,7 @@ export class KinematicWorld {
     center: Vec3,
     radius: number,
     amount: number,
+    catalystMeasure?: string,
   ): { absorbed: number; reactions: string[]; hits: KinPoint[]; brokenBarriers: number[]; destroyedIds: number[] } {
     const reactions: string[] = [];
     const hits: KinPoint[] = [];
@@ -1266,42 +1686,110 @@ export class KinematicWorld {
     const destroyedIds: number[] = [];
     if (!(amount > 0)) return { absorbed: 0, reactions, hits, brokenBarriers, destroyedIds };
 
+    const cat = catalystMeasure === 'electric' ? 'electricity' : catalystMeasure;
+    const isIgniteCat =
+      cat === undefined ||
+      cat === 'heat' ||
+      cat === 'lava' ||
+      cat === 'electricity' ||
+      cat === 'mana' ||
+      cat === 'radiance' ||
+      cat === 'oil' ||
+      cat === 'damage';
+
     let rem = amount;
     let absorbed = 0;
     for (const p of this.alive()) {
       if (rem <= 0) break;
       if (dist(center, p.pos) > radius + p.r) continue;
       let reacted = false;
-      if (p.oiled > 5 && (p.temp > 30 || p.imbued === 'heat' || p.burning > 0)) {
+      if (p.oiled > 5 && (isIgniteCat || p.temp > 30 || p.imbued === 'heat' || p.imbued === 'lava' || p.burning > 0)) {
         p.burning = clamp(p.burning + 35 + p.oiled * 0.7, 0, 100);
         p.temp = clamp(p.temp + 120, MIN_TEMP, MAX_TEMP);
         p.oiled = 0;
+        this.damagePoint(p, Math.min(rem, 18), 'heat', brokenBarriers, destroyedIds);
         this.reactionsCount++;
         reactions.push(`oil_ignition:${p.id}`);
+        this.logReaction(p.pos, 'IGNITE!', '#f97316');
         reacted = true;
       }
-      if (p.alive && p.mat === 'explosive' && (p.temp > 50 || p.charge > 20 || p.burning > 0)) {
+      if (
+        p.alive &&
+        p.mat === 'explosive' &&
+        (p.temp > 50 || p.charge > 20 || p.burning > 0 || cat === 'heat' || cat === 'lava' || cat === 'electricity')
+      ) {
         this.triggerDetonation(p, reactions, brokenBarriers, destroyedIds);
         reacted = true;
       }
-      if (p.alive && (p.charge > 15 || p.imbued === 'electricity') && (p.wet > 5 || p.mat === 'metal')) {
+      if (
+        p.alive &&
+        ((p.charge > 15 || p.imbued === 'electricity') && (p.wet > 5 || p.mat === 'metal' || cat === 'electricity' || cat === 'mana')) ||
+        (p.wet > 5 && cat === 'electricity')
+      ) {
+        p.charge = clamp(p.charge + 30, 0, 100);
         this.triggerElectricArc(p, Math.min(rem, 25), reactions, brokenBarriers, destroyedIds);
+        this.damagePoint(p, Math.min(rem, 16), 'electricity', brokenBarriers, destroyedIds);
+        reacted = true;
+      } else if (p.alive && p.wet > 5 && (cat === 'frost' || cat === 'ice' || p.frost > 15 || p.imbued === 'frost')) {
+        p.frost = clamp(p.frost + 35 + p.wet * 0.6, 0, 100);
+        p.temp = clamp(p.temp - 40, MIN_TEMP, MAX_TEMP);
+        p.wet = 0;
+        this.reactionsCount++;
+        reactions.push(`flash_freeze:${p.id}`);
+        this.logReaction(p.pos, 'FREEZE!', '#67e8f9');
+        reacted = true;
+      } else if (p.alive && p.wet > 5 && (cat === 'heat' || cat === 'lava' || p.burning > 5)) {
+        p.wet = 0;
+        this.damagePoint(p, Math.min(rem, 14), 'heat', brokenBarriers, destroyedIds);
+        this.reactionsCount++;
+        reactions.push(`steam_scald:${p.id}`);
+        this.logReaction(p.pos, 'STEAM!', '#cbd5e1');
         reacted = true;
       }
-      if (p.alive && p.acidCoat > 10) {
-        const dmg = Math.min(rem, p.acidCoat * 0.6);
+      if (p.alive && p.acidCoat > 5) {
+        const dmg = Math.min(rem, 8 + p.acidCoat * 0.6);
         this.damagePoint(p, dmg, 'acid', brokenBarriers, destroyedIds);
         p.acidCoat *= 0.5;
         this.reactionsCount++;
         reactions.push(`acid_surge:${p.id}`);
+        this.logReaction(p.pos, 'CORRODE!', '#a3e635');
         reacted = true;
       }
-      if (p.alive && p.mat === 'ice' && p.temp > -5) {
+      if (p.alive && p.poison > 5) {
+        const dmg = Math.min(rem, 8 + p.poison * 0.45);
+        this.damagePoint(p, dmg, 'poison', brokenBarriers, destroyedIds);
+        p.poison *= 0.5;
+        this.reactionsCount++;
+        reactions.push(`toxic_flare:${p.id}`);
+        this.logReaction(p.pos, 'TOXIC!', '#22c55e');
+        reacted = true;
+      }
+      if (p.alive && p.blood > 5) {
+        const dmg = Math.min(rem, 8 + p.blood * 0.4);
+        this.damagePoint(p, dmg, 'damage', brokenBarriers, destroyedIds);
+        p.blood *= 0.5;
+        this.reactionsCount++;
+        reactions.push(`blood_catalysis:${p.id}`);
+        this.logReaction(p.pos, 'HEMO!', '#dc2626');
+        reacted = true;
+      }
+      if (p.alive && p.mat === 'ice' && (p.temp > -5 || cat === 'heat' || cat === 'lava')) {
         p.temp += 25;
         p.wet = clamp(p.wet + 35, 0, 100);
         this.damagePoint(p, 25, 'heat', brokenBarriers, destroyedIds);
         this.reactionsCount++;
         reactions.push(`ice_melt:${p.id}`);
+        this.logReaction(p.pos, 'MELT!', '#38bdf8');
+        reacted = true;
+      }
+      if (p.alive && !reacted && (p.burning > 8 || p.frost > 15 || p.charge > 15 || p.imbuePower > 10)) {
+        const primed = Math.max(p.burning, p.frost, p.charge, p.imbuePower);
+        this.damagePoint(p, Math.min(rem, 8 + primed * 0.35), cat ?? p.imbued ?? 'damage', brokenBarriers, destroyedIds);
+        p.imbuePower *= 0.5;
+        if (p.imbuePower < 1) p.imbued = null;
+        this.reactionsCount++;
+        reactions.push(`catalyze_flare:${p.id}`);
+        this.logReaction(p.pos, 'CATALYZE!', '#f59e0b');
         reacted = true;
       }
       if (reacted) {
@@ -1391,7 +1879,12 @@ export class KinematicWorld {
     };
 
     for (const bar of this.barriers.values()) {
-      if (bar.alive && bar.hp > 0) testSphere(bar.center, bar.radius, 'barrier', bar.channelId);
+      if (!bar.alive || bar.hp <= 0) continue;
+      const limit = best ? best.t : maxDist;
+      const hit = raycast3DBarrier(origin, dir, limit, bar);
+      if (hit && (!best || hit.t < best.t)) {
+        best = { kind: 'barrier', t: hit.t, point: hit.point, normal: hit.normal, id: bar.channelId };
+      }
     }
 
     const ignore = opts?.ignoreIds ?? [];
@@ -1440,6 +1933,12 @@ export class KinematicWorld {
           break;
         case 'acid':
           val = p.acidCoat;
+          break;
+        case 'poison':
+          val = p.poison;
+          break;
+        case 'blood':
+          val = p.blood;
           break;
         case 'kinetic':
           val = 0.5 * p.mass * (p.vel[0] ** 2 + p.vel[1] ** 2 + p.vel[2] ** 2);
@@ -1691,6 +2190,13 @@ export class KinematicWorld {
         p.acidCoat *= Math.exp(-0.18 * dt);
         if (p.acidCoat < 0.2) p.acidCoat = 0;
       }
+      if (p.alive && p.poison > 0) {
+        this.damagePoint(p, p.poison * 0.2 * dt, 'poison', stepBroken, stepDestroyed);
+        p.poison *= Math.exp(-0.18 * dt);
+        if (p.poison < 0.2) p.poison = 0;
+      }
+      p.blood *= Math.exp(-0.08 * dt);
+      if (p.blood < 0.2) p.blood = 0;
       if (p.alive && p.mat === 'ice' && p.temp > 2) {
         const melt = (p.temp - 2) * 0.3 * dt;
         p.hp = Math.max(0, p.hp - melt);

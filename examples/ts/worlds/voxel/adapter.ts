@@ -24,6 +24,7 @@ import {
   AIR,
   BLOCK_NAMES,
   blockCodeFromName,
+  BLOOD,
   DIRT,
   GUNPOWDER,
   HARDNESS,
@@ -31,6 +32,7 @@ import {
   LAVA,
   METAL,
   OIL,
+  POISON,
   SLIME,
   STONE,
   WATER,
@@ -56,6 +58,10 @@ const BLOCK_PLACING_MEASURES = new Set<string>([
   'oil',
   'gunpowder',
   'slime',
+  'blood',
+  'poison',
+  'lava',
+  'acid',
 ]);
 
 const NEIGHBORS_6: readonly (readonly [number, number, number])[] = [
@@ -80,7 +86,7 @@ function toWorldMeasure(measure: string): string {
 
 function mobTeamOf(m: Mob): SpatialEntitySnapshot['team'] {
   if (m.name === 'caster' || m.name === 'player') return 'player';
-  if (m.name === 'ally') return 'ally';
+  if (m.name === 'ally' || m.name === 'scout') return 'ally';
   return 'enemy';
 }
 
@@ -185,6 +191,49 @@ export function createVoxelDriver(world: VoxelWorld): SpatialWorldDriver {
     }
     out.sort((a, b2) => a.d - b2.d);
     return out;
+  };
+
+  const liftGroundProjectedLocus = (
+    locus: SpatialLocusData,
+    fallbackRadius: number,
+  ): { locus: SpatialLocusData; center: Vec3; radius: number } => {
+    const r = Math.max(0.5, locusEffectiveRadius(locus, fallbackRadius));
+    const shape = locus.shape;
+    let verticalHalf = r;
+    if (shape?.kind === 'wall') {
+      verticalHalf = Math.max(0.5, shape.width * 0.5);
+    } else if (shape?.kind === 'polygon') {
+      const sides = Math.floor(shape.sides);
+      verticalHalf = sides >= 3 && sides < 16 ? Math.max(0.5, shape.radius * 0.5) : Math.max(0.5, shape.radius);
+    } else if (shape?.kind === 'cone') {
+      verticalHalf = 0.5;
+    }
+
+    const pos: [number, number, number] = [locus.pos[0], locus.pos[1], locus.pos[2]];
+    const isSurfaceTag =
+      locus.tag === 'ground' ||
+      locus.tag === 'surface' ||
+      locus.tag === 'stone' ||
+      locus.tag === 'dirt' ||
+      locus.tag === 'wood' ||
+      locus.tag === 'ice' ||
+      locus.tag === 'metal';
+
+    if (pos[2] <= 0.1 && locus.tag !== 'caster') {
+      pos[2] = Math.min(world.nz - 0.5, verticalHalf);
+    } else if (
+      isSurfaceTag &&
+      locus.normal[2] > 0.85 &&
+      world.solidAt([pos[0], pos[1], pos[2] - 0.3]) &&
+      !world.solidAt([pos[0], pos[1], pos[2] + 0.3])
+    ) {
+      const lift = shape?.kind === 'wall' ? verticalHalf : Math.min(verticalHalf, 2.5);
+      pos[2] = Math.min(world.nz - 0.5, pos[2] + lift);
+    }
+
+    const lifted: SpatialLocusData =
+      pos[2] !== locus.pos[2] ? { ...locus, pos } : locus;
+    return { locus: lifted, center: pos, radius: r };
   };
 
   const getEntities = (): SpatialEntitySnapshot[] => world.alive().map(toSnapshot);
@@ -297,8 +346,10 @@ export function createVoxelDriver(world: VoxelWorld): SpatialWorldDriver {
           val = m.frost;
           break;
         case 'water':
-        case 'blood':
           val = m.wet;
+          break;
+        case 'blood':
+          val = m.blood;
           break;
         case 'oil':
           val = m.oiled;
@@ -307,6 +358,8 @@ export function createVoxelDriver(world: VoxelWorld): SpatialWorldDriver {
           val = m.charge;
           break;
         case 'acid':
+          val = m.acidCoat;
+          break;
         case 'poison':
           val = m.poison;
           break;
@@ -389,46 +442,6 @@ export function createVoxelDriver(world: VoxelWorld): SpatialWorldDriver {
       };
     }
 
-    if (measure === 'blood') {
-      // Coat mobs inside locus (wetting & quenching fire); honestly absorb 0 if no mobs or saturated.
-      const mobs = mobsInLocus(locus);
-      if (mobs.length === 0) {
-        return { absorbed: 0, hitPos: [locus.pos[0], locus.pos[1], locus.pos[2]], reactions: 0 };
-      }
-      const shares = distribute(amount, mobs.map((t) => t.w));
-      let absorbed = 0;
-      let hitEntityId: string | undefined;
-      let hitPos: Vec3 = [locus.pos[0], locus.pos[1], locus.pos[2]];
-      mobs.forEach(({ m }, idx) => {
-        const s = shares[idx]!;
-        let used = 0;
-        if (m.burn > 0) {
-          const q = Math.min(m.burn, s * 2);
-          m.burn -= q;
-          used += q / 2;
-        }
-        const rem = Math.max(0, s - used);
-        if (rem > 0) {
-          const addW = Math.min(Math.max(0, 100 - m.wet), rem * 1.4);
-          m.wet += addW;
-          used += addW / 1.4;
-        }
-        if (used > 0) {
-          absorbed += Math.min(s, used);
-          if (hitEntityId === undefined) {
-            hitEntityId = String(m.id);
-            hitPos = posOf(m);
-          }
-        }
-      });
-      return {
-        absorbed: clamp(absorbed, 0, amount),
-        hitPos,
-        ...(hitEntityId !== undefined ? { hitEntityId } : {}),
-        reactions: 0,
-      };
-    }
-
     const isPoint = !locus.shape || locus.shape.kind === 'point';
     const targetMobId =
       isPoint && !BLOCK_PLACING_MEASURES.has(measure) ? parseId(locus.entityId) : undefined;
@@ -436,6 +449,7 @@ export function createVoxelDriver(world: VoxelWorld): SpatialWorldDriver {
     const res = world.applyMeasure(worldMeasure, amount, locus.pos, r, {
       locus,
       dir: locus.forward,
+      isStream: _isStream,
       ...(targetMobId !== undefined ? { targetMobId } : {}),
     });
     const firstMob = res.mobHits[0];
@@ -448,23 +462,16 @@ export function createVoxelDriver(world: VoxelWorld): SpatialWorldDriver {
   };
 
   const applyTransmute: SpatialWorldDriver['applyTransmute'] = (locus, targetMeasure, amount) => {
-    const code = blockCodeFromName(targetMeasure);
+    const code = targetMeasure === 'kinetic' ? DIRT : blockCodeFromName(targetMeasure);
     if (code === null || code === AIR || !(amount > 0) || !Number.isFinite(amount)) {
       return { absorbed: 0, converted: 0, hitPos: [locus.pos[0], locus.pos[1], locus.pos[2]] };
     }
-    const targets = blocksInLocus(locus, (c) => c !== AIR && c !== code);
-    if (targets.length === 0) {
-      return { absorbed: 0, converted: 0, hitPos: [locus.pos[0], locus.pos[1], locus.pos[2]] };
-    }
-    const n = Math.min(targets.length, Math.floor(amount / PLACE_BLOCK_COST));
-    for (let k = 0; k < n; k++) {
-      const b = targets[k]!;
-      world.setCell(b.x, b.y, b.z, code);
-    }
+    const r = Math.max(0.8, locusEffectiveRadius(locus, 1.4));
+    const res = world.transmuteVoxels(locus.pos, r, code, amount, undefined, locus);
     return {
-      absorbed: clamp(n * PLACE_BLOCK_COST, 0, amount),
-      converted: n,
-      hitPos: n > 0 && targets[0] ? [targets[0].x + 0.5, targets[0].y + 0.5, targets[0].z + 0.5] : [locus.pos[0], locus.pos[1], locus.pos[2]],
+      absorbed: clamp(res.absorbed, 0, amount),
+      converted: res.convertedCount,
+      hitPos: res.hitPos ?? [locus.pos[0], locus.pos[1], locus.pos[2]],
     };
   };
 
@@ -510,44 +517,58 @@ export function createVoxelDriver(world: VoxelWorld): SpatialWorldDriver {
     let hitPos: Vec3 = [locus.pos[0], locus.pos[1], locus.pos[2]];
 
     for (const [id, f] of [...world.fields.entries()]) {
-      if (rem < 5) break;
+      if (rem <= 1e-6) break;
+      if (f.locus?.tag === 'caster') continue;
+      if (locus.sourceId !== undefined && f.locus?.sourceId === locus.sourceId) continue;
       if (pointInSpatialLocus(f.center, locus, 3, f.radius).inside) {
-        world.removeField(id);
-        fieldKinds.delete(id);
-        const spent = Math.min(rem, 15);
-        rem -= spent;
-        rawAbsorbed += spent;
-        dispelled++;
-        hitPos = [f.center[0], f.center[1], f.center[2]];
+        const cost = Math.max(12, Math.abs(f.strength) * 18);
+        if (rem >= cost * 0.5) {
+          world.removeField(id);
+          fieldKinds.delete(id);
+          const spent = Math.min(rem, cost);
+          rem -= spent;
+          rawAbsorbed += spent;
+          dispelled++;
+          hitPos = [f.center[0], f.center[1], f.center[2]];
+        }
       }
     }
     for (const [id, bar] of [...world.barriers.entries()]) {
-      if (rem < 5) break;
+      if (rem <= 1e-6) break;
+      if (!bar.alive || bar.hp <= 0) continue;
+      if (bar.locus?.tag === 'caster') continue;
+      if (locus.sourceId !== undefined && bar.locus?.sourceId === locus.sourceId) continue;
+      if (bar.ownerId !== undefined && locus.sourceId !== undefined && String(bar.ownerId) === locus.sourceId) {
+        continue;
+      }
       if (pointInSpatialLocus(bar.center, locus, 3, bar.radius).inside) {
-        world.removeBarrier(id);
-        const spent = Math.min(rem, 15);
-        rem -= spent;
-        rawAbsorbed += spent;
-        dispelled++;
-        hitPos = [bar.center[0], bar.center[1], bar.center[2]];
+        const res = world.damageBarrier(id, rem);
+        if (res.absorbed > 0) {
+          rem -= res.absorbed;
+          rawAbsorbed += res.absorbed;
+          if (res.broken) dispelled++;
+          hitPos = [bar.center[0], bar.center[1], bar.center[2]];
+        }
       }
     }
     for (const [id, t] of [...world.tethers.entries()]) {
       if (rem < 5) break;
       const a = world.mobById(t.aId);
-      if (a && pointInSpatialLocus(a.pos, locus, 3, 0.5).inside) {
+      const hitA = a !== undefined && pointInSpatialLocus(a.pos, locus, 3, 0.5).inside;
+      const hitAnchor = t.anchor !== undefined && pointInSpatialLocus(t.anchor, locus, 3, 0.5).inside;
+      if (hitA || hitAnchor) {
         world.removeTether(id);
         tetherMeta.delete(id);
         const spent = Math.min(rem, 12);
         rem -= spent;
         rawAbsorbed += spent;
         dispelled++;
-        hitPos = posOf(a);
+        hitPos = hitA && a ? posOf(a) : t.anchor ? [t.anchor[0], t.anchor[1], t.anchor[2]] : hitPos;
       }
     }
     for (const { m } of mobsInLocus(locus)) {
       if (rem <= 0) break;
-      const dirt = m.burn + m.frost + m.oiled + m.charge + m.poison + m.imbuePower;
+      const dirt = m.burn + m.frost + m.oiled + m.charge + m.poison + m.acidCoat + m.blood + m.imbuePower;
       if (dirt <= 0) continue;
       const ratio = clamp((rem * 3) / dirt, 0, 1);
       m.burn *= 1 - ratio;
@@ -555,6 +576,8 @@ export function createVoxelDriver(world: VoxelWorld): SpatialWorldDriver {
       m.oiled *= 1 - ratio;
       m.charge *= 1 - ratio;
       m.poison *= 1 - ratio;
+      m.acidCoat *= 1 - ratio;
+      m.blood *= 1 - ratio;
       m.imbuePower *= 1 - ratio;
       if (m.imbuePower < 1) m.imbued = null;
       const spent = Math.min(rem, (dirt * ratio) / 3);
@@ -583,13 +606,9 @@ export function createVoxelDriver(world: VoxelWorld): SpatialWorldDriver {
     let hitPos: Vec3 = [locus.pos[0], locus.pos[1], locus.pos[2]];
 
     for (const { m } of mobs) {
-      const base = m.imbued === wm ? m.imbuePower : 0;
-      const room = Math.max(0, 100 - base);
-      const gain = Math.min(room, share * 2);
-      if (gain > 0) {
-        m.imbued = wm;
-        m.imbuePower = clamp(base + gain, 0, 100);
-        absorbed += gain / 2;
+      const used = world.imbueMob(m, wm, share);
+      if (used > 0) {
+        absorbed += used;
         count++;
         if (hitEntityId === undefined) {
           hitEntityId = String(m.id);
@@ -605,32 +624,23 @@ export function createVoxelDriver(world: VoxelWorld): SpatialWorldDriver {
     };
   };
 
-  const applyCatalyze: SpatialWorldDriver['applyCatalyze'] = (locus, _measure, amount, boost) => {
+  const applyCatalyze: SpatialWorldDriver['applyCatalyze'] = (locus, measure, amount, boost) => {
     if (!(amount > 0) || !Number.isFinite(amount)) {
       return { absorbed: 0, reactions: 0, hitPos: [locus.pos[0], locus.pos[1], locus.pos[2]] };
     }
     const bScale = clamp(boost / 2, 0.5, 2.5);
-    let rem = amount * bScale;
-    let rawAbsorbed = 0;
-    let reactions = 0;
+    const r = Math.max(0.8, locusEffectiveRadius(locus, 1.6));
+    const res = world.catalyze(locus.pos, r, amount * bScale, measure, locus);
     let hitPos: Vec3 = [locus.pos[0], locus.pos[1], locus.pos[2]];
-
-    const reactiveBlocks = blocksInLocus(
-      locus,
-      (c) => c === GUNPOWDER || c === OIL || c === ICE || c === LAVA || c === ACID,
-    );
-    for (const b of reactiveBlocks) {
-      if (rem < 5) break;
-      const res = world.catalyze([b.x + 0.5, b.y + 0.5, b.z + 0.5], 0.6, rem);
-      if (res.absorbed > 0) {
-        rawAbsorbed += res.absorbed;
-        rem -= res.absorbed;
-        reactions += res.reactions.length;
-        hitPos = [b.x + 0.5, b.y + 0.5, b.z + 0.5];
-      }
+    if (res.reactions.length > 0) {
+      const hitMob = mobsInLocus(locus)[0]?.m;
+      if (hitMob) hitPos = posOf(hitMob);
     }
-
-    return { absorbed: clamp(rawAbsorbed / bScale, 0, amount), reactions, hitPos };
+    return {
+      absorbed: clamp(res.absorbed / bScale, 0, amount),
+      reactions: res.reactions.length,
+      hitPos,
+    };
   };
 
   const applyDistill: SpatialWorldDriver['applyDistill'] = (locus, measure, amount, purity) => {
@@ -644,7 +654,14 @@ export function createVoxelDriver(world: VoxelWorld): SpatialWorldDriver {
     let hitPos: Vec3 = [locus.pos[0], locus.pos[1], locus.pos[2]];
 
     const code = blockCodeFromName(measure);
-    if (code === WATER || code === OIL || code === ACID || code === SLIME) {
+    if (
+      code === WATER ||
+      code === OIL ||
+      code === ACID ||
+      code === SLIME ||
+      code === BLOOD ||
+      code === POISON
+    ) {
       const matching = blocksInLocus(locus, (c) => c === code);
       for (const b of matching) {
         if (rem < 4) break;
@@ -675,29 +692,54 @@ export function createVoxelDriver(world: VoxelWorld): SpatialWorldDriver {
       }
     }
 
-    // Also concentrate matching coatings on mobs inside locus.
+    // Also concentrate matching coatings on mobs inside locus (without cross-substance aliasing).
     if (rem > 0.5) {
+      const wm = toWorldMeasure(measure);
       for (const { m } of mobsInLocus(locus)) {
         if (rem <= 0.5) break;
         const field =
-          measure === 'water' || measure === 'blood'
+          measure === 'water'
             ? 'wet'
-            : measure === 'oil'
-              ? 'oiled'
-              : measure === 'acid' || measure === 'poison'
-                ? 'poison'
-                : null;
-        if (!field) continue;
-        const cur = m[field];
-        if (cur <= 1 || cur >= 99.5) continue;
-        const gain = Math.min(100 - cur, rem * pScale);
-        if (gain > 0.1) {
-          m[field] = cur + gain;
-          const spent = Math.min(rem, gain / pScale);
-          rem -= spent;
-          absorbed += spent;
-          refined++;
-          hitPos = posOf(m);
+            : measure === 'blood'
+              ? 'blood'
+              : measure === 'oil'
+                ? 'oiled'
+                : measure === 'acid'
+                  ? 'acidCoat'
+                  : measure === 'poison'
+                    ? 'poison'
+                    : measure === 'heat' || measure === 'lava'
+                      ? 'burn'
+                      : measure === 'frost' || measure === 'ice'
+                        ? 'frost'
+                        : measure === 'electric'
+                          ? 'charge'
+                          : null;
+        if (field) {
+          const cur = m[field];
+          if (cur > 1 && cur < 99.5) {
+            const gain = Math.min(100 - cur, rem * pScale);
+            if (gain > 0.1) {
+              m[field] = cur + gain;
+              const spent = Math.min(rem, gain / pScale);
+              rem -= spent;
+              absorbed += spent;
+              refined++;
+              hitPos = posOf(m);
+              continue;
+            }
+          }
+        }
+        if (m.imbued === wm && m.imbuePower > 1 && m.imbuePower < 99.5) {
+          const gain = Math.min(100 - m.imbuePower, rem * pScale);
+          if (gain > 0.1) {
+            m.imbuePower += gain;
+            const spent = Math.min(rem, gain / pScale);
+            rem -= spent;
+            absorbed += spent;
+            refined++;
+            hitPos = posOf(m);
+          }
         }
       }
     }
@@ -804,15 +846,25 @@ export function createVoxelDriver(world: VoxelWorld): SpatialWorldDriver {
       return { absorbed: 0, swapped: false, posA: [0, 0, 0], posB: [0, 0, 0] };
     }
     const alive = world.alive();
-    const a = (sourceEntityId !== undefined ? liveMobById(sourceEntityId) : undefined) ?? alive[0];
+    let a = sourceEntityId !== undefined ? liveMobById(sourceEntityId) : undefined;
+    let b = targetEntityId !== undefined ? liveMobById(targetEntityId) : undefined;
+    if (!a && b) {
+      a =
+        alive
+          .filter((x) => x.id !== b!.id && !x.anchored && dist(x.pos, b!.pos) <= maxRange)
+          .sort((x, y) => dist(x.pos, b!.pos) - dist(y.pos, b!.pos))[0] ??
+        alive.find((x) => x.id !== b!.id);
+    } else if (!a) {
+      a = alive.find((x) => !x.anchored) ?? alive[0];
+    }
     if (!a) {
       return { absorbed: 0, swapped: false, posA: [0, 0, 0], posB: [0, 0, 0] };
     }
-    const b =
-      (targetEntityId !== undefined ? liveMobById(targetEntityId) : undefined) ??
-      alive
-        .filter((x) => x.id !== a.id && dist(x.pos, a.pos) <= maxRange)
-        .sort((x, y) => dist(x.pos, a.pos) - dist(y.pos, a.pos))[0];
+    if (!b) {
+      b = alive
+        .filter((x) => x.id !== a!.id && !x.anchored && dist(x.pos, a!.pos) <= maxRange)
+        .sort((x, y) => dist(x.pos, a!.pos) - dist(y.pos, a!.pos))[0];
+    }
 
     if (!b || a.id === b.id) {
       return { absorbed: 0, swapped: false, posA: posOf(a), posB: b ? posOf(b) : posOf(a) };
@@ -877,12 +929,26 @@ export function createVoxelDriver(world: VoxelWorld): SpatialWorldDriver {
 
   const setBarrier: SpatialWorldDriver['setBarrier'] = (channelId, locus, measure, strength) => {
     const owner = liveMobById(locus.entityId);
+    if (owner) {
+      const center = posOf(owner);
+      const r = Math.max(0.5, locusEffectiveRadius(locus, 1.4));
+      world.setBarrier(channelId, {
+        center,
+        radius: r,
+        hp: Math.max(1, strength),
+        measure: toWorldMeasure(measure),
+        ownerId: owner.id,
+        locus: { ...locus, pos: center },
+      });
+      return;
+    }
+    const { locus: adjLocus, center, radius } = liftGroundProjectedLocus(locus, 1.4);
     world.setBarrier(channelId, {
-      center: owner ? posOf(owner) : locus.pos,
-      radius: Math.max(0.5, locusEffectiveRadius(locus, 1.4)),
+      center,
+      radius,
       hp: Math.max(1, strength),
       measure: toWorldMeasure(measure),
-      ...(owner ? { ownerId: owner.id } : {}),
+      locus: adjLocus,
     });
   };
 
@@ -890,8 +956,15 @@ export function createVoxelDriver(world: VoxelWorld): SpatialWorldDriver {
     const bar = world.barriers.get(channelId);
     if (!bar || !bar.alive) return; // Never resurrect a shattered barrier.
     if (bar.ownerId === undefined) {
-      bar.center = [locus.pos[0], locus.pos[1], locus.pos[2]];
-      bar.radius = Math.max(0.5, locusEffectiveRadius(locus, bar.radius));
+      const { locus: adjLocus, center, radius } = liftGroundProjectedLocus(locus, bar.radius);
+      bar.center = [center[0], center[1], center[2]];
+      bar.radius = radius;
+      bar.locus = adjLocus;
+    } else {
+      const owner = world.mobById(bar.ownerId);
+      const center = owner ? posOf(owner) : bar.center;
+      bar.center = [center[0], center[1], center[2]];
+      bar.locus = { ...locus, pos: [center[0], center[1], center[2]] };
     }
     if (strength > bar.maxHp) bar.maxHp = strength;
     bar.hp = Math.min(bar.hp, bar.maxHp);
@@ -905,14 +978,15 @@ export function createVoxelDriver(world: VoxelWorld): SpatialWorldDriver {
 
   const setField: SpatialWorldDriver['setField'] = (channelId, kind, locus, _measure, value) => {
     fieldKinds.set(channelId, kind);
+    const { locus: adjLocus, center, radius } = liftGroundProjectedLocus(locus, 2.5);
     world.setField(channelId, {
       kind,
-      center: locus.pos,
-      radius: Math.max(0.5, locusEffectiveRadius(locus, 2.5)),
+      center,
+      radius,
       strength: calibrateFieldStrength(kind, value, world.g),
-      forward: locus.forward,
-      axis: locus.normal,
-      locus,
+      forward: adjLocus.forward,
+      axis: adjLocus.normal,
+      locus: adjLocus,
     });
   };
 
@@ -920,12 +994,13 @@ export function createVoxelDriver(world: VoxelWorld): SpatialWorldDriver {
     const kind = fieldKinds.get(channelId);
     const existing = world.fields.get(channelId);
     if (!kind || !existing) return;
-    existing.center = [locus.pos[0], locus.pos[1], locus.pos[2]];
-    existing.radius = Math.max(0.5, locusEffectiveRadius(locus, existing.radius));
+    const { locus: adjLocus, center, radius } = liftGroundProjectedLocus(locus, existing.radius);
+    existing.center = [center[0], center[1], center[2]];
+    existing.radius = radius;
     existing.strength = calibrateFieldStrength(kind, value, world.g);
-    existing.forward = [locus.forward[0], locus.forward[1], locus.forward[2]];
-    existing.axis = [locus.normal[0], locus.normal[1], locus.normal[2]];
-    existing.locus = locus;
+    existing.forward = [adjLocus.forward[0], adjLocus.forward[1], adjLocus.forward[2]];
+    existing.axis = [adjLocus.normal[0], adjLocus.normal[1], adjLocus.normal[2]];
+    existing.locus = adjLocus;
   };
 
   const removeField = (channelId: number): void => {
@@ -943,34 +1018,54 @@ export function createVoxelDriver(world: VoxelWorld): SpatialWorldDriver {
     stiffness,
     maxLength,
   ) => {
-    const a =
-      liveMobById(fromEntityId) ??
-      world
+    let b = liveMobById(toEntityId);
+    let a = liveMobById(fromEntityId);
+    if (!a) {
+      a = world
         .alive()
-        .filter((m) => dist(m.pos, fromPos) <= 2.2)
+        .filter((m) => m.id !== b?.id && dist(m.pos, fromPos) <= 2.2)
         .sort((x, y) => dist(x.pos, fromPos) - dist(y.pos, fromPos))[0];
-    if (!a) return;
-    const b =
-      liveMobById(toEntityId) ??
-      world
+    }
+    if (!b) {
+      b = world
         .alive()
-        .filter((m) => m.id !== a.id && dist(m.pos, toPos) <= 2.2)
+        .filter((m) => m.id !== a?.id && dist(m.pos, toPos) <= 2.2)
         .sort((x, y) => dist(x.pos, toPos) - dist(y.pos, toPos))[0];
+    }
 
-    const posB: Vec3 = b ? posOf(b) : toPos;
-    const restLen = clamp(dist(a.pos, posB) * 0.85, 0.25, Math.max(0.5, maxLength));
-    world.setTether(channelId, {
-      aId: a.id,
-      ...(b ? { bId: b.id } : { anchor: toPos }),
-      restLength: restLen,
-      stiffness: Math.max(0.5, stiffness * 6),
-      damping: Math.sqrt(Math.max(1, stiffness)) * 4,
-    });
-    tetherMeta.set(channelId, {
-      aId: a.id,
-      ...(b ? { bId: b.id } : { anchor: [toPos[0], toPos[1], toPos[2]] }),
-      maxLength: Math.max(0.5, maxLength),
-    });
+    if (a) {
+      const posB: Vec3 = b ? posOf(b) : toPos;
+      const span = dist(a.pos, posB);
+      const restLen = clamp(Math.min(span * 0.35, 1.8), 0.25, Math.max(0.5, maxLength));
+      world.setTether(channelId, {
+        aId: a.id,
+        ...(b ? { bId: b.id } : { anchor: toPos }),
+        restLength: restLen,
+        stiffness: Math.max(0.5, stiffness * 6),
+        damping: Math.sqrt(Math.max(1, stiffness)) * 4,
+      });
+      tetherMeta.set(channelId, {
+        aId: a.id,
+        ...(b ? { bId: b.id } : { anchor: [toPos[0], toPos[1], toPos[2]] }),
+        maxLength: Math.max(0.5, maxLength),
+      });
+    } else if (b) {
+      // Fixed-point fromPos -> toEnt tether (e.g. caster grapple / hookbolt in non-RPG 3D world).
+      const span = dist(b.pos, fromPos);
+      const restLen = clamp(Math.min(span * 0.35, 1.8), 0.25, Math.max(0.5, maxLength));
+      world.setTether(channelId, {
+        aId: b.id,
+        anchor: fromPos,
+        restLength: restLen,
+        stiffness: Math.max(0.5, stiffness * 6),
+        damping: Math.sqrt(Math.max(1, stiffness)) * 4,
+      });
+      tetherMeta.set(channelId, {
+        aId: b.id,
+        anchor: [fromPos[0], fromPos[1], fromPos[2]],
+        maxLength: Math.max(0.5, maxLength),
+      });
+    }
   };
 
   const removeTether = (channelId: number): void => {

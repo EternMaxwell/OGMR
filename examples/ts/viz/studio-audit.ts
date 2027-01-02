@@ -2629,7 +2629,7 @@ async function main(): Promise<void> {
     // 9. MAJOR-03: Native raw declaration order, sequential dependency order, and cast jsonError
     runCheck('MAJOR-03:native-order-sequential-deps-and-cast-jsonError', () => {
       // 9a. Raw JSON declaration order: "A" (1 param) before "1" (3 params) vs reversed "1" before "A"
-      //     (`projectile` expects 6 params, so both [1] and [1,2,3] fail with distinct INVALID_PARAM_COUNT values)
+      //     (`projectile` expects 7 params, so both [1] and [1,2,3] fail with distinct INVALID_PARAM_COUNT values)
       const rawABefore1 =
         '{"format":"ogmr-graph/1.0.0","lexicon":"ogmr.physical.v1","subgraphs":{"A":{"nodes":[{"name":"a","measure":"mana","concept":"projectile","params":[1]}]},"1":{"nodes":[{"name":"one","measure":"mana","concept":"projectile","params":[1,2,3]}]}}}';
       const raw1BeforeA =

@@ -61,6 +61,7 @@ import {
   ACID as SAND_ACID,
   AMBIENT_TEMP as SAND_AMBIENT_TEMP,
   CELL,
+  EMPTY as SAND_EMPTY,
   GUNPOWDER as SAND_GUNPOWDER,
   ICE as SAND_ICE,
   LAVA as SAND_LAVA,
@@ -366,7 +367,7 @@ const SOCIAL_ACTIONS: readonly InteractiveActionSpec[] = [
 
 const OCCULT_ACTIONS: readonly InteractiveActionSpec[] = [
   { id: 'toggle-wards', label: 'Raise/Lower Ward Seals', description: 'Toggle protective ward seals on Covenant Altar & Heir' },
-  { id: 'raise-ward', label: 'Raise Intercept Ward', description: 'Bind real intercepting faith wards onto Altar & Heir' },
+  { id: 'raise-ward', label: 'Toggle Intercept Ward', description: 'Raise or lower real intercepting faith wards onto Altar & Heir' },
   { id: 'raise-veil', label: 'Toggle Divination Veil', description: 'Shroud or reveal Heir & Mirror of Ash from scrying' },
   { id: 'cast-curse', label: 'Inflict Bloodline Curse', description: 'Channel hex & dread into Lady Ashford & Young Heir' },
   { id: 'awaken-relics', label: 'Awaken Relics', description: 'Surge spirit, resonance & omens in all relics' },
@@ -794,6 +795,8 @@ function buildSpatialScene<W>(config: {
   onDispose?: () => void;
 }): Scene<W, SpatialWorldSession> {
   const session = new SpatialWorldSession(config.driver, config.lexicon);
+  const initLocus = config.defaultLocus();
+  session.setCasterPos(initLocus.pos);
   const activeRuns: ActiveExecution<SpatialWorldSession>[] = [];
   const cancellingRuns = new Set<ActiveExecution<SpatialWorldSession>>();
   const retiredRuns: Execution<SpatialWorldSession>[] = [];
@@ -1533,8 +1536,13 @@ function buildOccultScene(
       assertNotDisposed(disposed);
       if (actionId === 'toggle-wards') world.toggleWards();
       else if (actionId === 'raise-ward') {
-        world.setWard(-10, 'altar', 60, 'faith');
-        world.setWard(-11, 'heir', 50, 'faith');
+        if (world.wards.has(-10) || world.wards.has(-11)) {
+          world.removeWard(-10);
+          world.removeWard(-11);
+        } else {
+          world.setWard(-10, 'altar', 60, 'faith');
+          world.setWard(-11, 'heir', 50, 'faith');
+        }
       } else if (actionId === 'raise-veil') {
         if (world.veils.has(-12) || world.veils.has(-13)) {
           world.removeVeil(-12);
@@ -1951,10 +1959,23 @@ export function createScene(
           ownsAdapter,
           actions: SAND_ACTIONS,
           act(actionId) {
+            const fillEmpty = (x0: number, y0: number, x1: number, y1: number, mat: number): void => {
+              const lx = Math.max(0, Math.min(x0, x1));
+              const hx = Math.min(world.w - 1, Math.max(x0, x1));
+              const ly = Math.max(0, Math.min(y0, y1));
+              const hy = Math.min(world.h - 1, Math.max(y0, y1));
+              for (let y = ly; y <= hy; y++) {
+                for (let x = lx; x <= hx; x++) {
+                  if (world.get(x, y) === SAND_EMPTY) {
+                    world.set(x, y, mat);
+                  }
+                }
+              }
+            };
             if (isLargeStage) {
               if (actionId === 'pour-water') world.fill(27, 30, 41, 36, WATER);
               else if (actionId === 'drop-dune') world.fill(50, 18, 60, 25, SAND);
-              else if (actionId === 'pour-oil') world.fill(62, 12, 74, 16, SAND_OIL);
+              else if (actionId === 'pour-oil') fillEmpty(61, 10, 73, 15, SAND_OIL);
               else if (actionId === 'pour-lava') world.fill(92, 18, 106, 23, SAND_LAVA);
               else if (actionId === 'pour-acid') world.fill(43, 32, 47, 37, SAND_ACID);
               else if (actionId === 'drop-gunpowder') world.fill(75, 25, 83, 29, SAND_GUNPOWDER);
@@ -1962,7 +1983,7 @@ export function createScene(
             } else {
               if (actionId === 'pour-water') world.fill(40, 7, 49, 10, WATER);
               else if (actionId === 'drop-dune') world.fill(18, 12, 30, 18, SAND);
-              else if (actionId === 'pour-oil') world.fill(40, 11, 48, 13, SAND_OIL);
+              else if (actionId === 'pour-oil') fillEmpty(40, 11, 48, 13, SAND_OIL);
               else if (actionId === 'pour-lava') world.fill(26, 16, 33, 19, SAND_LAVA);
               else if (actionId === 'pour-acid') world.fill(54, 24, 61, 27, SAND_ACID);
               else if (actionId === 'drop-gunpowder') world.fill(28, 14, 36, 17, SAND_GUNPOWDER);
@@ -2147,18 +2168,52 @@ export function createScene(
           ownsAdapter,
           actions: VOXEL_ACTIONS,
           act(actionId) {
+            const fillAir = (
+              x0: number,
+              y0: number,
+              z0: number,
+              x1: number,
+              y1: number,
+              z1: number,
+              mat: number,
+            ): void => {
+              const lx = Math.max(0, Math.min(x0, x1));
+              const hx = Math.min(world.nx - 1, Math.max(x0, x1));
+              const ly = Math.max(0, Math.min(y0, y1));
+              const hy = Math.min(world.ny - 1, Math.max(y0, y1));
+              const lz = Math.max(0, Math.min(z0, z1));
+              const hz = Math.min(world.nz - 1, Math.max(z0, z1));
+              for (let z = lz; z <= hz; z++) {
+                for (let y = ly; y <= hy; y++) {
+                  for (let x = lx; x <= hx; x++) {
+                    if (world.at(x, y, z) === VOXEL_AIR) {
+                      world.setCell(x, y, z, mat);
+                    }
+                  }
+                }
+              }
+            };
             if (actionId === 'spawn-mob') {
               world.addMob([10.5, 5.5, 2.5]);
             } else if (actionId === 'rebuild-hut') {
-              const stageable = world as { stageAqueductFortress?: () => void };
-              if (opts.stage && typeof stageable.stageAqueductFortress === 'function') {
-                stageable.stageAqueductFortress();
+              if (opts.stage) {
+                // Restore only the wooden gatehouse jambs, overhead lintel, and aqueduct wooden sluice
+                // without wiping mobs (including the staged scout), fields, or other terrain edits.
+                world.fill(8, 4, 2, 9, 4, 4, VOXEL_WOOD);
+                world.fill(8, 7, 2, 9, 7, 4, VOXEL_WOOD);
+                world.fill(8, 5, 4, 9, 6, 4, VOXEL_WOOD);
+                world.fill(18, 5, 6, 18, 6, 6, VOXEL_WOOD);
               } else {
                 world.fill(18, 4, 2, 21, 7, 4, VOXEL_WOOD);
                 world.fill(19, 5, 2, 20, 6, 3, VOXEL_AIR);
               }
             } else if (actionId === 'pour-lava') {
-              world.fill(14, 5, 6, 16, 6, 6, VOXEL_LAVA);
+              if (opts.stage) {
+                // Pour molten lava into air directly above the aqueduct channel rather than overwriting water.
+                fillAir(14, 5, 7, 16, 6, 7, VOXEL_LAVA);
+              } else {
+                fillAir(14, 5, 6, 16, 6, 6, VOXEL_LAVA);
+              }
             } else if (actionId === 'pour-acid') {
               world.fill(8, 4, 5, 9, 7, 5, VOXEL_ACID);
             } else if (actionId === 'place-gunpowder') {

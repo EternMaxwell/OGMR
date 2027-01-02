@@ -102,6 +102,7 @@ function calibrateFieldStrength(kind: SpatialFieldKind, value: number): number {
 
 export function createRpgDriver(world: RpgWorld): SpatialWorldDriver {
   const fieldKinds = new Map<number, SpatialFieldKind>();
+  const barrierBaseMaxHp = new Map<number, number>();
   const tetherMeta = new Map<number, TetherMeta>();
 
   const posOf = (e: RpgEntity): Vec3 => [e.x * TILE, e.y * TILE, 0];
@@ -160,6 +161,16 @@ export function createRpgDriver(world: RpgWorld): SpatialWorldDriver {
         continue;
       }
       const p = posOf(e);
+      if (excludeConeSource && locus.shape?.kind === 'ring') {
+        const ringSrcId = srcNum ?? world.caster?.id;
+        if (
+          ringSrcId !== undefined &&
+          e.id === ringSrcId &&
+          Math.hypot(p[0] - locus.pos[0], p[1] - locus.pos[1]) < locus.shape.innerRadius
+        ) {
+          continue;
+        }
+      }
       const pad = isPoint ? Math.max(0.95, e.radius * TILE + 0.55) : e.radius * TILE;
       const c = pointInSpatialLocus(p, locus, 2, pad);
       if (c.inside) {
@@ -406,12 +417,19 @@ export function createRpgDriver(world: RpgWorld): SpatialWorldDriver {
 
     const dirX = locus.forward[0];
     const dirY = locus.forward[1];
+    const srcNum = parseEntityId(locus.sourceId);
+    const srcEnt = srcNum !== undefined ? world.getEntity(srcNum) : world.caster;
+    const sourceTeam = srcEnt?.team;
 
     if (isCircularLocus(locus)) {
       const isPoint = !locus.shape || locus.shape.kind === 'point';
       let cx = locus.pos[0] / TILE;
       let cy = locus.pos[1] / TILE;
-      const r = isPoint ? 0.9 : Math.max(0.4, locusEffectiveRadius(locus, 1.2) / TILE);
+      const r = isPoint
+        ? WALL_MEASURES.has(measure)
+          ? 1.15
+          : 0.9
+        : Math.max(0.4, locusEffectiveRadius(locus, 1.2) / TILE);
       if (isPoint && locus.entityId !== undefined) {
         const exact = liveEntityById(locus.entityId);
         if (exact && Math.hypot(exact.x - cx, exact.y - cy) <= 1.5) {
@@ -419,7 +437,13 @@ export function createRpgDriver(world: RpgWorld): SpatialWorldDriver {
           cy = exact.y;
         }
       }
-      const res = world.applyMeasureAt(cx, cy, measure, amount, { radius: r, dirX, dirY });
+      const res = world.applyMeasureAt(cx, cy, measure, amount, {
+        radius: r,
+        dirX,
+        dirY,
+        ...(srcNum !== undefined ? { sourceEntityId: srcNum } : {}),
+        ...(sourceTeam !== undefined ? { sourceTeam } : {}),
+      });
       const firstId = res.hitEntities[0];
       const hitE = firstId !== undefined ? world.getEntity(firstId) : undefined;
       return {
@@ -434,7 +458,7 @@ export function createRpgDriver(world: RpgWorld): SpatialWorldDriver {
     const friendly = measure === 'cohesion' || measure === 'radiance' || measure === 'mana';
     const isHostileCone = locus.shape?.kind === 'cone' && !friendly;
     const coneExclId = isHostileCone
-      ? parseEntityId(locus.sourceId) ??
+      ? srcNum ??
         (world.caster &&
         Math.hypot(world.caster.x * TILE - locus.pos[0], world.caster.y * TILE - locus.pos[1]) <= 1.25
           ? world.caster.id
@@ -444,7 +468,13 @@ export function createRpgDriver(world: RpgWorld): SpatialWorldDriver {
     const casterTileX = coneExclEnt ? Math.floor(coneExclEnt.x) : -1;
     const casterTileY = coneExclEnt ? Math.floor(coneExclEnt.y) : -1;
 
-    const insideEntities = entitiesInLocus(locus, !friendly);
+    const rawInsideEntities = entitiesInLocus(locus, !friendly);
+    const insideEntities =
+      measure === 'cohesion' && sourceTeam !== undefined
+        ? rawInsideEntities.filter(({ e }) =>
+            sourceTeam === 'enemy' ? e.team === 'enemy' : e.team === 'player' || e.team === 'ally',
+          )
+        : rawInsideEntities;
     const rawInsideTiles = tilesInLocus(locus);
     const insideTiles =
       isHostileCone && coneExclEnt
@@ -457,19 +487,28 @@ export function createRpgDriver(world: RpgWorld): SpatialWorldDriver {
     let reactions = 0;
     let hitEntityId: string | undefined;
     let hitPos: Vec3 = [locus.pos[0], locus.pos[1], 0];
+    const commonMeasureOpts = {
+      dirX,
+      dirY,
+      ...(srcNum !== undefined ? { sourceEntityId: srcNum } : {}),
+      ...(sourceTeam !== undefined ? { sourceTeam } : {}),
+      ...(coneExclId !== undefined ? { ignoreEntityId: coneExclId } : {}),
+      ...(isHostileCone ? { locus } : {}),
+    };
 
     // Wall construction shapes build walls tile-by-tile strictly inside the shape first.
     if (WALL_MEASURES.has(measure)) {
       const mat = measure as WallMaterial;
       const costPerWall = WALL_BASE_HP[mat] * 0.22;
       const occupied = new Set(world.alive().map((e) => `${Math.floor(e.x)},${Math.floor(e.y)}`));
+      const minWallCost = 4;
       let rem = amount;
       for (const { tx, ty } of insideTiles) {
-        if (rem < costPerWall * 0.4) break;
+        if (rem < minWallCost) break;
         const k = `${tx},${ty}`;
         if (occupied.has(k) || world.isWall(tx + 0.5, ty + 0.5)) continue;
         const spent = Math.min(rem, costPerWall);
-        const frac = clamp(spent / costPerWall, 0.4, 1);
+        const frac = clamp(spent / costPerWall, 0.12, 1);
         world.buildWall(tx, ty, mat, WALL_BASE_HP[mat] * frac);
         absorbed += spent;
         rem -= spent;
@@ -480,9 +519,7 @@ export function createRpgDriver(world: RpgWorld): SpatialWorldDriver {
         insideEntities.forEach(({ e }, idx) => {
           const r = world.applyMeasureAt(e.x, e.y, measure, shares[idx]!, {
             radius: 0.35,
-            dirX,
-            dirY,
-            ...(coneExclId !== undefined ? { ignoreEntityId: coneExclId } : {}),
+            ...commonMeasureOpts,
           });
           absorbed += r.absorbed;
           reactions += r.reactions;
@@ -509,9 +546,7 @@ export function createRpgDriver(world: RpgWorld): SpatialWorldDriver {
         if (!(share > 0)) return;
         const r = world.applyMeasureAt(e.x, e.y, measure, share, {
           radius: Math.max(0.35, e.radius + 0.05),
-          dirX,
-          dirY,
-          ...(coneExclId !== undefined ? { ignoreEntityId: coneExclId } : {}),
+          ...commonMeasureOpts,
         });
         absorbed += r.absorbed;
         reactions += r.reactions;
@@ -524,12 +559,28 @@ export function createRpgDriver(world: RpgWorld): SpatialWorldDriver {
 
     // Remaining budget acts on inside tiles (surfaces, walls, barriers).
     let rem = Math.max(0, amount - absorbed);
-    if (rem > 0.25 && insideTiles.length > 0) {
+    if (rem > 1e-4 && insideTiles.length > 0) {
       if (SURFACE_MEASURES.has(measure)) {
         const sk = measure as SurfaceKind;
+        if (sk === 'acid' || sk === 'lava') {
+          for (const bar of [...world.barriers.values()]) {
+            if (rem <= 1e-4) break;
+            if (bar.entityId !== undefined && (bar.entityId === srcNum || bar.entityId === coneExclId)) continue;
+            const bx = (bar.x2 !== undefined ? 0.5 * (bar.x + bar.x2) : bar.x) * TILE;
+            const by = (bar.y2 !== undefined ? 0.5 * (bar.y + bar.y2) : bar.y) * TILE;
+            if (pointInSpatialLocus([bx, by, 0], locus, 2, bar.radius * TILE).inside) {
+              const res = world.damageBarrier(bar.id, rem);
+              if (res.absorbed > 0) {
+                absorbed += res.absorbed;
+                rem -= res.absorbed;
+                if (hitEntityId === undefined) hitPos = [bx, by, 0];
+              }
+            }
+          }
+        }
         const perTile = Math.max(15, (rem / insideTiles.length) * 1.4);
         for (const { tx, ty } of insideTiles) {
-          if (rem <= 0.25) break;
+          if (rem <= 1e-4 || (absorbed > 0 && rem <= 0.25)) break;
           if (world.isWall(tx + 0.5, ty + 0.5)) continue;
           const added = world.setSurface(tx, ty, sk, Math.min(rem, perTile));
           if (added > 0) {
@@ -541,12 +592,10 @@ export function createRpgDriver(world: RpgWorld): SpatialWorldDriver {
       } else {
         const perTile = Math.max(12, rem / Math.max(1, insideTiles.length));
         for (const { tx, ty } of insideTiles) {
-          if (rem <= 0.25) break;
+          if (rem <= 1e-4 || (absorbed > 0 && rem <= 0.25)) break;
           const r = world.applyMeasureAt(tx + 0.5, ty + 0.5, measure, Math.min(rem, perTile), {
             radius: 0.45,
-            dirX,
-            dirY,
-            ...(coneExclId !== undefined ? { ignoreEntityId: coneExclId } : {}),
+            ...commonMeasureOpts,
           });
           if (r.absorbed > 0) {
             absorbed += r.absorbed;
@@ -712,6 +761,19 @@ export function createRpgDriver(world: RpgWorld): SpatialWorldDriver {
       };
     }
 
+    const isCone = locus.shape?.kind === 'cone';
+    const srcNum = parseEntityId(locus.sourceId);
+    const coneExclId = isCone
+      ? srcNum ??
+        (world.caster &&
+        Math.hypot(world.caster.x * TILE - locus.pos[0], world.caster.y * TILE - locus.pos[1]) <= 1.25
+          ? world.caster.id
+          : undefined)
+      : undefined;
+    const catOpts = isCone
+      ? { ...(coneExclId !== undefined ? { ignoreEntityId: coneExclId } : {}), locus }
+      : undefined;
+
     let rem = amount;
     let absorbed = 0;
     let reactions = 0;
@@ -719,7 +781,10 @@ export function createRpgDriver(world: RpgWorld): SpatialWorldDriver {
     let recordedHit = false;
     for (const pt of samplePointsInSpatialLocus(locus, TILE * 1.5, 2, 48)) {
       if (rem <= 0.5) break;
-      const res = world.catalyzeAt(pt[0] / TILE, pt[1] / TILE, 1.15, boost, rem, measure);
+      if (isCone && Math.hypot(pt[0] - locus.pos[0], pt[1] - locus.pos[1]) < 1.4) {
+        continue;
+      }
+      const res = world.catalyzeAt(pt[0] / TILE, pt[1] / TILE, 1.15, boost, rem, measure, catOpts);
       if (res.absorbed > 0 || res.reactions > 0) {
         absorbed += res.absorbed;
         rem -= res.absorbed;
@@ -807,13 +872,41 @@ export function createRpgDriver(world: RpgWorld): SpatialWorldDriver {
     let hardened = 0;
     let hitPos: Vec3 = [locus.pos[0], locus.pos[1], 0];
 
-    for (const { tx, ty } of tilesInLocus(locus)) {
-      if (rem < 8) break;
+    const isPoint = !locus.shape || locus.shape.kind === 'point';
+    let candidateTiles = tilesInLocus(locus);
+    if (isPoint) {
+      const seen = new Set(candidateTiles.map((t) => `${t.tx},${t.ty}`));
+      const cx = locus.pos[0] / TILE;
+      const cy = locus.pos[1] / TILE;
+      const r = 1.25;
+      const x0 = Math.max(0, Math.floor(cx - r));
+      const x1 = Math.min(world.w - 1, Math.floor(cx + r));
+      const y0 = Math.max(0, Math.floor(cy - r));
+      const y1 = Math.min(world.h - 1, Math.floor(cy + r));
+      const extra: Array<{ tx: number; ty: number; d: number }> = [...candidateTiles];
+      for (let ty = y0; ty <= y1; ty++) {
+        for (let tx = x0; tx <= x1; tx++) {
+          const d = Math.hypot((tx + 0.5) - cx, (ty + 0.5) - cy);
+          if (d > r) continue;
+          const k = `${tx},${ty}`;
+          if (!seen.has(k)) {
+            seen.add(k);
+            extra.push({ tx, ty, d: d * TILE });
+          }
+        }
+      }
+      extra.sort((a, b) => a.d - b.d);
+      candidateTiles = extra;
+    }
+
+    // 1. Temper & upgrade walls inside locus
+    for (const { tx, ty } of candidateTiles) {
+      if (rem < 2) break;
       const k = `${tx},${ty}`;
       const wall = world.walls.get(k);
       if (!wall || wall.hp <= 0) continue;
 
-      if (wall.mat === 'wood' && (measure === 'stone' || measure === 'metal')) {
+      if (wall.mat === 'wood' && (measure === 'stone' || measure === 'metal') && rem >= 8) {
         const spent = Math.min(rem, 26);
         world.buildWall(tx, ty, 'stone', WALL_BASE_HP.stone * Math.min(1.5, mult));
         rem -= spent;
@@ -822,7 +915,7 @@ export function createRpgDriver(world: RpgWorld): SpatialWorldDriver {
         hitPos = [(tx + 0.5) * TILE, (ty + 0.5) * TILE, 0];
         continue;
       }
-      if (wall.mat === 'stone' && (measure === 'metal' || measure === 'lava')) {
+      if (wall.mat === 'stone' && (measure === 'metal' || measure === 'lava') && rem >= 8) {
         const spent = Math.min(rem, 32);
         world.buildWall(tx, ty, 'metal', WALL_BASE_HP.metal * Math.min(1.5, mult));
         rem -= spent;
@@ -842,6 +935,83 @@ export function createRpgDriver(world: RpgWorld): SpatialWorldDriver {
         absorbed += spent;
         hardened++;
         hitPos = [(tx + 0.5) * TILE, (ty + 0.5) * TILE, 0];
+      }
+    }
+
+    // 2. Temper & reinforce active barriers overlapping locus (bounded by baseMaxHp * mult)
+    if (rem >= 2) {
+      for (const bar of world.barriers.values()) {
+        if (rem < 2) break;
+        const bx = (bar.x2 !== undefined ? 0.5 * (bar.x + bar.x2) : bar.x) * TILE;
+        const by = (bar.y2 !== undefined ? 0.5 * (bar.y + bar.y2) : bar.y) * TILE;
+        const pad = Math.max(0.5, bar.radius * TILE + (isPoint ? 1.25 : 0.5));
+        const overlaps =
+          pointInSpatialLocus([bx, by, 0], locus, 2, pad).inside ||
+          (bar.x2 !== undefined &&
+            bar.y2 !== undefined &&
+            (pointInSpatialLocus([bar.x * TILE, bar.y * TILE, 0], locus, 2, pad).inside ||
+              pointInSpatialLocus([bar.x2 * TILE, bar.y2 * TILE, 0], locus, 2, pad).inside));
+        if (!overlaps) continue;
+        if (!barrierBaseMaxHp.has(bar.id)) {
+          barrierBaseMaxHp.set(bar.id, bar.maxHp);
+        }
+        const capHp = (barrierBaseMaxHp.get(bar.id) ?? bar.maxHp) * mult;
+        const room = Math.max(0, capHp - bar.hp);
+        if (room > 1) {
+          const addHp = Math.min(room, rem * 4);
+          bar.maxHp = Math.max(bar.maxHp, capHp);
+          bar.hp += addHp;
+          if (bar.entityId !== undefined) {
+            const eb = world.getEntity(bar.entityId)?.barriers.get(bar.id);
+            if (eb) {
+              eb.maxHp = bar.maxHp;
+              eb.hp = bar.hp;
+            }
+          }
+          const spent = Math.min(rem, addHp / 4);
+          rem -= spent;
+          absorbed += spent;
+          hardened++;
+          hitPos = [bx, by, 0];
+        }
+      }
+    }
+
+    // 3. Temper & crystallize `ice` ground surfaces (or freeze water surfaces under `alloy:ice`)
+    if (rem >= 6) {
+      const occupied = new Set(world.alive().map((e) => `${Math.floor(e.x)},${Math.floor(e.y)}`));
+      for (const { tx, ty } of candidateTiles) {
+        if (rem < 6) break;
+        const k = `${tx},${ty}`;
+        if (world.walls.has(k)) continue;
+        const surf = world.surfaces.get(k);
+        if (!surf) continue;
+        const isIceSurface = surf.kind === 'ice';
+        const isFreezable = measure === 'ice' && (surf.kind === 'water' || surf.kind === 'slime');
+        if (!isIceSurface && !isFreezable) continue;
+
+        if (!occupied.has(k)) {
+          const spent = Math.min(rem, 24);
+          const frac = clamp(spent / 24, 0.35, 1);
+          world.surfaces.delete(k);
+          world.buildWall(tx, ty, 'ice', WALL_BASE_HP.ice * Math.min(1.5, mult) * frac);
+          rem -= spent;
+          absorbed += spent;
+          hardened++;
+          hitPos = [(tx + 0.5) * TILE, (ty + 0.5) * TILE, 0];
+        } else if (isIceSurface && surf.amount < 99.5) {
+          const room = 100 - surf.amount;
+          const gain = Math.min(room, rem * 3);
+          if (gain > 0.5) {
+            surf.amount += gain;
+            surf.ttl = Math.max(surf.ttl, 20 * Math.min(2, mult));
+            const spent = Math.min(rem, gain / 3);
+            rem -= spent;
+            absorbed += spent;
+            hardened++;
+            hitPos = [(tx + 0.5) * TILE, (ty + 0.5) * TILE, 0];
+          }
+        }
       }
     }
 
@@ -961,33 +1131,49 @@ export function createRpgDriver(world: RpgWorld): SpatialWorldDriver {
 
   const setBarrier: SpatialWorldDriver['setBarrier'] = (channelId, locus, measure, strength) => {
     const hp = Math.max(1, strength);
+    barrierBaseMaxHp.set(channelId, hp);
     const srcNum = parseEntityId(locus.sourceId);
     const srcEnt = srcNum !== undefined ? world.getEntity(srcNum) : world.caster;
+    const owner = liveEntityById(locus.entityId);
+    const barrierTeam = owner?.team ?? srcEnt?.team;
+    const barrierSourceId = owner?.id ?? srcNum;
     if (locus.shape?.kind === 'wall') {
       const { side } = makeSpatialFrame(locus.forward, locus.normal, 2);
       const hw = Math.max(0.25, locus.shape.width * 0.5);
       const p1 = addScaled(locus.pos, side, -hw);
       const p2 = addScaled(locus.pos, side, hw);
+      const x1 = p1[0] / TILE;
+      const y1 = p1[1] / TILE;
+      const x2 = p2[0] / TILE;
+      const y2 = p2[1] / TILE;
       world.setBarrier(channelId, {
         channelId,
-        x: p1[0] / TILE,
-        y: p1[1] / TILE,
-        x2: p2[0] / TILE,
-        y2: p2[1] / TILE,
+        x: x1,
+        y: y1,
+        x2,
+        y2,
         radius: Math.max(0.3, (locus.shape.thickness * 0.5) / TILE),
         hp,
         maxHp: hp,
         element: measure,
-        ...(srcNum !== undefined ? { sourceId: srcNum } : {}),
-        ...(srcEnt ? { team: srcEnt.team } : {}),
+        ...(owner
+          ? {
+              entityId: owner.id,
+              offsetX: x1 - owner.x,
+              offsetY: y1 - owner.y,
+              offsetX2: x2 - owner.x,
+              offsetY2: y2 - owner.y,
+            }
+          : {}),
+        ...(barrierSourceId !== undefined ? { sourceId: barrierSourceId } : {}),
+        ...(locus.tag !== undefined ? { sourceTag: locus.tag } : {}),
+        ...(barrierTeam !== undefined ? { team: barrierTeam } : {}),
+        locus,
       });
       return;
     }
 
-    const owner = liveEntityById(locus.entityId);
     const r = Math.max(0.5, locusEffectiveRadius(locus, 1.35) / TILE);
-    const barrierTeam = owner?.team ?? srcEnt?.team;
-    const barrierSourceId = owner?.id ?? srcNum;
     world.setBarrier(channelId, {
       channelId,
       x: (owner ? owner.x * TILE : locus.pos[0]) / TILE,
@@ -998,27 +1184,66 @@ export function createRpgDriver(world: RpgWorld): SpatialWorldDriver {
       element: measure,
       ...(owner ? { entityId: owner.id } : {}),
       ...(barrierSourceId !== undefined ? { sourceId: barrierSourceId } : {}),
+      ...(locus.tag !== undefined ? { sourceTag: locus.tag } : {}),
       ...(barrierTeam !== undefined ? { team: barrierTeam } : {}),
+      locus,
     });
   };
 
   const updateBarrier: SpatialWorldDriver['updateBarrier'] = (channelId, locus, strength) => {
     const bar = world.barriers.get(channelId);
     if (!bar) return; // Never resurrect a shattered barrier.
+    const owner = bar.entityId !== undefined ? world.getEntity(bar.entityId) : undefined;
     if (locus.shape?.kind === 'wall') {
       const { side } = makeSpatialFrame(locus.forward, locus.normal, 2);
       const hw = Math.max(0.25, locus.shape.width * 0.5);
-      const p1 = addScaled(locus.pos, side, -hw);
-      const p2 = addScaled(locus.pos, side, hw);
+      const center: Vec3 =
+        owner && owner.hp > 0 && bar.offsetX !== undefined && bar.offsetX2 !== undefined && bar.offsetY !== undefined && bar.offsetY2 !== undefined
+          ? [(owner.x + 0.5 * (bar.offsetX + bar.offsetX2)) * TILE, (owner.y + 0.5 * (bar.offsetY + bar.offsetY2)) * TILE, 0]
+          : locus.pos;
+      const p1 = addScaled(center, side, -hw);
+      const p2 = addScaled(center, side, hw);
       bar.x = p1[0] / TILE;
       bar.y = p1[1] / TILE;
       bar.x2 = p2[0] / TILE;
       bar.y2 = p2[1] / TILE;
       bar.radius = Math.max(0.3, (locus.shape.thickness * 0.5) / TILE);
+      if (owner && owner.hp > 0) {
+        bar.offsetX = bar.x - owner.x;
+        bar.offsetY = bar.y - owner.y;
+        bar.offsetX2 = bar.x2 - owner.x;
+        bar.offsetY2 = bar.y2 - owner.y;
+      }
+      bar.locus = {
+        ...locus,
+        pos: [0.5 * (bar.x + bar.x2) * TILE, 0.5 * (bar.y + bar.y2) * TILE, locus.pos[2]],
+        forward: [locus.forward[0], locus.forward[1], locus.forward[2]],
+        normal: [locus.normal[0], locus.normal[1], locus.normal[2]],
+        shape: { ...locus.shape },
+      };
     } else if (bar.entityId === undefined) {
       bar.x = locus.pos[0] / TILE;
       bar.y = locus.pos[1] / TILE;
       bar.radius = Math.max(0.5, locusEffectiveRadius(locus, bar.radius * TILE) / TILE);
+      bar.locus = {
+        ...locus,
+        pos: [bar.x * TILE, bar.y * TILE, locus.pos[2]],
+        forward: [locus.forward[0], locus.forward[1], locus.forward[2]],
+        normal: [locus.normal[0], locus.normal[1], locus.normal[2]],
+        ...(locus.shape ? { shape: { ...locus.shape } } : {}),
+      };
+    } else {
+      if (owner && owner.hp > 0) {
+        bar.x = owner.x;
+        bar.y = owner.y;
+      }
+      bar.locus = {
+        ...locus,
+        pos: [bar.x * TILE, bar.y * TILE, locus.pos[2]],
+        forward: [locus.forward[0], locus.forward[1], locus.forward[2]],
+        normal: [locus.normal[0], locus.normal[1], locus.normal[2]],
+        ...(locus.shape ? { shape: { ...locus.shape } } : {}),
+      };
     }
     if (strength > bar.maxHp) {
       bar.maxHp = strength;
@@ -1027,23 +1252,40 @@ export function createRpgDriver(world: RpgWorld): SpatialWorldDriver {
   };
 
   const removeBarrier = (channelId: number): void => {
+    barrierBaseMaxHp.delete(channelId);
     world.removeBarrier(channelId);
   };
 
-  const drainBrokenBarriers = (): number[] => world.drainBrokenBarriers();
+  const drainBrokenBarriers = (): number[] => {
+    const broken = world.drainBrokenBarriers();
+    for (const id of broken) barrierBaseMaxHp.delete(id);
+    return broken;
+  };
 
   const setField: SpatialWorldDriver['setField'] = (channelId, kind, locus, _measure, value) => {
     fieldKinds.set(channelId, kind);
     const srcNum = parseEntityId(locus.sourceId);
     const srcEnt = srcNum !== undefined ? world.getEntity(srcNum) : world.caster;
+    const rawOwner = liveEntityById(locus.entityId);
+    const shouldTrackOwner =
+      rawOwner !== undefined &&
+      (kind === 'cloak' ||
+        locus.tag === 'caster' ||
+        (locus.sourceId !== undefined && locus.entityId === locus.sourceId));
+    const owner = shouldTrackOwner ? rawOwner : undefined;
+    const innerRadius =
+      locus.shape?.kind === 'ring' ? Math.max(0, locus.shape.innerRadius / TILE) : 0;
     world.setField(channelId, {
       kind,
-      x: locus.pos[0] / TILE,
-      y: locus.pos[1] / TILE,
+      x: owner ? owner.x : locus.pos[0] / TILE,
+      y: owner ? owner.y : locus.pos[1] / TILE,
       radius: Math.max(0.5, locusEffectiveRadius(locus, 2.2) / TILE),
+      ...(innerRadius > 0 ? { innerRadius } : {}),
       strength: calibrateFieldStrength(kind, value),
+      ...(owner ? { entityId: owner.id } : {}),
       ...(srcNum !== undefined ? { sourceId: srcNum } : {}),
       ...(srcEnt ? { team: srcEnt.team } : {}),
+      locus,
     });
   };
 
@@ -1051,10 +1293,27 @@ export function createRpgDriver(world: RpgWorld): SpatialWorldDriver {
     const kind = fieldKinds.get(channelId);
     const existing = world.fields.get(channelId);
     if (!kind || !existing) return;
-    existing.x = locus.pos[0] / TILE;
-    existing.y = locus.pos[1] / TILE;
+    if (existing.entityId === undefined) {
+      existing.x = locus.pos[0] / TILE;
+      existing.y = locus.pos[1] / TILE;
+    } else {
+      const owner = world.getEntity(existing.entityId);
+      if (owner && owner.hp > 0) {
+        existing.x = owner.x;
+        existing.y = owner.y;
+      }
+    }
     existing.radius = Math.max(0.5, locusEffectiveRadius(locus, existing.radius * TILE) / TILE);
+    existing.innerRadius =
+      locus.shape?.kind === 'ring' ? Math.max(0, locus.shape.innerRadius / TILE) : 0;
     existing.strength = calibrateFieldStrength(kind, value);
+    existing.locus = {
+      ...locus,
+      pos: [existing.x * TILE, existing.y * TILE, locus.pos[2]],
+      forward: [locus.forward[0], locus.forward[1], locus.forward[2]],
+      normal: [locus.normal[0], locus.normal[1], locus.normal[2]],
+      ...(locus.shape ? { shape: { ...locus.shape } } : {}),
+    };
   };
 
   const removeField = (channelId: number): void => {
@@ -1097,7 +1356,8 @@ export function createRpgDriver(world: RpgWorld): SpatialWorldDriver {
     const ay = a ? a.y : fromPos[1] / TILE;
     const bx = b ? b.x : toPos[0] / TILE;
     const by = b ? b.y : toPos[1] / TILE;
-    const restLen = clamp(Math.hypot(bx - ax, by - ay) * 0.85, 0.25, Math.max(0.5, maxLength / TILE));
+    const span = Math.hypot(bx - ax, by - ay);
+    const restLen = clamp(Math.min(span * 0.35, 1.8 / TILE), 0.25, Math.max(0.5, maxLength / TILE));
 
     world.setTether(channelId, {
       ...(a ? { aEntityId: a.id } : {}),
@@ -1107,8 +1367,8 @@ export function createRpgDriver(world: RpgWorld): SpatialWorldDriver {
       bx,
       by,
       restLength: restLen,
-      stiffness: Math.max(0.5, stiffness * 12),
-      damping: Math.sqrt(Math.max(1, stiffness)) * 8,
+      stiffness: Math.max(1.0, stiffness * 18),
+      damping: Math.sqrt(Math.max(1, stiffness)) * 3.5,
     });
 
     tetherMeta.set(channelId, {
