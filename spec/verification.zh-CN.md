@@ -1,4 +1,4 @@
-# OGMR 形式化验证附录（v1.0）
+# OGMR 形式化验证附录（v1.1）
 
 > 验证附录 — Lean 4 定理索引、核验统计、定理签名与 TCB 清单
 
@@ -6606,4 +6606,4 @@ theorem OGMR.lexiconBuilderImport_collision_iff :
 
 ---
 
-*本文档由 `formal/SpecGen.lean`（`ogmr_spec_gen`，形式化套件 `v1.0.0`）从 Lean 4 形式化源码自动生成。*
+*本文档由 `formal/SpecGen.lean`（`ogmr_spec_gen`，形式化套件 `v1.1.0`）从 Lean 4 形式化源码自动生成。*

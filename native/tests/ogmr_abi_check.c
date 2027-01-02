@@ -11,9 +11,9 @@
 #endif
 
 _Static_assert(OGMR_VERSION_MAJOR == 1u, "OGMR_VERSION_MAJOR mismatch");
-_Static_assert(OGMR_VERSION_MINOR == 0u, "OGMR_VERSION_MINOR mismatch");
+_Static_assert(OGMR_VERSION_MINOR == 1u, "OGMR_VERSION_MINOR mismatch");
 _Static_assert(((OGMR_VERSION_PATCH) == 0 || (OGMR_VERSION_PATCH) > 0) && ((uint64_t)(OGMR_VERSION_PATCH) <= 0xFFFu), "OGMR_VERSION_PATCH must lie in [0, 4095]");
-_Static_assert(OGMR_MAKE_VERSION(1u, 0u, 0u) == ((1u << 22) | (0u << 12) | 0u), "OGMR_MAKE_VERSION baseline packing mismatch");
+_Static_assert(OGMR_MAKE_VERSION(1u, 1u, 0u) == ((1u << 22) | (1u << 12) | 0u), "OGMR_MAKE_VERSION baseline packing mismatch");
 _Static_assert(OGMR_MAKE_VERSION(1u, 2u, 3u) == ((1u << 22) | (2u << 12) | 3u), "OGMR_MAKE_VERSION asymmetric packing mismatch");
 _Static_assert(OGMR_MAKE_VERSION(0x3FFu, 0x3FFu, 0xFFFu) == 0xFFFFFFFFu, "OGMR_MAKE_VERSION full-range packing mismatch");
 _Static_assert(OGMR_MAKE_VERSION(0u, 0u, (1u << 0)) == (1u << 0), "OGMR_MAKE_VERSION patch bit 0 mismatch");

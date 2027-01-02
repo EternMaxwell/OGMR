@@ -1,4 +1,4 @@
-# OGMR Continuous Core Theory (v1.0)
+# OGMR Continuous Core Theory (v1.1)
 
 > Tier 0 — Continuous Measure-Flow Algebra, Skorokhod Reflection, Continuous LIF, and Discretization Bounds
 
@@ -430,4 +430,4 @@ as $\Delta\tau \to 0$.
 
 ---
 
-*Generated from the Lean 4 formalization by `formal/SpecGen.lean` (`ogmr_spec_gen`, Formal Suite `v1.0.0`).*
+*Generated from the Lean 4 formalization by `formal/SpecGen.lean` (`ogmr_spec_gen`, Formal Suite `v1.1.0`).*

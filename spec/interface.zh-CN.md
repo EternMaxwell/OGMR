@@ -1,4 +1,4 @@
-# OGMR 抽象接口规范（v1.0）
+# OGMR 抽象接口规范（v1.1）
 
 > Tier 2 — 语言无关对象模型、抽象 API、模块化构建、JSON 互换与回调权限
 
@@ -91,8 +91,8 @@ exec.Release()                                                   // 0 回调；�
 | 接口层级 | 覆盖能力 | 稳定性与验证要求 |
 |---|---|---|
 | **核心最小接口** | `Context`、`Lexicon`、`Graph`、无状态 `Adapter`（10 项传统全局回退回调加可选 `classifyLocus`，共 11 类回调，并支持增量 `(LocusTag, MeasureId, ConceptId)` 处理器特化、`AdapterStrictFlags`、`UnhandledLocusPolicy`、按 Locus `mergeLoci` 与 `ValidateGraph`）、`Execution` 生命周期（`Create`/`Step`/`Cancel`/`Release`/`GetState`）、值类型 `ChannelId`、4 类回调作用域令牌与只读查询。 | Core 1.x 一致性必选（相对 v1.0 纯增量并保持源码/二进制兼容）；1.x 内保持稳定。 |
-| **模块化作者层** | 多源 `Lexicon` 导入（菱形幂等）、统一 `GraphBuilder`（`AddNode`/`AddInstance`/`GetInstanceNode`/`AddChannel`）、无环子图实例 DAG、冷路径溯源查询、1-ULP 向下权重投影、`GetLastError` 与 `Clear`。 | Core v1.0 一致性必选；降阶至 Core IR 同时保持运行期回调正交性。 |
-| **JSON 互换层** | 规范 `ogmr-lexicon/1.0.0` 与递归 `ogmr-graph/1.0.0`（内联 `subgraphs` 深至 64 层、对称 `from`/`to` 端点、可选 `id`/`lexicon` 元数据）、原子 `LoadJson` 与规范 `DumpJson`。 | Core v1.0 一致性必选；词法解析与 JSON Schema 校验位于宿主互换边界。 |
+| **模块化作者层** | 多源 `Lexicon` 导入（菱形幂等）、统一 `GraphBuilder`（`AddNode`/`AddInstance`/`GetInstanceNode`/`AddChannel`）、无环子图实例 DAG、冷路径溯源查询、1-ULP 向下权重投影、`GetLastError` 与 `Clear`。 | Core 1.x 一致性必选；降阶至 Core IR 同时保持运行期回调正交性。 |
+| **JSON 互换层** | 规范 `ogmr-lexicon/1.0.0` 与递归 `ogmr-graph/1.0.0`（内联 `subgraphs` 深至 64 层、对称 `from`/`to` 端点、可选 `id`/`lexicon` 元数据）、原子 `LoadJson` 与规范 `DumpJson`。 | Core 1.x 一致性必选；词法解析与 JSON Schema 校验位于宿主互换边界。 |
 | **未来扩展与语法糖** | 高层构建器、批量辅助接口、强类型包装与领域专用加载器。 | Core 一致性之外的可选扩展；须经由已校验的核心流图降阶，且不破坏运行时不变式或回调正交性。 |
 
 ---
@@ -637,7 +637,7 @@ OGMR 定义两种规范 JSON 互换格式——词典格式 `ogmr-lexicon/1.0.0`
 3. **规范 JSON 互换与原子加载**：将 `ogmr-lexicon/1.0.0`（支持预编译 `imports`）与递归 `ogmr-graph/1.0.0`（支持外部 `Graph` 资产、深至 64 层的无环内联 `subgraphs` 及对称 `from`/`to` 端点）的 `LoadJson` 实现为原子构建器替换：任一失败均回滚暂存内容与 ID 分配器状态，并在语义校验失败时记录于 `lastError`（见第 4.2 节）。将 `DumpJson` 实现为规范导出——词典无损，展平图在行为、原始作者权重与节点定义上无损。
 4. **可观测所有权、借用与错误边界**：在具体绑定中保持可观测的所有权与错误边界：共享不可变句柄（`Context`、`Lexicon`、`Graph`、`Adapter`）在任意释放顺序下只要仍被引用即保持有效；作用域回调令牌在回调返回时立即失效且不可保留；借用回调视图（`inLocus`、`outLocus`、`locus`、`params`、`entries`）如需跨回调保存须及时拷贝。借用子图（`InstanceInfo.graph`）在父图存活期间有效，超出父生命周期前须显式保留独立所有权；已释放 `Execution` 句柄须置为失效而非解引用；高层扩展须经由已校验的核心流图降阶，不破坏状态优先级或回调隔离。
 
-> **具体二进制 ABI 投影**：覆盖 v1.0 核心的具体原生二进制 ABI 参考见 [c-api.zh-CN.md](c-api.zh-CN.md)。
+> **具体二进制 ABI 投影**：覆盖 v1.1 核心的具体原生二进制 ABI 参考见 [c-api.zh-CN.md](c-api.zh-CN.md)。
 
 ---
 
@@ -650,4 +650,4 @@ Tier 2 抽象接口不变式由 Lean 4 定理证明，宿主运行时边界义�
 
 ---
 
-*本文档由 `formal/SpecGen.lean`（`ogmr_spec_gen`，形式化套件 `v1.0.0`）从 Lean 4 形式化源码自动生成。*
+*本文档由 `formal/SpecGen.lean`（`ogmr_spec_gen`，形式化套件 `v1.1.0`）从 Lean 4 形式化源码自动生成。*

@@ -1,4 +1,4 @@
-# OGMR — Open Graph Measure Runtime (v1.0.0)
+# OGMR — Open Graph Measure Runtime (v1.1.0)
 
 OGMR is a domain-agnostic runtime for conserved scalar measures flowing across directed graphs into an external host world. Core makes no built-in spatial, physics, or domain assumptions: host worlds interpret Concepts, supply and consume Measures, and own opaque Locus payloads. The acronym originally stood for *Open Game Magic Representation* before the design generalized into the domain-agnostic *Open Graph Measure Runtime*.
 

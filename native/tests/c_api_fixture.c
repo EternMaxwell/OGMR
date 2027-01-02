@@ -7,13 +7,13 @@
 #include <string.h>
 
 /* ========================================================================= */
-/* Independent Frozen v1.0.0 C11 ABI Baseline & CMake Version Lock           */
+/* Independent Frozen v1.1.0 C11 ABI Baseline & CMake Version Lock           */
 /* (Hand-maintained independently of Lean-generated ogmr_abi_check.c so a    */
 /*  coordinated edit in AbiSpec.lean cannot silently break the frozen ABI!)  */
 /* ========================================================================= */
 
 _Static_assert(OGMR_VERSION_MAJOR == 1u, "OGMR_VERSION_MAJOR mismatch");
-_Static_assert(OGMR_VERSION_MINOR == 0u, "OGMR_VERSION_MINOR mismatch");
+_Static_assert(OGMR_VERSION_MINOR == 1u, "OGMR_VERSION_MINOR mismatch");
 #ifdef OGMR_CMAKE_VERSION_MAJOR
 _Static_assert(OGMR_VERSION_MAJOR == OGMR_CMAKE_VERSION_MAJOR, "CMake PROJECT_VERSION_MAJOR != OGMR_VERSION_MAJOR");
 _Static_assert(OGMR_VERSION_MINOR == OGMR_CMAKE_VERSION_MINOR, "CMake PROJECT_VERSION_MINOR != OGMR_VERSION_MINOR");

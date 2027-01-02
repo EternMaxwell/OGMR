@@ -1269,7 +1269,7 @@ import {
 } from "@ogmr/node";
 
 assert.equal(VERSION.major, 1);
-assert.equal(VERSION.minor, 0);
+assert.equal(VERSION.minor, 1);
 assert.equal(VERSION.patch, 0);
 
 const locusBytes = encodeJsonLocus({ room: "alpha", x: 3 });

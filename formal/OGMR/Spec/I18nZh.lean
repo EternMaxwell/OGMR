@@ -1656,11 +1656,11 @@ def interfaceProfileZhEntries : List (String × (String × String × String)) :=
   ("stdAuthoring", (
       "模块化作者层",
       "多源 `Lexicon` 导入（菱形幂等）、统一 `GraphBuilder`（`AddNode`/`AddInstance`/`GetInstanceNode`/`AddChannel`）、无环子图实例 DAG、冷路径溯源查询、1-ULP 向下权重投影、`GetLastError` 与 `Clear`。",
-      "Core v1.0 一致性必选；降阶至 Core IR 同时保持运行期回调正交性。")),
+      "Core 1.x 一致性必选；降阶至 Core IR 同时保持运行期回调正交性。")),
   ("jsonInterchange", (
       "JSON 互换层",
       "规范 `ogmr-lexicon/1.0.0` 与递归 `ogmr-graph/1.0.0`（内联 `subgraphs` 深至 64 层、对称 `from`/`to` 端点、可选 `id`/`lexicon` 元数据）、原子 `LoadJson` 与规范 `DumpJson`。",
-      "Core v1.0 一致性必选；词法解析与 JSON Schema 校验位于宿主互换边界。")),
+      "Core 1.x 一致性必选；词法解析与 JSON Schema 校验位于宿主互换边界。")),
   ("futureSugar", (
       "未来扩展与语法糖",
       "高层构建器、批量辅助接口、强类型包装与领域专用加载器。",

@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.20)
 if(POLICY CMP0184)
     cmake_policy(SET CMP0184 NEW) # Per-target MSVC runtime checks for ASan.
 endif()
-project(ogmr_native VERSION 1.0.0 LANGUAGES C CXX)
+project(ogmr_native VERSION 1.1.0 LANGUAGES C CXX)
 
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "OGMR requires a 64-bit target. Select a 64-bit toolchain or use -A x64 with Visual Studio.")

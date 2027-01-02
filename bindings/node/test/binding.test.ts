@@ -70,11 +70,11 @@ function approxEqual(actual: number, expected: number, eps = 1e-9): void {
 /* ========================================================================= */
 
 describe("OGMR Node-API Binding: Version & Context", () => {
-  it("exposes VERSION 1.0.0 matching OGMR_VERSION", () => {
+  it("exposes VERSION 1.1.0 matching OGMR_VERSION", () => {
     assert.equal(VERSION.major, 1);
-    assert.equal(VERSION.minor, 0);
+    assert.equal(VERSION.minor, 1);
     assert.equal(VERSION.patch, 0);
-    assert.equal(VERSION.packed, (1 << 22) | (0 << 12) | 0);
+    assert.equal(VERSION.packed, (1 << 22) | (1 << 12) | 0);
   });
 
   it("supports Context creation, addRef/release, idempotent release, and using dispose", () => {

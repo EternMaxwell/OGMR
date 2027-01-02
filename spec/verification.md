@@ -1,4 +1,4 @@
-# OGMR Formal Verification Appendix (v1.0)
+# OGMR Formal Verification Appendix (v1.1)
 
 > Verification Appendix — Lean 4 Proof Index, Metrics, Theorem Signatures, and TCB Inventory
 
@@ -6606,4 +6606,4 @@ Theorem and TCB traceability for backed structured tables and all 89 exported C1
 
 ---
 
-*Generated from the Lean 4 formalization by `formal/SpecGen.lean` (`ogmr_spec_gen`, Formal Suite `v1.0.0`).*
+*Generated from the Lean 4 formalization by `formal/SpecGen.lean` (`ogmr_spec_gen`, Formal Suite `v1.1.0`).*

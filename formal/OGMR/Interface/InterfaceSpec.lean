@@ -2,7 +2,7 @@ import OGMR.Spec.Attr
 import OGMR.Runtime.Adapter
 
 /-!
-  # OGMR.Interface.InterfaceSpec — Attribute-Reflected Language-Agnostic Architectural & Interface Specs (v1.0.0)
+  # OGMR.Interface.InterfaceSpec — Attribute-Reflected Language-Agnostic Architectural & Interface Specs (v1.1.0)
 
   Single source of truth for structured specification items and tables across `spec/README.md`,
   `spec/runtime.md`, and `spec/interface.md` (zero C11 ABI details, zero `uint32_t`/`sizeof`/`*_FORCE32`
@@ -26,7 +26,7 @@ open OGMR.Spec.Attr
 
 /-- Shared protocol & specification baseline (`MAJOR.MINOR`), locked across Tiers 0–3 and Gate 3A. -/
 def specVersionMajor : Nat := 1
-def specVersionMinor : Nat := 0
+def specVersionMinor : Nat := 1
 /-- Independent formal verification suite patch revision (`MAJOR.MINOR.F`), decoupled from native `OGMR_VERSION_PATCH`. -/
 def formalRev : Nat := 0
 def specVersionString : String := s!"{specVersionMajor}.{specVersionMinor}"
@@ -398,14 +398,14 @@ def interfaceProfileStdAuthoring : InterfaceProfileRow :=
   { key := "stdAuthoring",
     profileClass := "Modular Authoring",
     scope := "Multi-source `Lexicon` import (diamond-idempotent), unified `GraphBuilder` (`AddNode`/`AddInstance`/`GetInstanceNode`/`AddChannel`), acyclic subgraph instance DAGs, cold-path provenance queries, 1-ULP downward weight projection, `GetLastError`, and `Clear`.",
-    statusAndRules := "Required for Core v1.0 conformance; lowers into Core IR while preserving runtime callback orthogonality." }
+    statusAndRules := "Required for Core 1.x conformance; lowers into Core IR while preserving runtime callback orthogonality." }
 
 @[ogmr_spec_item interfaceProfile 30]
 def interfaceProfileJsonInterchange : InterfaceProfileRow :=
   { key := "jsonInterchange",
     profileClass := "JSON Interchange",
     scope := "Canonical `ogmr-lexicon/1.0.0` and recursive `ogmr-graph/1.0.0` (inline `subgraphs` up to depth 64, symmetric `from`/`to` endpoints, optional `id`/`lexicon` metadata), atomic `LoadJson`, and canonical `DumpJson`.",
-    statusAndRules := "Required for Core v1.0 conformance; lexical parsing and JSON Schema checks sit at the host interchange boundary." }
+    statusAndRules := "Required for Core 1.x conformance; lexical parsing and JSON Schema checks sit at the host interchange boundary." }
 
 @[ogmr_spec_item interfaceProfile 40]
 def interfaceProfileFutureSugar : InterfaceProfileRow :=

@@ -1,6 +1,6 @@
 {
   "name": "@ogmr/node",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Zero-dependency Node-API TypeScript binding for OGMR",
   "license": "MIT",
   "type": "module",

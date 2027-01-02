@@ -1,4 +1,4 @@
-# OGMR Abstract Interface Specification (v1.0)
+# OGMR Abstract Interface Specification (v1.1)
 
 > Tier 2 — Language-Agnostic Object Model, Abstract API, Authoring, JSON Interchange, and Callback Permissions
 
@@ -91,8 +91,8 @@ exec.Release()                                                   // 0 callbacks;
 | Profile | Capabilities | Stability & Verification |
 |---|---|---|
 | **Core Minimal Interface** | `Context`, `Lexicon`, `Graph`, stateless `Adapter` (10 legacy global fallback callbacks plus optional `classifyLocus` — 11 callback kinds total — alongside additive `(LocusTag, MeasureId, ConceptId)` handler specialization, `AdapterStrictFlags`, `UnhandledLocusPolicy`, per-locus `mergeLoci`, and `ValidateGraph`), `Execution` lifecycle (`Create`/`Step`/`Cancel`/`Release`/`GetState`), value `ChannelId`, 4 scoped callback tokens, and read-only queries. | Required for Core 1.x conformance (additive and source/binary compatible with v1.0); stable across 1.x. |
-| **Modular Authoring** | Multi-source `Lexicon` import (diamond-idempotent), unified `GraphBuilder` (`AddNode`/`AddInstance`/`GetInstanceNode`/`AddChannel`), acyclic subgraph instance DAGs, cold-path provenance queries, 1-ULP downward weight projection, `GetLastError`, and `Clear`. | Required for Core v1.0 conformance; lowers into Core IR while preserving runtime callback orthogonality. |
-| **JSON Interchange** | Canonical `ogmr-lexicon/1.0.0` and recursive `ogmr-graph/1.0.0` (inline `subgraphs` up to depth 64, symmetric `from`/`to` endpoints, optional `id`/`lexicon` metadata), atomic `LoadJson`, and canonical `DumpJson`. | Required for Core v1.0 conformance; lexical parsing and JSON Schema checks sit at the host interchange boundary. |
+| **Modular Authoring** | Multi-source `Lexicon` import (diamond-idempotent), unified `GraphBuilder` (`AddNode`/`AddInstance`/`GetInstanceNode`/`AddChannel`), acyclic subgraph instance DAGs, cold-path provenance queries, 1-ULP downward weight projection, `GetLastError`, and `Clear`. | Required for Core 1.x conformance; lowers into Core IR while preserving runtime callback orthogonality. |
+| **JSON Interchange** | Canonical `ogmr-lexicon/1.0.0` and recursive `ogmr-graph/1.0.0` (inline `subgraphs` up to depth 64, symmetric `from`/`to` endpoints, optional `id`/`lexicon` metadata), atomic `LoadJson`, and canonical `DumpJson`. | Required for Core 1.x conformance; lexical parsing and JSON Schema checks sit at the host interchange boundary. |
 | **Future Extensions & Sugar** | Higher-level builders, batch helpers, typed wrappers, and domain-specific loaders. | Optional outside Core conformance; must lower through validated Core flow graphs without breaking runtime invariants or callback orthogonality. |
 
 ---
@@ -870,7 +870,7 @@ the 11-action permission matrix in §5.3 across all 11 `Adapter` callbacks (see 
 3. **Canonical JSON Interchange and Atomic Loading**: Implement `LoadJson` for `ogmr-lexicon/1.0.0` (with pre-compiled `imports`) and recursive `ogmr-graph/1.0.0` (with external `Graph` assets, acyclic inline `subgraphs` up to depth 64, and symmetric `from`/`to` endpoints) as atomic builder replacement: roll back staged content and ID allocator state on any failure while recording semantic validation errors in `lastError` (see §4.2). Implement `DumpJson` as canonical export — lossless for lexicons, and behaviorally lossless for flattened graphs with exact authored weights and node definitions.
 4. **Observable Ownership, Borrowing, and Error Boundaries**: Preserve observable ownership and error boundaries across concrete bindings: shared immutable handles (`Context`, `Lexicon`, `Graph`, `Adapter`) stay valid under arbitrary release orders while referenced; scoped callback tokens expire on callback return and cannot be retained; borrowed callback views (`inLocus`, `outLocus`, `locus`, `params`, `entries`) must be copied to outlive the call. Borrowed child graphs (`InstanceInfo.graph`) stay valid while their parent lives and require explicit ownership retention to outlive it; released `Execution` handles must be invalidated rather than dereferenced; and higher-level extensions must lower through validated Core flow graphs without breaking status precedence or callback isolation.
 
-> **Concrete Binary ABI Projection**: See [c-api.md](c-api.md) for the concrete native binary ABI reference covering v1.0 Core.
+> **Concrete Binary ABI Projection**: See [c-api.md](c-api.md) for the concrete native binary ABI reference covering v1.1 Core.
 
 ---
 
@@ -883,4 +883,4 @@ Tier 2 interface invariants are proved in Lean 4, and host-runtime boundary obli
 
 ---
 
-*Generated from the Lean 4 formalization by `formal/SpecGen.lean` (`ogmr_spec_gen`, Formal Suite `v1.0.0`).*
+*Generated from the Lean 4 formalization by `formal/SpecGen.lean` (`ogmr_spec_gen`, Formal Suite `v1.1.0`).*

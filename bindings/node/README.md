@@ -1,6 +1,6 @@
 # @ogmr/node
 
-Zero-runtime-dependency Node-API v8 binding for OGMR 1.0.0 with compiled ESM output, TypeScript declarations, and deterministic platform staging under `prebuilds/<platform-tag>/`.
+Zero-runtime-dependency Node-API v8 binding for OGMR 1.1.0 with compiled ESM output, TypeScript declarations, and deterministic platform staging under `prebuilds/<platform-tag>/`.
 
 - **Node.js**: `>= 24` (ABI-stable Node-API v8)
 - **Module format**: ESM (`dist/index.js`) with TypeScript declarations (`dist/index.d.ts`)
@@ -99,9 +99,9 @@ npm --prefix bindings/node run test:package
 
 ### Provider Modes
 
-- **`AUTO`**: uses an already-defined `OGMR::ogmr`/`ogmr` target if present (`EXISTING`), then `OGMR_NATIVE_SOURCE_DIR` if set (`SOURCE`), then `find_package(OGMR 1.0 CONFIG QUIET)` if `OGMR_DIR` or `CMAKE_PREFIX_PATH` is set (`PACKAGE`), then `../../native` if present (`SOURCE`), and finally `find_package(OGMR 1.0 CONFIG REQUIRED)` (`PACKAGE`).
+- **`AUTO`**: uses an already-defined `OGMR::ogmr`/`ogmr` target if present (`EXISTING`), then `OGMR_NATIVE_SOURCE_DIR` if set (`SOURCE`), then `find_package(OGMR 1.1 CONFIG QUIET)` if `OGMR_DIR` or `CMAKE_PREFIX_PATH` is set (`PACKAGE`), then `../../native` if present (`SOURCE`), and finally `find_package(OGMR 1.1 CONFIG REQUIRED)` (`PACKAGE`).
 - **`SOURCE`**: builds the native library from source via `add_subdirectory(... EXCLUDE_FROM_ALL)` without modifying parent cache variables.
-- **`PACKAGE`**: links against a pre-installed OGMR native SDK via `find_package(OGMR 1.0 CONFIG REQUIRED)`.
+- **`PACKAGE`**: links against a pre-installed OGMR native SDK via `find_package(OGMR 1.1 CONFIG REQUIRED)`.
 - **`EXISTING`**: links against an `OGMR::ogmr` (or `ogmr`) target already created by an enclosing CMake project.
 
 ### Building Against an Installed Native SDK (`PACKAGE` Mode)

@@ -1,8 +1,8 @@
-# OGMR C11 API and Binary ABI Reference (v1.0)
+# OGMR C11 API and Binary ABI Reference (v1.1)
 
 > Tier 3 — `native/include/ogmr/ogmr.h` Reference and 64-Bit Standard-Layout ABI
 
-This document specifies [`native/include/ogmr/ogmr.h`](../native/include/ogmr/ogmr.h) (spec baseline `v1.0`): 12 opaque handles, 5 value IDs, 15 callback typedefs, 11 4-byte enums, 33 64-bit standard-layout structs, and 89 exported functions.
+This document specifies [`native/include/ogmr/ogmr.h`](../native/include/ogmr/ogmr.h) (spec baseline `v1.1`): 12 opaque handles, 5 value IDs, 15 callback typedefs, 11 4-byte enums, 33 64-bit standard-layout structs, and 89 exported functions.
 
 See [theory.md](theory.md) for continuous theory, [runtime.md](runtime.md) for runtime semantics, [interface.md](interface.md) for the abstract interface, and [verification.md](verification.md) for ABI proofs and TCB obligations.
 
@@ -21,13 +21,13 @@ See [theory.md](theory.md) for continuous theory, [runtime.md](runtime.md) for r
 
 ## 1. Header Conventions, General Contracts, and Custom Allocator
 
-- **Version Macros**: `OGMR_VERSION_MAJOR = 1` and `OGMR_VERSION_MINOR = 0` lock the C11 header to specification baseline `v1.0`. `OGMR_VERSION_PATCH` is an independent 12-bit (`0..4095`) native implementation patch counter starting at `0` for bug fixes and optimizations without changing protocol semantics or binary ABI. `OGMR_MAKE_VERSION(major, minor, patch)` packs `(major:10 | minor:10 | patch:12)` into a `uint32_t` (`OGMR_VERSION`). Freestanding C11 `_Static_assert` checks macro values, enum widths and values, and 64-bit struct `sizeof`/`alignof`/`offsetof`; typed function-pointer assignments check exported-function and callback signature compatibility.
+- **Version Macros**: `OGMR_VERSION_MAJOR = 1` and `OGMR_VERSION_MINOR = 1` lock the C11 header to specification baseline `v1.1`. `OGMR_VERSION_PATCH` is an independent 12-bit (`0..4095`) native implementation patch counter starting at `0` for bug fixes and optimizations without changing protocol semantics or binary ABI. `OGMR_MAKE_VERSION(major, minor, patch)` packs `(major:10 | minor:10 | patch:12)` into a `uint32_t` (`OGMR_VERSION`). Freestanding C11 `_Static_assert` checks macro values, enum widths and values, and 64-bit struct `sizeof`/`alignof`/`offsetof`; typed function-pointer assignments check exported-function and callback signature compatibility.
 - **Linkage & Calling Convention**: Every exported function uses `OGMR_API <ret> OGMR_CALL <name>(...)`, and every callback function pointer uses `OGMR_CALL`. `OGMR_API` selects static linkage (`OGMR_STATIC`), Windows DLL import/export (`__declspec(dllimport)` / `__declspec(dllexport)` via `OGMR_EXPORTS`), or ELF/Mach-O default symbol visibility; `OGMR_CALL` selects `__cdecl` on Windows/Cygwin and the default C ABI elsewhere. Natural platform struct packing is required (do not include `ogmr.h` under `#pragma pack(1)`).
 - **Scalar Sentinels**: `OgmrBool` is a 4-byte `uint32_t` (`OGMR_FALSE = 0`, `OGMR_TRUE = 1`); `OGMR_STRLEN = SIZE_MAX` instructs `OgmrStringView` to measure a NUL-terminated C string via `strlen`; all five value ID types use `0` (`OGMR_*_ID_NONE`) as their absence sentinel (`OgmrChannelId` is 64-bit `uint64_t`).
 
 ```c
 #define OGMR_VERSION_MAJOR 1u
-#define OGMR_VERSION_MINOR 0u
+#define OGMR_VERSION_MINOR 1u
 #define OGMR_VERSION_PATCH 0u
 #define OGMR_MAKE_VERSION(major, minor, patch) \
     ((((uint32_t)(major) & 0x3FFu) << 22) | (((uint32_t)(minor) & 0x3FFu) << 12) | ((uint32_t)(patch) & 0xFFFu))
@@ -2784,4 +2784,4 @@ C11 enum widths, 64-bit struct layouts, macro values, and typed function/callbac
 
 ---
 
-*Generated from the Lean 4 formalization by `formal/SpecGen.lean` (`ogmr_spec_gen`, Formal Suite `v1.0.0`).*
+*Generated from the Lean 4 formalization by `formal/SpecGen.lean` (`ogmr_spec_gen`, Formal Suite `v1.1.0`).*

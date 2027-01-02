@@ -1,4 +1,4 @@
-# OGMR native library v1.0.0
+# OGMR native library v1.1.0
 
 OGMR exposes a C11 API in [ogmr/ogmr.h](include/ogmr/ogmr.h). Building it requires CMake 3.20 or newer, a 64-bit target, C11 and C++23 compilers, and platform thread support. The default build is static and offline. It includes yyjson and needs neither GoogleTest nor Lean.
 
@@ -31,7 +31,7 @@ Set `CMAKE_PREFIX_PATH` to the installed prefix when configuring the application
 
 ```cmake
 project(my_app LANGUAGES C CXX)
-find_package(OGMR 1.0 CONFIG REQUIRED)
+find_package(OGMR 1.1 CONFIG REQUIRED)
 add_executable(my_app main.c)
 target_link_libraries(my_app PRIVATE OGMR::ogmr)
 ```

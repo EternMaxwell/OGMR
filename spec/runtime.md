@@ -1,4 +1,4 @@
-# OGMR Runtime Semantics (v1.0)
+# OGMR Runtime Semantics (v1.1)
 
 > Tier 1 — Flow Graphs, Boundary Channels, Four-Stage Stepping, and Walkthroughs
 
@@ -955,4 +955,4 @@ Observed outcomes:
 
 ---
 
-*Generated from the Lean 4 formalization by `formal/SpecGen.lean` (`ogmr_spec_gen`, Formal Suite `v1.0.0`).*
+*Generated from the Lean 4 formalization by `formal/SpecGen.lean` (`ogmr_spec_gen`, Formal Suite `v1.1.0`).*

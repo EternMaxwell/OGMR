@@ -1,8 +1,8 @@
-# OGMR C11 API 与二进制 ABI 参考（v1.0）
+# OGMR C11 API 与二进制 ABI 参考（v1.1）
 
 > Tier 3 — `native/include/ogmr/ogmr.h` 接口参考与 64 位标准布局 ABI
 
-本文档说明 [`native/include/ogmr/ogmr.h`](../native/include/ogmr/ogmr.h)（规范基线 `v1.0`）：12 个不透明句柄、5 个值标识符、15 个回调类型定义、11 个 4 字节枚举、33 个 64 位标准布局结构体与 89 个导出函数。
+本文档说明 [`native/include/ogmr/ogmr.h`](../native/include/ogmr/ogmr.h)（规范基线 `v1.1`）：12 个不透明句柄、5 个值标识符、15 个回调类型定义、11 个 4 字节枚举、33 个 64 位标准布局结构体与 89 个导出函数。
 
 连续理论见 [theory.zh-CN.md](theory.zh-CN.md)，运行时语义见 [runtime.zh-CN.md](runtime.zh-CN.md)，抽象接口见 [interface.zh-CN.md](interface.zh-CN.md)，形式化证明与 TCB 清单见 [verification.zh-CN.md](verification.zh-CN.md)。
 
@@ -21,13 +21,13 @@
 
 ## 1. 头文件约定、通用契约与自定义分配器
 
-- **版本宏**：`OGMR_VERSION_MAJOR = 1` 与 `OGMR_VERSION_MINOR = 0` 将 C11 头文件锁定至规范基线 `v1.0`。`OGMR_VERSION_PATCH` 是从 `0` 起计的独立 12 位（`0..4095`）原生实现修订号，仅随缺陷修复与性能优化递增，不改变协议语义与二进制 ABI。`OGMR_MAKE_VERSION(major, minor, patch)` 将 `(major:10 | minor:10 | patch:12)` 打包为 `uint32_t`（`OGMR_VERSION`）。独立 C11 `_Static_assert` 校验宏取值、枚举宽度与取值以及 64 位结构体 `sizeof`/`alignof`/`offsetof`；类型化函数指针赋值校验导出函数与回调的签名兼容性。
+- **版本宏**：`OGMR_VERSION_MAJOR = 1` 与 `OGMR_VERSION_MINOR = 1` 将 C11 头文件锁定至规范基线 `v1.1`。`OGMR_VERSION_PATCH` 是从 `0` 起计的独立 12 位（`0..4095`）原生实现修订号，仅随缺陷修复与性能优化递增，不改变协议语义与二进制 ABI。`OGMR_MAKE_VERSION(major, minor, patch)` 将 `(major:10 | minor:10 | patch:12)` 打包为 `uint32_t`（`OGMR_VERSION`）。独立 C11 `_Static_assert` 校验宏取值、枚举宽度与取值以及 64 位结构体 `sizeof`/`alignof`/`offsetof`；类型化函数指针赋值校验导出函数与回调的签名兼容性。
 - **调用与可见性宏**：每个导出函数均声明为 `OGMR_API <ret> OGMR_CALL <name>(...)`，每个回调指针类型均标注 `OGMR_CALL`。`OGMR_API` 按构建模式选择静态链接（`OGMR_STATIC`）、Windows DLL 导入/导出（经 `OGMR_EXPORTS` 切换 `__declspec(dllimport)` / `__declspec(dllexport)`）或 ELF/Mach-O 默认可见性；`OGMR_CALL` 在 Windows/Cygwin 下为 `__cdecl`，其余平台为默认 C ABI。结构体须保持自然平台对齐（禁止在 `#pragma pack(1)` 下包含 `ogmr.h`）。
 - **基础标量与哨兵**：`OgmrBool` 为 4 字节 `uint32_t`（`OGMR_FALSE = 0`、`OGMR_TRUE = 1`）；`OGMR_STRLEN = SIZE_MAX` 指示 `OgmrStringView` 对以 NUL 结尾的 C 字符串调用 `strlen` 测长；五类值标识符均以 `0`（`OGMR_*_ID_NONE`）作为缺失哨兵（其中 `OgmrChannelId` 为 64 位 `uint64_t`）。
 
 ```c
 #define OGMR_VERSION_MAJOR 1u
-#define OGMR_VERSION_MINOR 0u
+#define OGMR_VERSION_MINOR 1u
 #define OGMR_VERSION_PATCH 0u
 #define OGMR_MAKE_VERSION(major, minor, patch) \
     ((((uint32_t)(major) & 0x3FFu) << 22) | (((uint32_t)(minor) & 0x3FFu) << 12) | ((uint32_t)(patch) & 0xFFFu))
@@ -2784,4 +2784,4 @@ C11 枚举宽度、64 位结构体布局、宏定义以及导出函数与回调�
 
 ---
 
-*本文档由 `formal/SpecGen.lean`（`ogmr_spec_gen`，形式化套件 `v1.0.0`）从 Lean 4 形式化源码自动生成。*
+*本文档由 `formal/SpecGen.lean`（`ogmr_spec_gen`，形式化套件 `v1.1.0`）从 Lean 4 形式化源码自动生成。*

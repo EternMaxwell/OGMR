@@ -16,7 +16,7 @@ Install [`elan`](https://github.com/leanprover/elan) and run all commands below 
 lake build
 ```
 
-[`lakefile.toml`](lakefile.toml) (`version = "1.0.0"`) builds three default targets with `moreLeanArgs = ["-M", "3072", "-j", "2"]` to keep per-worker memory and intra-module parallelism predictable on workstations and CI runners:
+[`lakefile.toml`](lakefile.toml) (`version = "1.1.0"`) builds three default targets with `moreLeanArgs = ["-M", "3072", "-j", "2"]` to keep per-worker memory and intra-module parallelism predictable on workstations and CI runners:
 
 | Target | Entrypoint | Role |
 | --- | --- | --- |

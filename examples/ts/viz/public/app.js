@@ -946,7 +946,7 @@ async function compileCardsToBlueprint(cardsStr, { append = false } = {}) {
   if (dropped.length > 0) {
     notify(`Compiled wand — warning: ignored unrecognized card(s): ${dropped.join(', ')}`);
   } else {
-    notify('Compiled Noita wand cards into OGMR v1.0.0 Graph!');
+    notify('Compiled Noita wand cards into OGMR Graph!');
   }
 }
 
@@ -1859,7 +1859,7 @@ function renderPresetPreview(e) {
   const box = $('preset-preview');
   if (!box) return;
   if (!e) {
-    box.innerHTML = '<div class="pp-desc">Hover any preset to inspect its lexicon, Noita mapping, OGMR v1.0.0 graph shape, and mechanics.</div>';
+    box.innerHTML = '<div class="pp-desc">Hover any preset to inspect its lexicon, Noita mapping, OGMR graph shape, and mechanics.</div>';
     return;
   }
   const st = e.stats

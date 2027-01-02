@@ -1,4 +1,4 @@
-# OGMR 运行时语义规范（v1.0）
+# OGMR 运行时语义规范（v1.1）
 
 > Tier 1 — 表面流图、边界信道、四阶段步进与参考场景
 
@@ -436,4 +436,4 @@ $$\text{inflow}(m) + \text{convIn}(m) = \text{absorbed}(m) + \text{unhandled}(m)
 
 ---
 
-*本文档由 `formal/SpecGen.lean`（`ogmr_spec_gen`，形式化套件 `v1.0.0`）从 Lean 4 形式化源码自动生成。*
+*本文档由 `formal/SpecGen.lean`（`ogmr_spec_gen`，形式化套件 `v1.1.0`）从 Lean 4 形式化源码自动生成。*

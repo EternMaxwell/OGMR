@@ -1,5 +1,5 @@
 /* AUTO-GENERATED FROM LEAN 4 (formal/OGMR/Bindings/AbiSpec.lean via ogmr_spec_gen) -- DO NOT EDIT MANUALLY */
-/* OGMR Core C11 ABI -- v1.0.0 (Spec v1.0) */
+/* OGMR Core C11 ABI -- v1.1.0 (Spec v1.1) */
 /*
  * Normative specification: see spec/c-api.md (and spec/interface.md, spec/runtime.md, spec/theory.md).
  * Key host integration invariants:
@@ -31,7 +31,7 @@
 /* ========================================================================= */
 
 #define OGMR_VERSION_MAJOR 1u
-#define OGMR_VERSION_MINOR 0u
+#define OGMR_VERSION_MINOR 1u
 #define OGMR_VERSION_PATCH 0u
 
 #define OGMR_MAKE_VERSION(major, minor, patch) \
